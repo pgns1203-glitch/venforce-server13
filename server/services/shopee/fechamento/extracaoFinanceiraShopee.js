@@ -71,31 +71,48 @@ const FATAIS = new Set([CODES.TOKEN_INVALIDO, CODES.NAO_CONFIGURADO, CODES.GATEW
 // limitador para todas as etapas). Cada chamada leva ~2 s pelo gateway; em
 // série, 46 chamadas de nov/2026 da Tenda somaram ~94 s em produção.
 const CONCORRENCIA_PADRAO = 4;
+// Teto do PROCESSO, somado entre todas as extrações simultâneas (vários
+// gestores, contas diferentes): sem ele, N extrações = 4×N chamadas em voo.
+// Fila FIFO: extrações simultâneas se revezam, nenhuma fica parada.
+const CONCORRENCIA_GLOBAL = 8;
 
-// Fila simples com teto de N em execução. Depois de um erro fatal, o que ainda
-// não começou é recusado (não gasta chamada numa extração já perdida).
-function criarApiLimitada(api, concorrencia) {
-  const n = Math.max(1, Math.floor(Number(concorrencia) || CONCORRENCIA_PADRAO));
+// Semáforo FIFO: executa fn() com no máximo n em execução.
+function criarSemaforo(n) {
   let ativos = 0;
-  let fatal = null;
   const fila = [];
   function proximo() {
     while (ativos < n && fila.length) {
       const t = fila.shift();
-      if (fatal) { t.falha(fatal); continue; }
       ativos += 1;
       Promise.resolve()
-        .then(() => api.call(t.path, t.opcoes))
-        .then(t.ok, (err) => {
-          if (err && FATAIS.has(err.code)) fatal = fatal || err;
-          t.falha(err);
-        })
+        .then(t.fn)
+        .then(t.ok, t.falha)
         .finally(() => { ativos -= 1; proximo(); });
     }
   }
+  const executar = (fn) => new Promise((ok, falha) => { fila.push({ fn, ok, falha }); proximo(); });
+  executar.estado = () => ({ ativos, naFila: fila.length, limite: n });
+  return executar;
+}
+
+const LIMITADOR_GLOBAL = criarSemaforo(CONCORRENCIA_GLOBAL);
+
+// Teto de N por extração, dentro do teto global do processo. Depois de um
+// erro fatal, o que ainda não começou é recusado (não gasta chamada numa
+// extração já perdida).
+function criarApiLimitada(api, concorrencia, { global = LIMITADOR_GLOBAL } = {}) {
+  const n = Math.max(1, Math.floor(Number(concorrencia) || CONCORRENCIA_PADRAO));
+  const local = criarSemaforo(n);
+  let fatal = null;
   return {
     call(path, opcoes) {
-      return new Promise((ok, falha) => { fila.push({ path, opcoes, ok, falha }); proximo(); });
+      return local(() => {
+        if (fatal) return Promise.reject(fatal);
+        return global(() => (fatal ? Promise.reject(fatal) : api.call(path, opcoes))).catch((err) => {
+          if (err && FATAIS.has(err.code)) fatal = fatal || err;
+          throw err;
+        });
+      });
     },
     chamadas: api.chamadas,
     concorrencia: n,
@@ -376,5 +393,8 @@ module.exports = {
   SNAPSHOT_VERSAO,
   DETAIL_OPTIONAL_FIELDS,
   CONCORRENCIA_PADRAO,
+  CONCORRENCIA_GLOBAL,
   criarApiLimitada,
+  criarSemaforo,
+  LIMITADOR_GLOBAL,
 };

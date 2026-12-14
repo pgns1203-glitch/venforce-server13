@@ -6,7 +6,7 @@ const crypto = require("crypto");
 const XLSX = require("xlsx");
 
 const { signShop, createShopeeShopApi, PATHS, CODES, ShopeeApiError } = require("../services/shopee/fechamento/shopeeShopApi");
-const { extrairFechamentoShopee, intervaloDaCompetencia, janelas, criarApiLimitada, CONCORRENCIA_PADRAO } = require("../services/shopee/fechamento/extracaoFinanceiraShopee");
+const { extrairFechamentoShopee, intervaloDaCompetencia, janelas, criarApiLimitada, CONCORRENCIA_PADRAO, CONCORRENCIA_GLOBAL, criarSemaforo } = require("../services/shopee/fechamento/extracaoFinanceiraShopee");
 const { calcularFechamentoShopeeApi } = require("../services/shopee/fechamento/calculoFinanceiroShopee");
 const { montarWorkbook } = require("../services/shopee/fechamento/exportarExcelShopee");
 const { buildShopeeCostMap } = require("../services/fechamentoFinanceiro/shopeePerformanceService");
@@ -327,7 +327,16 @@ async function testarConcorrencia() {
   const lim = criarApiLimitada(base, 3);
   const res = await Promise.all(Array.from({ length: 12 }, (_, i) => lim.call("p", { i })));
   eq("limitador: nunca passa de N em voo e devolve na ordem pedida", [pico, res.map((r) => r.i).join(",")], [3, Array.from({ length: 12 }, (_, i) => i).join(",")]);
-  eq("concorrência padrão do fechamento", CONCORRENCIA_PADRAO, 4);
+  eq("concorrência padrão do fechamento: 4 por extração, 8 no processo", [CONCORRENCIA_PADRAO, CONCORRENCIA_GLOBAL], [4, 8]);
+
+  // Três extrações simultâneas (contas diferentes) dividem o teto global.
+  let emVooG = 0;
+  let picoG = 0;
+  const terminouPor = [0, 0, 0];
+  const global = criarSemaforo(5);
+  const extr = [0, 1, 2].map((k) => criarApiLimitada({ chamadas: [], async call() { emVooG += 1; picoG = Math.max(picoG, emVooG); await espera(3); emVooG -= 1; terminouPor[k] += 1; return k; } }, 4, { global }));
+  await Promise.all(extr.flatMap((a) => Array.from({ length: 10 }, () => a.call("p", {}))));
+  eq("3 extrações × 4 não passam do teto global (5) e todas terminam", [picoG, terminouPor.join(",")], [5, "10,10,10"]);
 
   let feitas = 0;
   const fatal = { chamadas: [], async call() { feitas += 1; await espera(2); throw new ShopeeApiError(CODES.TOKEN_INVALIDO, "x"); } };

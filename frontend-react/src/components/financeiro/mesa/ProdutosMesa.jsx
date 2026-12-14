@@ -253,7 +253,7 @@ export function ProdutosMesa({
         <input
           type="search"
           className="vf-input vf-search vf-fin-mesa-produtos__busca"
-          placeholder="Título, MLB ou SKU"
+          placeholder={marketplace === "shopee" ? "Título, Item ID, Model ID ou SKU" : "Título, MLB ou SKU"}
           aria-label="Buscar produto"
           value={busca}
           onChange={(e) => mudar(setBusca)(e.target.value)}
@@ -296,7 +296,7 @@ export function ProdutosMesa({
           visiveis.map((l, i) => {
             const chave = `${paginaAtual}-${i}`;
             const expandida = aberta === chave;
-            const ids = [l.pedidoId ? `Pedido ${l.pedidoId}` : null, l.itemId, l.sku ? `SKU ${l.sku}` : null, l.modelId ? `Model ${l.modelId}` : null].filter(Boolean);
+            const ids = [l.pedidoId ? `Pedido ${l.pedidoId}` : null, l.itemId && marketplace === "shopee" ? `Item ${l.itemId}` : l.itemId, l.sku ? `SKU ${l.sku}` : null, l.modelId ? `Model ${l.modelId}` : null].filter(Boolean);
             return (
               <div key={chave} className={`vf-fin-mesa-produto${expandida ? " is-aberta" : ""}`}>
                 <div
@@ -339,7 +339,9 @@ export function ProdutosMesa({
                   </span>
                   <span className="is-num">{imposto(l)}</span>
                   <span className="is-num is-forte">{formatarValor(l.lc, "moeda")}</span>
-                  <span className={`is-num vf-fin-mesa-produto__mc is-${tomDaMc(l.mc)}`}>{formatarValor(l.mc, "pontos")}</span>
+                  <span className={`is-num vf-fin-mesa-produto__mc is-${tomDaMc(l.mc)}`}>{marketplace === "shopee" && l.mc !== null && l.mc !== undefined && Number.isFinite(Number(l.mc))
+                    ? `${Number(l.mc).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+                    : formatarValor(l.mc, "pontos")}</span>
                   <span className="vf-fin-mesa-produto__chevron" aria-hidden="true">{CHEVRON}</span>
                 </div>
                 {expandida && (

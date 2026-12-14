@@ -552,3 +552,31 @@
 .vf-fin-versoes__mudou dd { margin: 0; }
 .vf-fin-versoes__confirma { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; font-weight: 600; }
 .vf-fin-versoes__item .vf-status { margin-left: 8px; }
+
+/* ── Custos na base oficial (E4) ─────────────────────────────────────── */
+.vf-fin-custos__massa,
+.vf-fin-custos__paginas,
+.vf-fin-custos__rodape,
+.vf-fin-custos__acoes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: var(--vf-space-2, 8px) 0;
+}
+.vf-fin-custos__massa .vf-input { width: 130px; }
+.vf-fin-custos__massa .vf-select { width: auto; }
+.vf-fin-custos__rodape,
+.vf-fin-custos__acoes { justify-content: flex-end; }
+.vf-fin-custos__novo { width: 96px; text-align: right; }
+.vf-fin-custos__novo.is-invalido { border-color: var(--vf-danger, #b42318); }
+.vf-fin-custos .vf-table tr.is-alterado td { background: var(--vf-primary-soft, #f6f1fb); }
+.vf-fin-custos__confirmacao {
+  border: 1px solid var(--vf-primary, #5b2a86);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 0 0 var(--vf-space-3, 12px);
+  background: var(--vf-surface, #fff);
+}
+.vf-fin-custos .vf-fin-composicao__produto { display: block; max-width: 300px; }
+.vf-fin-custos .vf-fin-versoes__meta { display: block; }

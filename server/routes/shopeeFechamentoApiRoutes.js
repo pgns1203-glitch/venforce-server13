@@ -55,6 +55,9 @@ function criarRouter({ env = process.env, carteiraAplicada = isEnforcementEnable
   router.get("/:cliente/shopee/fechamento-api/calculos/:calculoId", ...guardas, controller.calculo);
   router.get("/:cliente/shopee/fechamento-api/versoes/comparar", ...guardas, controller.compararVersoes);
   router.get("/:cliente/shopee/fechamento-api/versoes", ...guardas, controller.versoes);
+  // Custos na base oficial vinculada à Conta (mesma base do fechamento).
+  router.post("/:cliente/shopee/fechamento-api/custos/consultar", express.json({ limit: "512kb" }), ...guardas, controller.consultarCustos);
+  router.post("/:cliente/shopee/fechamento-api/custos/aplicar", express.json({ limit: "256kb" }), ...guardas, controller.aplicarCustos);
   router.post("/:cliente/shopee/fechamento-api", express.json({ limit: "64kb" }), ...guardas, controller.gerar);
   return router;
 }

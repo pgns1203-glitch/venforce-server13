@@ -40,7 +40,7 @@ export function rotuloEntregaAtual(entregaAtual) {
 }
 
 // ── Chip da versão aberta ──────────────────────────────────────────────────
-export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoNaoSalvo = false, onAbrirVersoes }) {
+export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoNaoSalvo = false, onAbrirVersoes, children = null }) {
   const lista = versoes?.versoes || [];
   const entregaAtual = versoes?.entregaAtual || null;
   const aberta = calculoAbertoId ? lista.find((v) => v.id === calculoAbertoId) : null;
@@ -69,6 +69,7 @@ export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoN
       <VFButton size="sm" variant="ghost" onClick={onAbrirVersoes}>
         Versões{lista.length ? ` (${lista.length})` : ""}
       </VFButton>
+      {children}
     </div>
   );
 }

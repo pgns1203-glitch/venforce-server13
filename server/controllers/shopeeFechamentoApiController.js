@@ -10,6 +10,8 @@ const {
   listarVersoesShopeeApi,
   compararVersoesShopeeApi,
 } = require("../services/shopee/fechamento/fechamentoShopeeApiService");
+const { consultarCustosShopee, aplicarCustosShopee } = require("../services/shopee/fechamento/custosFechamentoShopeeService");
+const { extrairIp, dadosUsuarioDeReq } = require("../services/activityLogService");
 
 function responderErro(res, err) {
   const status = Number.isFinite(Number(err && err.statusCode)) && Number(err.statusCode) >= 400 ? Number(err.statusCode) : 500;
@@ -162,4 +164,37 @@ async function compararVersoes(req, res) {
   }
 }
 
-module.exports = { status, gerar, salvar, calculo, versoes, compararVersoes };
+// POST /financeiro/:cliente/shopee/fechamento-api/custos/consultar
+// { clienteContaId, periodo, itens: [{ item, model }] } → base, contas que a usam, custo atual
+async function consultarCustos(req, res) {
+  try {
+    const body = req.body || {};
+    const dados = await consultarCustosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: body.clienteContaId, periodoRaw: body.periodo, itens: body.itens, user: req.user });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// POST /financeiro/:cliente/shopee/fechamento-api/custos/aplicar
+// { clienteContaId, periodo, itens: [{ item, model, custo, custoAnterior }] } → grava na base oficial (transação)
+async function aplicarCustos(req, res) {
+  try {
+    const body = req.body || {};
+    const dados = await aplicarCustosShopee({
+      clienteSlugRaw: req.params.cliente,
+      clienteContaIdRaw: body.clienteContaId,
+      periodoRaw: body.periodo,
+      itens: body.itens,
+      user: req.user,
+      usuario: dadosUsuarioDeReq(req),
+      ip: extrairIp(req),
+    });
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+module.exports = { status, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos };

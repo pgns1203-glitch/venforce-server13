@@ -496,3 +496,59 @@
 .vf-fin-composicao__numero { text-align: left; align-items: flex-start; }
 .vf-fin-composicao .vf-fin-composicao__produto { max-width: 220px; }
 .vf-fin-composicao .vf-table td .vf-status { white-space: nowrap; }
+
+/* ── Versões do fechamento Shopee (E2) ───────────────────────────────── */
+.vf-fin-versao {
+  display: flex;
+  align-items: center;
+  gap: var(--vf-space-2, 8px);
+  flex-wrap: wrap;
+  margin-bottom: var(--vf-space-2, 8px);
+}
+.vf-fin-versao__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--vf-border, #e3e1ea);
+  border-radius: 999px;
+  background: var(--vf-surface, #fff);
+  color: var(--vf-text-secondary, #555);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.vf-fin-versao__chip:hover { border-color: var(--vf-primary, #5b2a86); }
+.vf-fin-versao__chip:focus-visible { outline: 2px solid var(--vf-primary, #5b2a86); outline-offset: 2px; }
+.vf-fin-versao__chip.is-anterior { border-color: var(--vf-warning, #c27c0e); }
+.vf-fin-versao__n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.2em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--vf-primary-soft, #efe8f7);
+  color: var(--vf-primary, #5b2a86);
+  font-weight: 700;
+}
+.vf-fin-versao__chip:not(:has(.vf-fin-versao__n)) { padding-left: 10px; }
+.vf-fin-versoes__lista { list-style: none; margin: 0 0 var(--vf-space-4, 16px); padding: 0; display: grid; gap: 8px; }
+.vf-fin-versoes__item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--vf-border, #e3e1ea);
+  border-radius: 10px;
+}
+.vf-fin-versoes__item.is-aberta { border-color: var(--vf-primary, #5b2a86); background: var(--vf-primary-soft, #f6f1fb); }
+.vf-fin-versoes__corpo { min-width: 0; }
+.vf-fin-versoes__meta { color: var(--vf-text-secondary, #666); font-size: 0.8125rem; }
+.vf-fin-versoes__escolha { display: flex; gap: 16px; margin-top: 4px; font-size: 0.8125rem; color: var(--vf-text-secondary, #666); }
+.vf-fin-versoes__lc { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.vf-fin-versoes__mudou { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 0 0 var(--vf-space-3, 12px); }
+.vf-fin-versoes__mudou dd { margin: 0; }
+.vf-fin-versoes__confirma { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; font-weight: 600; }
+.vf-fin-versoes__item .vf-status { margin-left: 8px; }

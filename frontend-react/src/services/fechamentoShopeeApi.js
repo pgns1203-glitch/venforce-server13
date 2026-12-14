@@ -6,6 +6,8 @@
 //   POST .../shopee/fechamento-api                   processa: origem "salva" (sem Shopee) ou "shopee" (nova extração)
 //   POST .../shopee/fechamento-api/salvar            grava cálculo + entrega (confere a impressão)
 //   GET  .../shopee/fechamento-api/calculos/:id      reabre um fechamento salvo (mesmos números)
+//   GET  .../shopee/fechamento-api/versoes           versões salvas (cálculos) + o que está salvo hoje
+//   GET  .../shopee/fechamento-api/versoes/comparar  o que mudou entre duas versões (vendas/custos/ajustes)
 // O Excel NÃO vem no processamento nem na reabertura (eram ~4,75 MB em base64
 // por resposta): baixarPlanilhaShopeeApi pede o arquivo só no clique.
 // Rotas: admin (ou gestor com flag) + carteira + conta piloto.
@@ -57,7 +59,12 @@ export function processarFechamentoShopeeApi({ clienteSlug, clienteContaId, peri
 
 // O servidor recalcula e só grava se a impressão bater com o que está na
 // tela. 409 ENTREGA_JA_EXISTE → FechamentoApiError com entregaId/publicado.
-export function salvarFechamentoShopeeApi({ clienteSlug, clienteContaId, periodo, ajustes = {}, extracaoId, resultadoSha256, substituir = false }, { signal } = {}) {
+// Rascunho legado (planilha) salvo: 409 SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO
+// até `confirmarSubstituicaoLegado`.
+export function salvarFechamentoShopeeApi(
+  { clienteSlug, clienteContaId, periodo, ajustes = {}, extracaoId, resultadoSha256, substituir = false, confirmarSubstituicaoLegado = false },
+  { signal } = {}
+) {
   return chamar(`${base(clienteSlug)}/salvar`, {
     metodo: "POST",
     signal,
@@ -68,8 +75,38 @@ export function salvarFechamentoShopeeApi({ clienteSlug, clienteContaId, periodo
       resultadoSha256,
       ...corpoAjustes(ajustes),
       ...(substituir ? { substituir: true } : {}),
+      ...(confirmarSubstituicaoLegado ? { confirmarSubstituicaoLegado: true } : {}),
     },
   });
+}
+
+// Tornar vigente uma versão já salva: o servidor reproduz o cálculo gravado
+// (base congelada) e confere a impressão; nenhum cálculo novo é criado.
+export function restaurarVersaoShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, resultadoSha256, confirmarSubstituicaoLegado = false }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/salvar`, {
+    metodo: "POST",
+    signal,
+    corpo: {
+      clienteContaId,
+      periodo,
+      restaurarCalculoId: calculoId,
+      resultadoSha256,
+      substituir: true,
+      ...(confirmarSubstituicaoLegado ? { confirmarSubstituicaoLegado: true } : {}),
+    },
+  });
+}
+
+// → { versoes: [{ numero, id, criadoEm, criadoPor, extracao, base, ajustes, resumo, vigente, mudancas }], entregaAtual }
+export function listarVersoesShopeeApi({ clienteSlug, clienteContaId, periodo }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo) });
+  return chamar(`${base(clienteSlug)}/versoes?${query}`, { signal });
+}
+
+// → { de, para, totais, vendas, custos, ajustes }
+export function compararVersoesShopeeApi({ clienteSlug, clienteContaId, periodo, de, para }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo), de: String(de), para: String(para) });
+  return chamar(`${base(clienteSlug)}/versoes/comparar?${query}`, { signal });
 }
 
 // Fechamento salvo: mesmo resultado (base congelada). Excel: baixarPlanilhaShopeeApi.

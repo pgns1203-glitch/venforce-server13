@@ -750,7 +750,7 @@ export function OrigemExtracaoShopee({ origem, ultimaExtracao, podeExtrair, onCh
       <label className="vf-fin-shopee-origem">
         <input type="radio" name="origem-extracao-shopee" checked={origem === "salva"} disabled={!ultimaExtracao} onChange={() => onChange("salva")} />
         <span>
-          <strong>Usar a extração gravada</strong>
+          <strong>Usar a extração gravada</strong> <span className="vf-field__hint">(recalcular com a base atual)</span>
           <span className="vf-field__hint" style={{ display: "block" }}>
             {ultimaExtracao
               ? `${formatarDataHora(ultimaExtracao.extraidoEm)} · ${ultimaExtracao.pedidosTotal} pedidos · ${ultimaExtracao.integral ? "integral" : "INCOMPLETA"} — não consulta a Shopee`
@@ -761,7 +761,7 @@ export function OrigemExtracaoShopee({ origem, ultimaExtracao, podeExtrair, onCh
       <label className="vf-fin-shopee-origem">
         <input type="radio" name="origem-extracao-shopee" checked={origem === "shopee"} disabled={!podeExtrair} onChange={() => onChange("shopee")} />
         <span>
-          <strong>Nova extração da Shopee</strong>
+          <strong>Atualizar vendas pela Shopee</strong>
           <span className="vf-field__hint" style={{ display: "block" }}>
             {podeExtrair
               ? "Consulta a Shopee (somente leitura, alguns minutos) e grava a extração nova. Use para pegar pedidos que mudaram de status."

@@ -50,13 +50,16 @@ vi.mock("../../services/fechamentoViaApiApi.js", async (orig) => ({
 
 // Salvar a planilha de custos como base (POST /importar-base) — controlado por teste.
 // Modo API Shopee (GET status + POST processamento) — controlado por teste.
-const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn() }));
+const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn(), versoes: vi.fn(), comparar: vi.fn(), restaurar: vi.fn() }));
 vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   obterStatusFechamentoShopeeApi: shopeeApi.status,
   processarFechamentoShopeeApi: shopeeApi.processar,
   salvarFechamentoShopeeApi: shopeeApi.salvar,
   obterCalculoShopeeApi: shopeeApi.calculo,
   baixarPlanilhaShopeeApi: shopeeApi.baixar,
+  listarVersoesShopeeApi: shopeeApi.versoes,
+  compararVersoesShopeeApi: shopeeApi.comparar,
+  restaurarVersaoShopeeApi: shopeeApi.restaurar,
 }));
 
 const bases = vi.hoisted(() => ({ importar: vi.fn() }));
@@ -1463,7 +1466,7 @@ describe("Mesa · origem API Shopee", () => {
     expect(within(kpis).getByText("Pendente")).toBeInTheDocument();
     // Publicar ao cliente segue em homologação; salvar o rascunho não.
     expect(screen.queryByRole("button", { name: /Salvar e publicar/ })).not.toBeInTheDocument();
-    expect(within(painel()).getByRole("button", { name: /Salvar fechamento/ })).toBeEnabled();
+    expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeEnabled();
     expect(api.processar).not.toHaveBeenCalled();
   });
 
@@ -1518,7 +1521,7 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await screen.findByTestId("resultado-shopee-api");
-    await usuario.click(within(painel()).getByRole("button", { name: /Salvar fechamento/ }));
+    await usuario.click(within(painel()).getByRole("button", { name: /Salvar nova versão/ }));
     await waitFor(() => expect(shopeeApi.salvar).toHaveBeenCalledTimes(1));
     expect(shopeeApi.salvar.mock.calls[0][0]).toMatchObject({
       clienteSlug: "zenite",
@@ -1540,7 +1543,7 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await screen.findByTestId("resultado-shopee-api");
-    await usuario.click(within(painel()).getByRole("button", { name: /Salvar fechamento/ }));
+    await usuario.click(within(painel()).getByRole("button", { name: /Salvar nova versão/ }));
     expect(await within(painel()).findByText(/Decida no aviso ao lado/)).toBeInTheDocument();
   });
 
@@ -1742,5 +1745,145 @@ describe("Mesa · origem API Shopee", () => {
     const drawer = await escolherApiShopee(usuario);
     expect(await within(drawer).findByText("Conta fora do piloto da API Shopee")).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: "Processar fechamento" })).toBeDisabled();
+  });
+});
+
+describe("Mesa · versões do fechamento Shopee (E2)", () => {
+  const V1 = {
+    numero: 1, id: 11, extracaoId: 500, versaoCalculo: "shopee-api-calculo/2.0", base: { id: 3, slug: "base-zenite", nome: "Base Zenite" },
+    ajustes: { ads: 10, venforce: null, affiliates: null, fullCost: null }, resumo: { lc: 6140.25 }, resultadoSha256: "c".repeat(64),
+    criadoPor: { id: 5, nome: "Gestora A" }, criadoEm: "2026-12-12T10:02:00Z", extracao: { id: 500, extraidoEm: "2026-12-10T12:00:00Z", pedidosTotal: 480, integral: true },
+    vigente: false, mudancas: null,
+  };
+  const V2 = {
+    ...V1, numero: 2, id: 12, resumo: { lc: 6354.85 }, resultadoSha256: "b".repeat(64), criadoPor: { id: 6, nome: "Gestor B" }, criadoEm: "2026-12-14T19:40:00Z",
+    vigente: true, mudancas: { vendas: false, custos: true, ajustes: false, motor: false },
+  };
+  const ENTREGA_API = { id: 7, status: "rascunho", publicado: false, temToken: false, criadoEm: "2026-12-12T10:02:00Z", atualizadoEm: "2026-12-14T19:40:00Z", criadoPor: { id: 5, nome: "Gestora A" }, calculoId: 12, legado: false };
+  const COMPARACAO = {
+    ok: true,
+    de: { id: 11, versaoCalculo: "shopee-api-calculo/2.0" },
+    para: { id: 12, versaoCalculo: "shopee-api-calculo/2.0" },
+    totais: { lc: { antes: 6140.25, depois: 6354.85, diferenca: 214.6 } },
+    vendas: { mesmaExtracao: true, novos: 0, removidos: 0, alterados: 0, itens: [], truncado: false },
+    custos: { baseDe: V1.base, basePara: V1.base, mesmaBase: false, incluidos: 0, removidos: 0, alterados: 1, truncado: false,
+      itens: [{ tipo: "alterado", item: "10", model: "", sku: "TND-1", custoAntes: 40, custoDepois: 33.5, impostoAntes: 12, impostoDepois: 12 }] },
+    ajustes: {},
+  };
+
+  function renderSalvo() {
+    shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
+    shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [V2, V1], entregaAtual: ENTREGA_API });
+    shopeeApi.comparar.mockResolvedValue(COMPARACAO);
+    shopeeApi.calculo.mockImplementation(async ({ calculoId }) => ({
+      ...respostaShopeeApi(),
+      origem: "calculo_salvo",
+      calculo: { id: calculoId, criadoEm: calculoId === 11 ? V1.criadoEm : V2.criadoEm },
+      resultadoSha256: calculoId === 11 ? V1.resultadoSha256 : V2.resultadoSha256,
+    }));
+    rede.requisitar.mockImplementation(async (caminho) =>
+      caminho === "/entregas-cliente/7"
+        ? { ok: true, entrega: { id: 7, payload_json: { summary: respostaShopeeApi().summary, detailedRowsCompletas: true, detailedRows: [], metadados: { fonteVendas: "api-shopee", shopeeApi: { calculoId: 12, extracaoId: 500 } } } } }
+        : vinculosCom({ marketplace: "shopee", contaId: 42 })
+    );
+    const entrega = { id: 7, periodo: "2026-08", cliente_conta_id: 42, publicado: false, token_publico: null, created_at: "2026-12-12T10:02:00Z", updated_at: "2026-12-14T19:40:00Z" };
+    render(<MesaFechamento {...props} marketplace="shopee" entrega={entrega} />);
+  }
+
+  it("o chip mostra a versão vigente e o histórico compara v1 → v2 (vendas, custos, ajustes) sem Shopee", async () => {
+    const usuario = userEvent.setup();
+    renderSalvo();
+    const barra = await screen.findByTestId("barra-versao-shopee");
+    expect(await within(barra).findByText(/salva por Gestor B/)).toBeInTheDocument();
+    expect(within(barra).getByText(/vigente/)).toBeInTheDocument();
+    await usuario.click(within(barra).getByRole("button", { name: /^Versões \(/ }));
+    const painelV = await screen.findByTestId("painel-versoes-shopee");
+    const itens = within(painelV).getByTestId("lista-versoes").querySelectorAll("li");
+    expect([...itens].map((li) => li.dataset.versao)).toEqual(["2", "1"]);
+    expect(within(painelV).getByText(/Mudou em relação à v1: custos/)).toBeInTheDocument();
+    await waitFor(() => expect(shopeeApi.comparar).toHaveBeenCalledWith(expect.objectContaining({ clienteContaId: 42, periodo: "2026-08", de: 11, para: 12 }), expect.any(Object)));
+    expect(await within(painelV).findByTestId("comparacao-custos")).toHaveTextContent("TND-1");
+    expect(within(painelV).getByTestId("mudou-vendas")).toHaveTextContent("Mesma extração");
+    expect(within(painelV).getByTestId("mudou-ajustes")).toHaveTextContent("Mesmos ajustes");
+    expect(shopeeApi.processar).not.toHaveBeenCalled();
+  });
+
+  it("abrir a v1 reabre o cálculo dela e 'Tornar esta a versão vigente' restaura sem cálculo novo", async () => {
+    shopeeApi.restaurar.mockResolvedValue({ ok: true, calculo: { id: 11 }, entrega: { id: 7 } });
+    const usuario = userEvent.setup();
+    renderSalvo();
+    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões \(/ }));
+    await usuario.click(await screen.findByRole("button", { name: "Abrir a versão 1" }));
+    await waitFor(() => expect(shopeeApi.calculo).toHaveBeenCalledWith(expect.objectContaining({ calculoId: 11 }), expect.any(Object)));
+    expect(await screen.findByText(/Você está vendo a v1, salva por Gestora A/)).toBeInTheDocument();
+    expect(screen.getByText(/A versão vigente é a v2/)).toBeInTheDocument();
+    await usuario.click(screen.getByRole("button", { name: "Tornar esta a versão vigente" }));
+    await waitFor(() => expect(shopeeApi.restaurar).toHaveBeenCalledTimes(1));
+    expect(shopeeApi.restaurar.mock.calls[0][0]).toMatchObject({ clienteContaId: 42, periodo: "2026-08", calculoId: 11, resultadoSha256: "c".repeat(64), confirmarSubstituicaoLegado: false });
+    await waitFor(() => expect(props.onSalvo).toHaveBeenCalled());
+    expect(shopeeApi.processar).not.toHaveBeenCalled();
+    expect(shopeeApi.salvar).not.toHaveBeenCalled();
+  });
+
+  it("restaurar sobre rascunho legado exige marcar a confirmação", async () => {
+    shopeeApi.restaurar
+      .mockRejectedValueOnce(new FechamentoApiError("legado", { status: 409, codigo: "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO", entregaId: 7, legado: true, entregaAtual: { ...ENTREGA_API, legado: true, calculoId: null } }))
+      .mockResolvedValueOnce({ ok: true, entrega: { id: 7 } });
+    const usuario = userEvent.setup();
+    renderSalvo();
+    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões \(/ }));
+    await usuario.click(await screen.findByRole("button", { name: "Abrir a versão 1" }));
+    await usuario.click(await screen.findByRole("button", { name: "Tornar esta a versão vigente" }));
+    const substituir = await screen.findByRole("button", { name: "Substituir rascunho legado" });
+    expect(substituir).toBeDisabled();
+    await usuario.click(screen.getByRole("checkbox", { name: /rascunho legado será substituído/ }));
+    await usuario.click(substituir);
+    await waitFor(() => expect(shopeeApi.restaurar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.restaurar.mock.calls[1][0]).toMatchObject({ calculoId: 11, confirmarSubstituicaoLegado: true });
+  });
+
+  async function processarComVersoes(usuario, entregaAtual) {
+    shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
+    shopeeApi.processar.mockResolvedValue(respostaShopeeApi());
+    shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: entregaAtual && !entregaAtual.legado ? [V2, V1] : [], entregaAtual });
+    rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    render(<MesaFechamento {...props} marketplace="shopee" />);
+    await within(painel()).findByText("Base Zenite · vinculada");
+    const drawer = await abrirPreparo(usuario, { origem: "api" });
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+  }
+
+  it("com versão da API já salva, 'Salvar nova versão' grava a v3 direto (a v2 fica no histórico)", async () => {
+    shopeeApi.salvar.mockResolvedValue({ ok: true, calculo: { id: 13 }, entrega: { id: 7, periodo: "2026-08", publicado: false } });
+    const usuario = userEvent.setup();
+    await processarComVersoes(usuario, ENTREGA_API);
+    expect(await within(painel()).findByText(/Grava a v3; as anteriores continuam no histórico/)).toBeInTheDocument();
+    expect(screen.getByTestId("barra-versao-shopee")).toHaveTextContent("salvar cria a v3");
+    await usuario.click(within(painel()).getByRole("button", { name: /Salvar nova versão/ }));
+    await waitFor(() => expect(shopeeApi.salvar).toHaveBeenCalledTimes(1));
+    expect(shopeeApi.salvar.mock.calls[0][0]).toMatchObject({ substituir: true, confirmarSubstituicaoLegado: false });
+    await waitFor(() => expect(shopeeApi.versoes).toHaveBeenCalledTimes(2));
+  });
+
+  it("rascunho legado (planilha): salvar mostra o aviso e só substitui com a confirmação marcada", async () => {
+    const legado = { ...ENTREGA_API, legado: true, calculoId: null, criadoPor: { id: 24, nome: "Gestor Legado" } };
+    shopeeApi.salvar
+      .mockRejectedValueOnce(new FechamentoApiError("Já existe.", { status: 409, codigo: "ENTREGA_JA_EXISTE", entregaId: 7, publicado: false, legado: true, entregaAtual: legado }))
+      .mockResolvedValueOnce({ ok: true, calculo: { id: 13 }, entrega: { id: 7, periodo: "2026-08", publicado: false } });
+    const usuario = userEvent.setup();
+    await processarComVersoes(usuario, legado);
+    expect(screen.getByTestId("barra-versao-shopee")).toHaveTextContent("salvar cria a v1");
+    await usuario.click(within(painel()).getByRole("button", { name: /Salvar nova versão/ }));
+    expect(shopeeApi.salvar.mock.calls[0][0]).toMatchObject({ substituir: false });
+    expect(await screen.findByText(/tem um rascunho legado \(planilha\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Criado por Gestor Legado/)).toBeInTheDocument();
+    const botao = screen.getByRole("button", { name: "Substituir rascunho legado" });
+    expect(botao).toBeDisabled();
+    await usuario.click(screen.getByRole("checkbox", { name: /rascunho legado será substituído/ }));
+    await usuario.click(botao);
+    await waitFor(() => expect(shopeeApi.salvar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.salvar.mock.calls[1][0]).toMatchObject({ substituir: true, confirmarSubstituicaoLegado: true });
   });
 });

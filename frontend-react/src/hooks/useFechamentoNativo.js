@@ -568,7 +568,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   }, []);
 
   const salvar = useCallback(
-    async ({ substituir = false } = {}) => {
+    async ({ substituir = false, confirmarLegado = false } = {}) => {
       if (!processamento) return;
       // API Shopee: o SERVIDOR monta e grava o entregável (recalcula da
       // extração gravada e confere a impressão do que está na tela). Mesmo
@@ -599,6 +599,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
               extracaoId: processamento.extracao.id,
               resultadoSha256: processamento.resultadoSha256,
               substituir,
+              confirmarSubstituicaoLegado: confirmarLegado,
             },
             { signal: controladorShopee.signal }
           );
@@ -611,8 +612,8 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
           return entrega;
         } catch (err) {
           if (err?.name === "AbortError") return;
-          if (err instanceof FechamentoApiError && err.codigo === "ENTREGA_JA_EXISTE") {
-            setDuplicidade({ entregaId: err.entregaId, publicado: err.publicado });
+          if (err instanceof FechamentoApiError && (err.codigo === "ENTREGA_JA_EXISTE" || err.codigo === "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO")) {
+            setDuplicidade({ entregaId: err.entregaId, publicado: err.publicado, legado: err.legado === true, entregaAtual: err.entregaAtual || null });
             setEstado("preview");
             return;
           }
@@ -721,6 +722,8 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   );
 
   const substituir = useCallback(() => salvar({ substituir: true }), [salvar]);
+  // API Shopee: rascunho legado (planilha) só é substituído com confirmação.
+  const substituirLegado = useCallback(() => salvar({ substituir: true, confirmarLegado: true }), [salvar]);
 
   // Há trabalho que uma troca de competência jogaria fora? Arquivos
   // escolhidos, ajustes digitados ou um resultado processado.
@@ -864,6 +867,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     voltarAoFormulario,
     salvar,
     substituir,
+    substituirLegado,
     resetar,
   };
 }

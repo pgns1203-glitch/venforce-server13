@@ -342,7 +342,10 @@ function cardsShopee(summary) {
 // nenhum número vem do navegador. Grava o cálculo (base congelada) e cria a
 // entrega de sempre — mesmas regras de duplicidade/substituir do Mercado Livre.
 async function salvarFechamentoShopeeApi(
-  { clienteSlugRaw, clienteContaIdRaw, periodoRaw, extracaoIdRaw, ajustesRaw = {}, resultadoSha256Raw, substituir = false, userId = null },
+  {
+    clienteSlugRaw, clienteContaIdRaw, periodoRaw, extracaoIdRaw, ajustesRaw = {}, resultadoSha256Raw,
+    substituir = false, confirmarSubstituicaoLegado = false, restaurarCalculoIdRaw = null, userId = null,
+  },
   depsOverride = {}
 ) {
   const deps = { ...defaultDeps(), ...depsOverride };
@@ -350,18 +353,52 @@ async function salvarFechamentoShopeeApi(
   if (ctx.periodo.tipo !== "mes") throw criarErro(400, "Só uma competência mensal (YYYY-MM) pode ser salva.", "COMPETENCIA_OBRIGATORIA");
   const shaVisto = String(resultadoSha256Raw || "").trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(shaVisto)) throw criarErro(400, "resultadoSha256 é obrigatório (o resultado processado que você está salvando).", "RESULTADO_OBRIGATORIO");
-  idPositivo(extracaoIdRaw, "extracaoId", "EXTRACAO_ID_INVALIDO");
-  const ajustes = parseAjustes(ajustesRaw);
-  const { meta: extracao, snapshot: snap } = await carregarExtracaoSalva(ctx, extracaoIdRaw, deps);
-  const custos = await resolverCustos(ctx, deps);
+
+  // Restaurar = tornar vigente uma versão JÁ gravada: mesma extração, base
+  // CONGELADA e ajustes daquela versão — nenhum cálculo novo é gravado.
+  const restaurando = restaurarCalculoIdRaw !== null && restaurarCalculoIdRaw !== undefined && String(restaurarCalculoIdRaw).trim() !== "";
+  let ajustes, extracao, snap, custos, calculoRestaurado = null;
+  if (restaurando) {
+    const calculoId = idPositivo(restaurarCalculoIdRaw, "calculoId", "CALCULO_ID_INVALIDO");
+    calculoRestaurado = await deps.repo.lerCalculo(deps.db, { id: calculoId, clienteContaId: ctx.conta.id });
+    if (!calculoRestaurado || calculoRestaurado.competencia !== ctx.competencia) {
+      throw criarErro(404, "Versão salva não encontrada para esta conta e competência.", "CALCULO_NAO_ENCONTRADO");
+    }
+    const lida = await deps.repo.lerExtracao(deps.db, { id: calculoRestaurado.extracaoId, clienteContaId: ctx.conta.id, competencia: ctx.competencia });
+    if (!lida) throw criarErro(404, "A extração desta versão não está mais gravada.", "SEM_EXTRACAO_SALVA");
+    ({ meta: extracao, snapshot: snap } = lida);
+    ajustes = calculoRestaurado.ajustes || {};
+    custos = custosCongelados(calculoRestaurado);
+  } else {
+    idPositivo(extracaoIdRaw, "extracaoId", "EXTRACAO_ID_INVALIDO");
+    ajustes = parseAjustes(ajustesRaw);
+    ({ meta: extracao, snapshot: snap } = await carregarExtracaoSalva(ctx, extracaoIdRaw, deps));
+    custos = await resolverCustos(ctx, deps);
+  }
   const resultado = calcular(snap, custos, ajustes);
   const sha = repo.impressaoResultado(resultado);
-  if (sha !== shaVisto) {
+  if (sha !== shaVisto || (calculoRestaurado && sha !== calculoRestaurado.resultadoSha256)) {
     throw criarErro(409, "O resultado mudou desde o processamento (base de custos ou ajustes diferentes). Processe de novo antes de salvar.", "RESULTADO_DIVERGENTE");
   }
 
+  // Quem ocupa a competência hoje. Rascunho LEGADO (planilha) sem link é
+  // atualizado no lugar pelo serviço de entregas: o conteúdo antigo se perde.
+  // Só com confirmação explícita, até existir histórico para ele.
+  const atual = await deps.repo.entregaDaCompetencia(deps.db, { clienteId: ctx.cliente.id, clienteContaId: ctx.conta.id, periodo: ctx.competencia });
+  if (substituir === true && atual && atual.legado && !atual.temToken && confirmarSubstituicaoLegado !== true) {
+    const err = criarErro(
+      409,
+      "O fechamento salvo desta competência é um rascunho legado (planilha) sem histórico: substituir apaga o conteúdo dele. Confirme a substituição para continuar.",
+      "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO"
+    );
+    err.payload = { ok: false, code: err.code, erro: err.message, entregaId: atual.id, publicado: atual.publicado, entregaAtual: atual };
+    throw err;
+  }
+
   const s = resultado.summary;
-  const calculo = await deps.repo.gravarCalculo(deps.db, {
+  const calculo = calculoRestaurado
+    ? { id: calculoRestaurado.id, criadoEm: calculoRestaurado.criadoEm, reaproveitado: true }
+    : await deps.repo.gravarCalculo(deps.db, {
     extracaoId: extracao.id,
     clienteContaId: ctx.conta.id,
     competencia: ctx.competencia,
@@ -413,11 +450,18 @@ async function salvarFechamentoShopeeApi(
         extraidoEm: extracao.extraidoEm,
         extracaoIntegral: extracao.integral,
         resultadoSha256: sha,
+        ...(calculoRestaurado ? { restauradoDoCalculo: calculoRestaurado.id } : {}),
+        // O que estava salvo antes desta gravação (rastro da substituição).
+        ...(atual
+          ? { substituiu: { entregaId: atual.id, calculoId: atual.calculoId, legado: atual.legado, salvoEm: atual.atualizadoEm || atual.criadoEm } }
+          : {}),
       },
     },
   };
 
-  const salvo = await deps.criarEntrega({
+  let salvo;
+  try {
+    salvo = await deps.criarEntrega({
     userId,
     body: {
       tipo: "fechamento_mensal",
@@ -431,6 +475,13 @@ async function salvarFechamentoShopeeApi(
       ...(substituir === true ? { substituir: true } : {}),
     },
   });
+  } catch (err) {
+    // Duplicidade: a mesa precisa saber SE o que está salvo é legado.
+    if (err && err.code === "ENTREGA_JA_EXISTE" && err.payload && atual) {
+      err.payload = { ...err.payload, legado: atual.legado, entregaAtual: atual };
+    }
+    throw err;
+  }
   const entrega = salvo && salvo.entrega ? salvo.entrega : null;
   return {
     ok: true,
@@ -484,11 +535,192 @@ async function obterCalculoShopeeApi({ clienteSlugRaw, clienteContaIdRaw, period
   };
 }
 
+// ── Versões (E2) ─────────────────────────────────────────────────────────
+// Versão = cálculo salvo (imutável). Nada aqui chama a Shopee nem recalcula:
+// lê o que está gravado no PostgreSQL.
+
+const CHAVES_AJUSTE = ["ads", "venforce", "affiliates", "fullCost"];
+const LIMITE_ITENS_COMPARACAO = 300;
+
+function mesmoValor(a, b) {
+  return repo.stableStringify(a === undefined ? null : a) === repo.stableStringify(b === undefined ? null : b);
+}
+
+function mudancasEntre(anterior, atual) {
+  if (!anterior) return null;
+  return {
+    vendas: anterior.extracaoId !== atual.extracaoId,
+    custos: anterior.custosSha256 !== atual.custosSha256 || !mesmoValor(anterior.base && anterior.base.id, atual.base && atual.base.id),
+    ajustes: !mesmoValor(anterior.ajustes, atual.ajustes),
+    motor: anterior.versaoCalculo !== atual.versaoCalculo,
+  };
+}
+
+// GET versões: histórico da Conta/competência + o que está salvo hoje.
+async function listarVersoesShopeeApi(params, depsOverride = {}) {
+  const deps = { ...defaultDeps(), ...depsOverride };
+  const ctx = await resolverContexto(params, deps);
+  if (ctx.periodo.tipo !== "mes") throw criarErro(400, "Versões existem só por competência mensal (YYYY-MM).", "COMPETENCIA_OBRIGATORIA");
+  const calculos = await deps.repo.listarCalculos(deps.db, { clienteContaId: ctx.conta.id, competencia: ctx.competencia });
+  const entrega = await deps.repo.entregaDaCompetencia(deps.db, { clienteId: ctx.cliente.id, clienteContaId: ctx.conta.id, periodo: ctx.competencia });
+  const versoes = calculos.map((c, i) => ({
+    numero: i + 1,
+    ...c,
+    vigente: !!(entrega && entrega.calculoId === c.id),
+    mudancas: mudancasEntre(calculos[i - 1], c),
+  }));
+  return { ok: true, periodo: ctx.periodo, conta: ctx.conta, versoes: versoes.reverse(), entregaAtual: entrega };
+}
+
+function chaveCusto(r) {
+  return [r["id do item"] || "", r["id model"] || "", r.sku || ""].map((v) => String(v).trim()).join("|");
+}
+
+function numeroOuNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function compararCustos(a, b) {
+  const mapa = (rows) => {
+    const m = new Map();
+    for (const r of Array.isArray(rows) ? rows : []) m.set(chaveCusto(r), r);
+    return m;
+  };
+  const ma = mapa(a);
+  const mb = mapa(b);
+  const itens = [];
+  let incluidos = 0, removidos = 0, alterados = 0;
+  for (const [k, rb] of mb) {
+    const ra = ma.get(k);
+    const [item, model, sku] = k.split("|");
+    if (!ra) {
+      incluidos += 1;
+      itens.push({ tipo: "incluido", item, model, sku, custoAntes: null, custoDepois: numeroOuNull(rb.custo), impostoAntes: null, impostoDepois: numeroOuNull(rb.imposto) });
+    } else if (numeroOuNull(ra.custo) !== numeroOuNull(rb.custo) || numeroOuNull(ra.imposto) !== numeroOuNull(rb.imposto)) {
+      alterados += 1;
+      itens.push({ tipo: "alterado", item, model, sku, custoAntes: numeroOuNull(ra.custo), custoDepois: numeroOuNull(rb.custo), impostoAntes: numeroOuNull(ra.imposto), impostoDepois: numeroOuNull(rb.imposto) });
+    }
+  }
+  for (const [k, ra] of ma) {
+    if (mb.has(k)) continue;
+    removidos += 1;
+    const [item, model, sku] = k.split("|");
+    itens.push({ tipo: "removido", item, model, sku, custoAntes: numeroOuNull(ra.custo), custoDepois: null, impostoAntes: numeroOuNull(ra.imposto), impostoDepois: null });
+  }
+  return { incluidos, removidos, alterados, itens: itens.slice(0, LIMITE_ITENS_COMPARACAO), truncado: itens.length > LIMITE_ITENS_COMPARACAO };
+}
+
+function estadoDoPedidoNoSnapshot(p) {
+  const det = p.detalhe || null;
+  const oi = p.escrow && p.escrow.order_income ? p.escrow.order_income : null;
+  return {
+    status: (det && det.order_status) || p.statusLista || null,
+    repasse: oi && oi.escrow_amount !== undefined && oi.escrow_amount !== null ? Number(oi.escrow_amount) : null,
+  };
+}
+
+function compararVendas(snapA, snapB) {
+  const mapa = (snap) => {
+    const m = new Map();
+    for (const p of Array.isArray(snap && snap.pedidos) ? snap.pedidos : []) if (p && p.orderSn) m.set(p.orderSn, estadoDoPedidoNoSnapshot(p));
+    return m;
+  };
+  const ma = mapa(snapA);
+  const mb = mapa(snapB);
+  const itens = [];
+  let novos = 0, removidos = 0, alterados = 0;
+  for (const [sn, eb] of mb) {
+    const ea = ma.get(sn);
+    if (!ea) {
+      novos += 1;
+      itens.push({ tipo: "novo", pedido: sn, statusAntes: null, statusDepois: eb.status, repasseAntes: null, repasseDepois: eb.repasse });
+    } else if (ea.status !== eb.status || ea.repasse !== eb.repasse) {
+      alterados += 1;
+      itens.push({ tipo: "alterado", pedido: sn, statusAntes: ea.status, statusDepois: eb.status, repasseAntes: ea.repasse, repasseDepois: eb.repasse });
+    }
+  }
+  for (const [sn, ea] of ma) {
+    if (mb.has(sn)) continue;
+    removidos += 1;
+    itens.push({ tipo: "removido", pedido: sn, statusAntes: ea.status, statusDepois: null, repasseAntes: ea.repasse, repasseDepois: null });
+  }
+  return { novos, removidos, alterados, itens: itens.slice(0, LIMITE_ITENS_COMPARACAO), truncado: itens.length > LIMITE_ITENS_COMPARACAO };
+}
+
+// Faturamentos são gravados como { pedidos, antesCupons, aposCupons }: compara
+// o valor após cupons (o mesmo número dos cards).
+function valorResumo(v) {
+  if (v && typeof v === "object" && typeof v.aposCupons === "number") return v.aposCupons;
+  return v;
+}
+
+function compararResumo(a, b) {
+  const chaves = [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])];
+  const out = {};
+  for (const k of chaves) {
+    const va = valorResumo(a ? a[k] : undefined);
+    const vb = valorResumo(b ? b[k] : undefined);
+    const na = typeof va === "number" ? va : null;
+    const nb = typeof vb === "number" ? vb : null;
+    out[k] = { antes: va === undefined ? null : va, depois: vb === undefined ? null : vb, diferenca: na !== null && nb !== null ? Math.round((nb - na) * 100) / 100 : null };
+  }
+  return out;
+}
+
+// GET comparar ?de=<calculoId>&para=<calculoId>: o que mudou entre duas
+// versões gravadas — vendas (extrações), custos (bases congeladas), ajustes e
+// totais. Lê só o PostgreSQL; não recalcula nem chama a Shopee.
+async function compararVersoesShopeeApi({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, deRaw, paraRaw }, depsOverride = {}) {
+  const deps = { ...defaultDeps(), ...depsOverride };
+  const ctx = await resolverContexto({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
+  const idDe = idPositivo(deRaw, "de", "CALCULO_ID_INVALIDO");
+  const idPara = idPositivo(paraRaw, "para", "CALCULO_ID_INVALIDO");
+  const ler = async (id) => {
+    const c = await deps.repo.lerCalculo(deps.db, { id, clienteContaId: ctx.conta.id });
+    if (!c || c.competencia !== ctx.competencia) throw criarErro(404, "Versão salva não encontrada para esta conta e competência.", "CALCULO_NAO_ENCONTRADO");
+    return c;
+  };
+  const a = await ler(idDe);
+  const b = await ler(idPara);
+  let vendas = { mesmaExtracao: true, novos: 0, removidos: 0, alterados: 0, itens: [], truncado: false };
+  if (a.extracaoId !== b.extracaoId) {
+    const ea = await deps.repo.lerExtracao(deps.db, { id: a.extracaoId, clienteContaId: ctx.conta.id, competencia: ctx.competencia });
+    const eb = await deps.repo.lerExtracao(deps.db, { id: b.extracaoId, clienteContaId: ctx.conta.id, competencia: ctx.competencia });
+    if (!ea || !eb) throw criarErro(404, "A extração de uma das versões não está mais gravada.", "SEM_EXTRACAO_SALVA");
+    vendas = { mesmaExtracao: false, extracaoDe: ea.meta, extracaoPara: eb.meta, ...compararVendas(ea.snapshot, eb.snapshot) };
+  }
+  const custos = {
+    baseDe: a.base,
+    basePara: b.base,
+    mesmaBase: (a.costRows ? repo.stableStringify(a.costRows) : null) === (b.costRows ? repo.stableStringify(b.costRows) : null),
+    ...compararCustos(a.costRows, b.costRows),
+  };
+  const ajustes = {};
+  for (const k of CHAVES_AJUSTE) {
+    const va = a.ajustes ? a.ajustes[k] : undefined;
+    const vb = b.ajustes ? b.ajustes[k] : undefined;
+    if (!mesmoValor(va, vb)) ajustes[k] = { antes: va === undefined ? null : va, depois: vb === undefined ? null : vb };
+  }
+  return {
+    ok: true,
+    de: { id: a.id, criadoEm: a.criadoEm, extracaoId: a.extracaoId, versaoCalculo: a.versaoCalculo },
+    para: { id: b.id, criadoEm: b.criadoEm, extracaoId: b.extracaoId, versaoCalculo: b.versaoCalculo },
+    totais: compararResumo(a.resumo, b.resumo),
+    vendas,
+    custos,
+    ajustes,
+  };
+}
+
 module.exports = {
   obterStatusFechamentoShopeeApi,
   gerarFechamentoShopeeApi,
   salvarFechamentoShopeeApi,
   obterCalculoShopeeApi,
+  listarVersoesShopeeApi,
+  compararVersoesShopeeApi,
   parseAjustes,
   resolverContexto,
   contaLiberada,

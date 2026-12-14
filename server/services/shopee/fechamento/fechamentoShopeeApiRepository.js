@@ -206,6 +206,71 @@ async function lerCalculo(db, { id, clienteContaId }) {
   };
 }
 
+const iso = (v) => (v instanceof Date ? v.toISOString() : v || null);
+
+// Versões = cálculos salvos da Conta/competência (imutáveis), da mais antiga
+// para a mais nova, com a extração usada e quem salvou. Não lê blobs.
+async function listarCalculos(db, { clienteContaId, competencia }) {
+  if (!(await tabelasExistem(db))) return [];
+  const r = await db.query(
+    `SELECT c.id, c.extracao_id, c.versao_calculo, c.base_id, c.base_slug, c.base_nome, c.custos_sha256,
+            c.ajustes_json, c.resumo_json, c.resultado_sha256, c.criado_por, c.criado_em,
+            x.extraido_em, x.pedidos_total, x.integral, u.nome AS criado_por_nome
+       FROM shopee_fechamento_calculos c
+       JOIN shopee_fechamento_extracoes x ON x.id = c.extracao_id
+       LEFT JOIN users u ON u.id = c.criado_por
+      WHERE c.cliente_conta_id = $1 AND c.competencia = $2
+      ORDER BY c.criado_em ASC, c.id ASC`,
+    [clienteContaId, competencia]
+  );
+  return r.rows.map((row) => ({
+    id: Number(row.id),
+    extracaoId: Number(row.extracao_id),
+    versaoCalculo: row.versao_calculo,
+    base: row.base_slug || row.base_id != null ? { id: row.base_id, slug: row.base_slug, nome: row.base_nome } : null,
+    custosSha256: row.custos_sha256 || null,
+    ajustes: row.ajustes_json || {},
+    resumo: row.resumo_json || {},
+    resultadoSha256: row.resultado_sha256,
+    criadoPor: row.criado_por != null ? { id: Number(row.criado_por), nome: row.criado_por_nome || null } : null,
+    criadoEm: iso(row.criado_em),
+    extracao: { id: Number(row.extracao_id), extraidoEm: iso(row.extraido_em), pedidosTotal: row.pedidos_total == null ? null : Number(row.pedidos_total), integral: !!row.integral },
+  }));
+}
+
+// A entrega (fechamento salvo) que hoje representa a Conta/competência — a
+// MESMA que o serviço de entregas encontra (a mais recente). Diz se é um
+// fechamento da API Shopee (aponta para um cálculo) ou um rascunho LEGADO
+// (planilha), cujo conteúdo não tem histórico e se perde ao ser substituído.
+async function entregaDaCompetencia(db, { clienteId, clienteContaId, periodo }) {
+  const r = await db.query(
+    `SELECT e.id, e.status, e.publicado, (e.token_publico IS NOT NULL) AS tem_token, e.created_at, e.updated_at, e.created_by,
+            u.nome AS criado_por_nome,
+            e.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas,
+            e.payload_json->'metadados'->'shopeeApi'->>'calculoId' AS calculo_id
+       FROM entregas_cliente e
+       LEFT JOIN users u ON u.id = e.created_by
+      WHERE e.tipo = 'fechamento_mensal' AND e.cliente_id = $1 AND e.periodo = $2 AND e.cliente_conta_id = $3
+      ORDER BY e.created_at DESC, e.id DESC
+      LIMIT 1`,
+    [clienteId, periodo, clienteContaId]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  const calculoId = row.calculo_id != null && /^\d+$/.test(String(row.calculo_id)) ? Number(row.calculo_id) : null;
+  return {
+    id: Number(row.id),
+    status: row.status,
+    publicado: !!row.publicado,
+    temToken: !!row.tem_token,
+    criadoEm: iso(row.created_at),
+    atualizadoEm: iso(row.updated_at),
+    criadoPor: row.created_by != null ? { id: Number(row.created_by), nome: row.criado_por_nome || null } : null,
+    calculoId,
+    legado: !(row.fonte_vendas === "api-shopee" && calculoId),
+  };
+}
+
 module.exports = {
   FORMATO_SNAPSHOT,
   stableStringify,
@@ -215,4 +280,6 @@ module.exports = {
   lerExtracao,
   gravarCalculo,
   lerCalculo,
+  listarCalculos,
+  entregaDaCompetencia,
 };

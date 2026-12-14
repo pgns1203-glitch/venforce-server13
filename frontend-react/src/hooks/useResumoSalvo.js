@@ -12,7 +12,8 @@ import { buscarEntrega } from "../services/entregasApi.js";
 
 const VAZIO = { carregando: false, summary: null, detailedRows: [], detailedRowsCompletas: false, unmatchedIds: [], metadados: null, erro: null };
 
-export function useResumoSalvo({ entregaId, habilitado = true }) {
+// `versao` (ex.: updated_at da entrega) relê quando a MESMA entrega muda.
+export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) {
   const [estado, setEstado] = useState(VAZIO);
 
   useEffect(() => {
@@ -43,7 +44,7 @@ export function useResumoSalvo({ entregaId, habilitado = true }) {
         setEstado({ ...VAZIO, erro: err?.message || "Não foi possível ler o fechamento salvo." });
       });
     return () => controlador.abort();
-  }, [entregaId, habilitado]);
+  }, [entregaId, habilitado, versao]);
 
   return estado;
 }

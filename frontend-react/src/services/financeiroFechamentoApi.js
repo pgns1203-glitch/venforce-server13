@@ -20,7 +20,7 @@
 import { API_BASE, getToken, irParaLogin } from "./apiClient.js";
 
 export class FechamentoApiError extends Error {
-  constructor(mensagem, { status = 0, codigo = "erro_api", entregaId = null, publicado = false, contas = null } = {}) {
+  constructor(mensagem, { status = 0, codigo = "erro_api", entregaId = null, publicado = false, contas = null, legado = false, entregaAtual = null } = {}) {
     super(mensagem);
     this.name = "FechamentoApiError";
     this.status = status;
@@ -33,6 +33,10 @@ export class FechamentoApiError extends Error {
     // 409 CONTA_NAO_PERTENCE_AO_CLIENTE às vezes traz a lista de contas
     // válidas — repassada para a tela sem interpretação.
     this.contas = contas;
+    // API Shopee: o que está salvo hoje é um rascunho legado (planilha), sem
+    // histórico — substituir exige confirmação explícita.
+    this.legado = legado;
+    this.entregaAtual = entregaAtual;
   }
 }
 

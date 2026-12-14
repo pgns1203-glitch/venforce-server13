@@ -68,6 +68,8 @@ export async function chamar(caminho, { metodo = "GET", corpo, signal } = {}) {
       codigo,
       entregaId: dados?.entregaId ?? null,
       publicado: dados?.publicado === true,
+      legado: dados?.legado === true || dados?.code === "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO",
+      entregaAtual: dados?.entregaAtual ?? null,
     });
   }
 

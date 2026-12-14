@@ -53,6 +53,8 @@ function criarRouter({ env = process.env, carteiraAplicada = isEnforcementEnable
   router.get("/:cliente/shopee/fechamento-api/status", ...guardas, controller.status);
   router.post("/:cliente/shopee/fechamento-api/salvar", express.json({ limit: "64kb" }), ...guardas, controller.salvar);
   router.get("/:cliente/shopee/fechamento-api/calculos/:calculoId", ...guardas, controller.calculo);
+  router.get("/:cliente/shopee/fechamento-api/versoes/comparar", ...guardas, controller.compararVersoes);
+  router.get("/:cliente/shopee/fechamento-api/versoes", ...guardas, controller.versoes);
   router.post("/:cliente/shopee/fechamento-api", express.json({ limit: "64kb" }), ...guardas, controller.gerar);
   return router;
 }

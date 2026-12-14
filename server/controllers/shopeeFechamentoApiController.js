@@ -7,6 +7,8 @@ const {
   gerarFechamentoShopeeApi,
   salvarFechamentoShopeeApi,
   obterCalculoShopeeApi,
+  listarVersoesShopeeApi,
+  compararVersoesShopeeApi,
 } = require("../services/shopee/fechamento/fechamentoShopeeApiService");
 
 function responderErro(res, err) {
@@ -96,6 +98,8 @@ async function salvar(req, res) {
       resultadoSha256Raw: body.resultadoSha256,
       ajustesRaw: body,
       substituir: body.substituir === true,
+      confirmarSubstituicaoLegado: body.confirmarSubstituicaoLegado === true,
+      restaurarCalculoIdRaw: body.restaurarCalculoId ?? null,
       userId: req.user && req.user.id,
     });
     return res.status(201).json(dados);
@@ -132,4 +136,30 @@ async function calculo(req, res) {
   }
 }
 
-module.exports = { status, gerar, salvar, calculo };
+// GET /financeiro/:cliente/shopee/fechamento-api/versoes?conta=&periodo=YYYY-MM
+async function versoes(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await listarVersoesShopeeApi({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET /financeiro/:cliente/shopee/fechamento-api/versoes/comparar?conta=&periodo=&de=&para=
+async function compararVersoes(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await compararVersoesShopeeApi({
+      clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo, deRaw: q.de, paraRaw: q.para,
+    });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+module.exports = { status, gerar, salvar, calculo, versoes, compararVersoes };

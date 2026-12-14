@@ -87,7 +87,7 @@ function montarDeps() {
     criarTokenProvider: () => ({}),
     createShopeeShopApi: () => ({}),
     extrair: async ({ conta }) => { estado.extracoes += 1; return snapshotDe(conta.id); },
-    repo: repoShopeeFechamentoMemoria(),
+    repo: repoShopeeFechamentoMemoria({ entregas: () => estado.entregas }),
     criarEntrega: async ({ body }) => {
       const existente = estado.entregas.find((e) => e.cliente_conta_id === body.cliente_conta_id && e.periodo === body.periodo);
       if (existente && !body.substituir) {
@@ -184,8 +184,90 @@ async function testarServico() {
   const r5 = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee" }, { ...deps, repo: { ...deps.repo, gravarExtracao: async () => { throw new Error("pg fora"); } } });
   eq("extração não gravada é declarada", [r5.extracao, r5.avisoPersistencia && r5.avisoPersistencia.code], [null, "EXTRACAO_NAO_GRAVADA"]);
 
+  await testarVersoes();
+
   // Allowlist: "*" exato libera todas; lista explícita; vazio = nenhuma
   eq("allowlist: \"*\" libera; lista explícita sim; vazio não", [svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "*" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "147, 7" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "" })], [true, true, false]);
+}
+
+// E2: versões, comparação, restauração e trava do rascunho legado.
+async function testarVersoes() {
+  const { deps, estado } = montarDeps();
+  const AJ = { ads: "10", venforce: "0", fullCost: "0" };
+  const v0 = await svc.listarVersoesShopeeApi(P, deps);
+  eq("sem nada salvo: nenhuma versão, nenhuma entrega", [v0.versoes, v0.entregaAtual], [[], null]);
+  await rejeita("versões exigem competência mensal", () => svc.listarVersoesShopeeApi({ ...P, periodoRaw: "ultimos30" }, deps), "COMPETENCIA_OBRIGATORIA");
+
+  const r1 = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee", ajustesRaw: AJ }, deps);
+  const s1 = await svc.salvarFechamentoShopeeApi({ ...P, extracaoIdRaw: r1.extracao.id, ajustesRaw: AJ, resultadoSha256Raw: r1.resultadoSha256, userId: 5 }, deps);
+
+  // v2: base mudou (custo 40 → 55) e Ads mudou — mesma extração
+  estado.custo1 = 55;
+  const AJ2 = { ...AJ, ads: "25" };
+  const r2 = await svc.gerarFechamentoShopeeApi({ ...P, origem: "salva", ajustesRaw: AJ2 }, deps);
+  await rejeita("2º salvar sem substituir → duplicidade", () => svc.salvarFechamentoShopeeApi({ ...P, extracaoIdRaw: 1, ajustesRaw: AJ2, resultadoSha256Raw: r2.resultadoSha256, userId: 6 }, deps), "ENTREGA_JA_EXISTE");
+  const s2 = await svc.salvarFechamentoShopeeApi({ ...P, extracaoIdRaw: 1, ajustesRaw: AJ2, resultadoSha256Raw: r2.resultadoSha256, substituir: true, userId: 6 }, deps);
+  ok("substituir API→API grava um cálculo novo e mantém o anterior", s2.calculo.id !== s1.calculo.id && deps.repo.calculos.length === 2);
+  eq("payload registra o que foi substituído", estado.entregas[0].payload_json.metadados.shopeeApi.substituiu, { entregaId: estado.entregas[0].id, calculoId: s1.calculo.id, legado: false, salvoEm: null });
+
+  // v3: nova extração (pedido B some, C entra, A muda de repasse)
+  const antigo = deps.extrair;
+  deps.extrair = async ({ conta }) => {
+    const snap = await antigo({ conta });
+    snap.pedidos[0].escrow.order_income.escrow_amount = 79;
+    snap.pedidos[0].escrow.order_income.escrow_amount_after_adjustment = 79;
+    snap.pedidos[1] = { ...snap.pedidos[1], orderSn: "C", detalhe: { ...snap.pedidos[1].detalhe, order_sn: "C" } };
+    return snap;
+  };
+  const r3 = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee", ajustesRaw: AJ2 }, deps);
+  const s3 = await svc.salvarFechamentoShopeeApi({ ...P, extracaoIdRaw: r3.extracao.id, ajustesRaw: AJ2, resultadoSha256Raw: r3.resultadoSha256, substituir: true, userId: 5 }, deps);
+
+  const lista = await svc.listarVersoesShopeeApi(P, deps);
+  eq("3 versões, a mais nova primeiro", lista.versoes.map((v) => [v.numero, v.id]), [[3, s3.calculo.id], [2, s2.calculo.id], [1, s1.calculo.id]]);
+  eq("só a última é a vigente", lista.versoes.map((v) => v.vigente), [true, false, false]);
+  eq("v2 mudou custos e ajustes, não vendas", lista.versoes[1].mudancas, { vendas: false, custos: true, ajustes: true, motor: false });
+  eq("v3 mudou só as vendas", lista.versoes[0].mudancas, { vendas: true, custos: false, ajustes: false, motor: false });
+  eq("v1 não tem anterior", lista.versoes[2].mudancas, null);
+  eq("quem salvou cada versão", lista.versoes.map((v) => v.criadoPor && v.criadoPor.id), [5, 6, 5]);
+  eq("entrega atual aponta para a v3 e não é legado", [lista.entregaAtual.calculoId, lista.entregaAtual.legado], [s3.calculo.id, false]);
+
+  const c12 = await svc.compararVersoesShopeeApi({ ...P, deRaw: s1.calculo.id, paraRaw: s2.calculo.id }, deps);
+  eq("v1→v2: mesma extração", c12.vendas.mesmaExtracao, true);
+  eq("v1→v2: custo do item 1 de 40 para 55", c12.custos.itens, [{ tipo: "alterado", item: "1", model: "", sku: "", custoAntes: 40, custoDepois: 55, impostoAntes: 10, impostoDepois: 10 }]);
+  eq("v1→v2: Ads 10 → 25", c12.ajustes, { ads: { antes: 10, depois: 25 } });
+  ok("v1→v2: LC cai 15", c12.totais.lc.diferenca === -15);
+  ok("v1→v2: faturamento comparado pelo valor após cupons", typeof c12.totais.faturamentoBrutoComercial.antes === "number" && c12.totais.faturamentoBrutoComercial.diferenca === 0);
+  const c23 = await svc.compararVersoesShopeeApi({ ...P, deRaw: s2.calculo.id, paraRaw: s3.calculo.id }, deps);
+  eq("v2→v3: pedidos novo/removido/alterado", [c23.vendas.novos, c23.vendas.removidos, c23.vendas.alterados], [1, 1, 1]);
+  eq("v2→v3: pedido A mudou o repasse 80 → 79", c23.vendas.itens.find((i) => i.pedido === "A"), { tipo: "alterado", pedido: "A", statusAntes: "COMPLETED", statusDepois: "COMPLETED", repasseAntes: 80, repasseDepois: 79 });
+  eq("v2→v3: base igual, ajustes iguais", [c23.custos.mesmaBase, c23.ajustes], [true, {}]);
+  await rejeita("comparar com versão de outra conta → 404", () => svc.compararVersoesShopeeApi({ clienteSlugRaw: "outro", clienteContaIdRaw: 8, periodoRaw: "2026-11", deRaw: 1, paraRaw: 2 }, deps), "CALCULO_NAO_ENCONTRADO");
+  eq("comparar não chamou a Shopee", estado.extracoes, 2);
+
+  // Restaurar a v1: mesma impressão da v1, nenhum cálculo novo, base atual ignorada
+  const ab1 = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: s1.calculo.id }, deps);
+  await rejeita("restaurar com impressão de outra versão → 409", () => svc.salvarFechamentoShopeeApi({ ...P, restaurarCalculoIdRaw: s1.calculo.id, resultadoSha256Raw: r3.resultadoSha256, substituir: true }, deps), "RESULTADO_DIVERGENTE");
+  const rs = await svc.salvarFechamentoShopeeApi({ ...P, restaurarCalculoIdRaw: s1.calculo.id, resultadoSha256Raw: ab1.resultadoSha256, substituir: true, userId: 6 }, deps);
+  eq("restaurar reaproveita o cálculo da v1", [rs.calculo.id, deps.repo.calculos.length], [s1.calculo.id, 3]);
+  const pjr = estado.entregas[0].payload_json;
+  eq("entrega restaurada: números e ajustes da v1", [pjr.summary.contributionProfitTotal, pjr.metadados.ajustes.ads, pjr.metadados.shopeeApi.restauradoDoCalculo], [r1.summary.contributionProfitTotal, 10, s1.calculo.id]);
+  eq("restaurar não chamou a Shopee", estado.extracoes, 2);
+  eq("após restaurar, a v1 é a vigente", (await svc.listarVersoesShopeeApi(P, deps)).versoes.map((v) => v.vigente), [false, false, true]);
+  await rejeita("restaurar versão inexistente → 404", () => svc.salvarFechamentoShopeeApi({ ...P, restaurarCalculoIdRaw: 99, resultadoSha256Raw: ab1.resultadoSha256, substituir: true }, deps), "CALCULO_NAO_ENCONTRADO");
+
+  // Rascunho LEGADO (planilha) sem link: substituir exige confirmação explícita
+  const leg = montarDeps();
+  leg.estado.entregas.push({ id: 900, cliente_conta_id: 7, periodo: "2026-11", tipo: "fechamento_mensal", status: "rascunho", publicado: false, payload_json: { metadados: { fonteVendas: "planilha" }, summary: { finalResult: 1 } } });
+  const rl = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee", ajustesRaw: AJ }, leg.deps);
+  const bodyLeg = { ...P, extracaoIdRaw: rl.extracao.id, ajustesRaw: AJ, resultadoSha256Raw: rl.resultadoSha256 };
+  const dup = await svc.salvarFechamentoShopeeApi(bodyLeg, leg.deps).catch((e) => e);
+  eq("duplicidade com legado avisa que é legado", [dup.code, dup.payload.legado, dup.payload.entregaId], ["ENTREGA_JA_EXISTE", true, 900]);
+  const calculosAntes = leg.deps.repo.calculos.length;
+  const semConf = await svc.salvarFechamentoShopeeApi({ ...bodyLeg, substituir: true }, leg.deps).catch((e) => e);
+  eq("substituir legado sem confirmação → 409 e nada é gravado", [semConf.code, semConf.statusCode, semConf.payload.entregaId, leg.estado.entregas[0].payload_json.metadados.fonteVendas], ["SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO", 409, 900, "planilha"]);
+  eq("recusa do legado não gravou cálculo novo", leg.deps.repo.calculos.length, calculosAntes);
+  await svc.salvarFechamentoShopeeApi({ ...bodyLeg, substituir: true, confirmarSubstituicaoLegado: true }, leg.deps);
+  eq("com confirmação substitui e registra o legado", [leg.estado.entregas[0].payload_json.metadados.fonteVendas, leg.estado.entregas[0].payload_json.metadados.shopeeApi.substituiu.legado], ["api-shopee", true]);
 }
 
 function chamar(server, metodo, url, user) {
@@ -203,7 +285,7 @@ function chamar(server, metodo, url, user) {
 
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
-  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk };
+  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk };
   const autenticar = (req, res, next) => {
     const raw = req.headers["x-user"];
     if (!raw) return res.status(401).json({ ok: false });
@@ -225,6 +307,8 @@ async function testarRotas() {
     ["POST", "/financeiro/cli/shopee/fechamento-api"],
     ["POST", "/financeiro/cli/shopee/fechamento-api/salvar"],
     ["GET", "/financeiro/cli/shopee/fechamento-api/calculos/1?conta=7&periodo=2026-11"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/versoes?conta=7&periodo=2026-11"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/versoes/comparar?conta=7&periodo=2026-11&de=1&para=2"],
   ];
 
   const desligado = await montar({}, true);
@@ -266,6 +350,10 @@ async function testarRotas() {
   const layer = real.stack.find((l) => l.route && l.route.path === "/:cliente/shopee/fechamento-api/salvar");
   const nomes = layer.route.stack.map((s) => s.name);
   eq("rota real: ordem das guardas", nomes, ["jsonParser", "authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", "salvar"]);
+  for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/versoes", "versoes"], ["/:cliente/shopee/fechamento-api/versoes/comparar", "compararVersoes"]]) {
+    const l = real.stack.find((x) => x.route && x.route.path === rota);
+    eq(`rota real ${handler}: só GET, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["get"], ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);
+  }
   eq("guarda exportada: role desconhecida barrada", await new Promise((resolve) => requireAcessoFechamentoShopeeApi({ user: { role: "x" } }, { status: (c) => ({ json: () => resolve(c) }) }, () => resolve(200), { env: { SHOPEE_FECHAMENTO_API_GESTORES: "true" }, carteiraAplicada: () => true })), 403);
 }
 

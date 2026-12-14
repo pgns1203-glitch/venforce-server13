@@ -4,7 +4,7 @@
 // tests/shopeeFechamentoApiPersistencia.postgres.cjs (PostgreSQL local).
 const crypto = require("crypto");
 
-function repoShopeeFechamentoMemoria() {
+function repoShopeeFechamentoMemoria({ entregas = null } = {}) {
   const extracoes = [];
   const calculos = [];
   const sha = (o) => crypto.createHash("sha256").update(JSON.stringify(o)).digest("hex");
@@ -35,15 +35,38 @@ function repoShopeeFechamentoMemoria() {
       return e ? { meta: meta(e), snapshot: clone(e.snapshot) } : null;
     },
     async gravarCalculo(_db, c) {
-      const igual = calculos.find((x) => x.extracaoId === c.extracaoId && x.resultadoSha256 === c.resultadoSha256 && x.versaoCalculo === c.versaoCalculo);
+      const custosSha256 = c.costRows ? sha(c.costRows) : null;
+      const igual = calculos.find((x) => x.extracaoId === c.extracaoId && x.resultadoSha256 === c.resultadoSha256 && x.versaoCalculo === c.versaoCalculo && x.custosSha256 === custosSha256);
       if (igual) return { id: igual.id, criadoEm: igual.criadoEm, reaproveitado: true };
-      const row = { ...clone({ ...c, costRows: c.costRows || null }), id: calculos.length + 1, criadoEm: new Date(0).toISOString() };
+      const row = { ...clone({ ...c, costRows: c.costRows || null }), custosSha256, id: calculos.length + 1, criadoEm: new Date(Date.UTC(2026, 11, 1) + calculos.length * 60000).toISOString() };
       calculos.push(row);
       return { id: row.id, criadoEm: row.criadoEm };
     },
     async lerCalculo(_db, { id, clienteContaId }) {
       const c = calculos.find((x) => x.id === id && x.clienteContaId === clienteContaId);
       return c ? clone(c) : null;
+    },
+    async listarCalculos(_db, { clienteContaId, competencia }) {
+      return calculos
+        .filter((c) => c.clienteContaId === clienteContaId && c.competencia === competencia)
+        .map((c) => ({
+          id: c.id, extracaoId: c.extracaoId, versaoCalculo: c.versaoCalculo, base: c.base || null, custosSha256: c.custosSha256,
+          ajustes: clone(c.ajustes || {}), resumo: clone(c.resumo || {}), resultadoSha256: c.resultadoSha256,
+          criadoPor: c.criadoPor != null ? { id: c.criadoPor, nome: `Usuário ${c.criadoPor}` } : null, criadoEm: c.criadoEm,
+          extracao: { id: c.extracaoId, extraidoEm: null, pedidosTotal: null, integral: true },
+        }));
+    },
+    // Lê as entregas do próprio teste (mesma regra do SQL: a mais recente).
+    async entregaDaCompetencia(_db, { clienteContaId, periodo }) {
+      const lista = (typeof entregas === "function" ? entregas() : entregas || []).filter((e) => e.cliente_conta_id === clienteContaId && e.periodo === periodo);
+      const e = lista[lista.length - 1];
+      if (!e) return null;
+      const md = (e.payload_json && e.payload_json.metadados) || {};
+      const calculoId = md.shopeeApi && md.shopeeApi.calculoId ? Number(md.shopeeApi.calculoId) : null;
+      return {
+        id: e.id, status: e.status, publicado: !!e.publicado, temToken: !!e.token_publico, criadoEm: null, atualizadoEm: null,
+        criadoPor: null, calculoId, legado: !(md.fonteVendas === "api-shopee" && calculoId),
+      };
     },
   };
 }

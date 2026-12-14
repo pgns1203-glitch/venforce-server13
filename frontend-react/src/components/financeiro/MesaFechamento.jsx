@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFechamentoNativo } from "../../hooks/useFechamentoNativo.js";
 import { useResumoSalvo } from "../../hooks/useResumoSalvo.js";
 import { useCalculoShopeeSalvo } from "../../hooks/useCalculoShopeeSalvo.js";
+import { useVersoesShopee } from "../../hooks/useVersoesShopee.js";
 import { ehAdmin } from "../../services/apiClient.js";
 import { formatarDataHora, rotularCompetencia } from "../../utils/dates.js";
 import { normalizarLinhas } from "../../utils/financeiro/produtos.js";
@@ -52,7 +53,8 @@ import { ResultadoTab } from "./ResultadoTab.jsx";
 import { ConciliacaoTab } from "./ConciliacaoTab.jsx";
 import { ResultadoDestaque } from "./mesa/ResultadoDestaque.jsx";
 import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mesa/ResultadoShopeeApi.jsx";
-import { baixarPlanilhaShopeeApi } from "../../services/fechamentoShopeeApi.js";
+import { baixarPlanilhaShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
+import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
 import { PainelEtapas, AcaoPrincipal, ICONES } from "./mesa/PainelEtapas.jsx";
@@ -118,8 +120,10 @@ export function MesaFechamento({
   onTrabalho,
 }) {
   const f = useFechamentoNativo({ clienteSlug, clienteNome, clienteId, clienteContaId, marketplace, periodo, onSalvo });
+  useEffect(() => setConfirmouLegado(false), [f.duplicidade]);
   const [drawer, setDrawer] = useState(null); // preparar | pendencias | detalhes | entrega
   const [confirmando, setConfirmando] = useState(null); // salvar_publicar | publicar
+  const [confirmouLegado, setConfirmouLegado] = useState(false);
   const [apresentacaoAlterada, setApresentacaoAlterada] = useState(false);
   const [pedidoProdutos, setPedidoProdutos] = useState(null);
   const [processadoEm, setProcessadoEm] = useState(null);
@@ -164,14 +168,36 @@ export function MesaFechamento({
   const processando = f.estado === "processando";
   const salvando = f.estado === "salvando";
   const salvoSemProcessar = !p && !!entrega;
-  const salvo = useResumoSalvo({ entregaId: entrega?.id ?? null, habilitado: f.marketplaceSuportado && salvoSemProcessar });
+  const salvo = useResumoSalvo({
+    entregaId: entrega?.id ?? null,
+    habilitado: f.marketplaceSuportado && salvoSemProcessar,
+    versao: entrega?.updated_at ?? null,
+  });
+
+  // Versões do fechamento Shopee via API (cálculos imutáveis no PostgreSQL).
+  const versoesShopee = useVersoesShopee({ clienteSlug, clienteContaId, periodo, habilitado: f.modoShopeeApi });
+  const recarregarVersoes = versoesShopee.recarregar;
+  const entregaAtualShopee = versoesShopee.dados?.entregaAtual ?? null;
+  // Versão anterior aberta pelo histórico (null = a vigente).
+  const [versaoVista, setVersaoVista] = useState(null);
+  useEffect(() => setVersaoVista(null), [clienteSlug, clienteContaId, periodo]);
+  useEffect(() => {
+    if (f.estado === "salvo") recarregarVersoes();
+  }, [f.estado, recarregarVersoes]);
 
   // Fechamento Shopee via API SALVO: reabre o cálculo gravado (mesmos números,
   // Excel junto, sem Shopee). Falhou → cai no resumo gravado na entrega.
   const calculoSalvoId =
     f.marketplace === "shopee" && salvo.metadados?.fonteVendas === "api-shopee" ? salvo.metadados?.shopeeApi?.calculoId ?? null : null;
-  const calculoSalvo = useCalculoShopeeSalvo({ clienteSlug, clienteContaId, periodo, calculoId: calculoSalvoId, habilitado: salvoSemProcessar });
-  const pSalvoShopee = salvoSemProcessar && calculoSalvo.dados ? calculoSalvo.dados : null;
+  // A vigente segundo o servidor (após restaurar, antes de a entrega ser relida).
+  const calculoVigenteId = entregaAtualShopee && !entregaAtualShopee.legado ? entregaAtualShopee.calculoId : calculoSalvoId;
+  const calculoAbertoId = versaoVista ?? calculoVigenteId;
+  const calculoSalvo = useCalculoShopeeSalvo({ clienteSlug, clienteContaId, periodo, calculoId: calculoAbertoId, habilitado: !p && (salvoSemProcessar || !!versaoVista) });
+  const pSalvoShopee = !p && (salvoSemProcessar || !!versaoVista) && calculoSalvo.dados ? calculoSalvo.dados : null;
+  // A versão restaurada virou a vigente: o histórico deixa de "ver anterior".
+  useEffect(() => {
+    if (versaoVista && versaoVista === calculoVigenteId) setVersaoVista(null);
+  }, [versaoVista, calculoVigenteId]);
   // O que a tela mostra como resultado Shopee via API: o processado agora ou o salvo.
   const pv = p || pSalvoShopee;
   const [baixandoExcel, setBaixandoExcel] = useState(false);
@@ -190,6 +216,35 @@ export function MesaFechamento({
     origemAutoRef.current = calculoSalvoId;
     definirFonte("api");
   }, [calculoSalvoId, f.marketplace, definirFonte]);
+
+  const [restauro, setRestauro] = useState({ estado: "idle", erro: null, legado: null, confirmou: false });
+  useEffect(() => setRestauro({ estado: "idle", erro: null, legado: null, confirmou: false }), [versaoVista]);
+  const restaurarVersao = useCallback(
+    async ({ confirmarLegado = false } = {}) => {
+      if (!versaoVista || !pSalvoShopee?.resultadoSha256) return;
+      setRestauro((r) => ({ ...r, estado: "salvando", erro: null }));
+      try {
+        const r = await restaurarVersaoShopeeApi({
+          clienteSlug,
+          clienteContaId,
+          periodo,
+          calculoId: versaoVista,
+          resultadoSha256: pSalvoShopee.resultadoSha256,
+          confirmarSubstituicaoLegado: confirmarLegado,
+        });
+        setRestauro({ estado: "idle", erro: null, legado: null, confirmou: false });
+        onSalvo?.(r?.entrega || null);
+        recarregarVersoes();
+      } catch (err) {
+        if (err?.codigo === "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO") {
+          setRestauro({ estado: "legado", erro: null, legado: err.entregaAtual || null, confirmou: false });
+          return;
+        }
+        setRestauro((r) => ({ ...r, estado: "idle", erro: err?.message || "Não foi possível restaurar a versão." }));
+      }
+    },
+    [versaoVista, pSalvoShopee, clienteSlug, clienteContaId, periodo, onSalvo, recarregarVersoes]
+  );
 
   const summary = p?.summary || (salvoSemProcessar ? salvo.summary : null);
   // A leitura (GET /financeiro) tem um fechamento gravado da competência —
@@ -451,9 +506,9 @@ export function MesaFechamento({
       : { rotulo: nomesDosArquivos.length || p ? "Trocar" : "Enviar", onClick: abrirPreparar },
     ajustes: { rotulo: "Editar", onClick: abrirPreparar },
     processar: p
-      ? { rotulo: shopeeApi ? "Recalcular" : "Refazer", onClick: f.reprocessar, disabled: processando || salvando }
+      ? { rotulo: shopeeApi ? "Recalcular com a base atual" : "Refazer", onClick: f.reprocessar, disabled: processando || salvando }
       : salvoSemProcessar
-        ? { rotulo: entregaShopeeApi ? "Recalcular" : "Reprocessar", onClick: abrirPreparar }
+        ? { rotulo: entregaShopeeApi ? "Recalcular com a base atual" : "Reprocessar", onClick: abrirPreparar }
         : f.validacao.ok
           ? { rotulo: "Processar", onClick: f.processar, disabled: processando }
           : null,
@@ -531,18 +586,23 @@ export function MesaFechamento({
     // API Shopee: salvar grava o rascunho da competência (o servidor recalcula
     // e confere). Publicar ao cliente fica para depois da homologação.
     const salvavel = !!p.extracao?.id && !!p.resultadoSha256;
+    const nVersoes = versoesShopee.dados?.versoes?.length ?? 0;
+    // Já há uma versão da API salva (sem link ao cliente): salvar de novo cria
+    // uma versão nova e a anterior fica no histórico — nada se perde, então
+    // não pergunta. Legado (planilha) ou publicado seguem pelo aviso.
+    const novaVersaoDireta = !!entregaAtualShopee && !entregaAtualShopee.legado && !entregaAtualShopee.publicado && !entregaAtualShopee.temToken;
     rodape = f.duplicidade ? (
       <p className="vf-fin-mesa-painel__nota">Decida no aviso ao lado se substitui o fechamento salvo.</p>
     ) : (
       <>
         <AcaoPrincipal
           tom="sucesso"
-          titulo={salvando ? "Salvando…" : "Salvar fechamento"}
-          apoio="Grava o rascunho desta competência"
+          titulo={salvando ? "Salvando…" : "Salvar nova versão"}
+          apoio={nVersoes ? `Grava a v${nVersoes + 1}; as anteriores continuam no histórico` : "Grava a v1 desta competência"}
           icone={ICONES.enviar}
           disabled={salvando || !salvavel}
           aria-busy={salvando ? "true" : undefined}
-          onClick={() => f.salvar()}
+          onClick={() => f.salvar(novaVersaoDireta ? { substituir: true } : undefined)}
         />
         <VFButton disabled={!podeBaixarExcel || baixandoExcel} aria-busy={baixandoExcel ? "true" : undefined} onClick={baixarPlanilha}>
           {baixandoExcel ? "Gerando Excel…" : "Baixar Excel"}
@@ -569,7 +629,7 @@ export function MesaFechamento({
         {erroExcel ? <p className="vf-field__hint" role="alert">{erroExcel}</p> : null}
         <p className="vf-fin-mesa-painel__nota" role="status">
           {f.estado === "salvo" ? "Fechamento salvo como rascunho. " : ""}
-          Link para o cliente: em homologação para a API Shopee. Para atualizar, use Recalcular (sem Shopee) ou uma nova extração em Preparar.
+          Link para o cliente: em homologação para a API Shopee. Para atualizar: Recalcular com a base atual (mesmas vendas, sem Shopee) ou Atualizar vendas pela Shopee, em Preparar. As versões anteriores ficam em Versões.
         </p>
       </>
     );
@@ -691,18 +751,78 @@ export function MesaFechamento({
       ? `Fechamento salvo em ${formatarDataHora(entrega.created_at)}${entrega.publicado ? ` · publicado em ${formatarDataHora(entrega.published_at)}` : ""}. Processe de novo para atualizar.`
       : null;
 
+  const versaoAberta = versaoVista ? (versoesShopee.dados?.versoes || []).find((v) => v.id === versaoVista) || null : null;
+  const versaoVigente = (versoesShopee.dados?.versoes || []).find((v) => v.vigente) || null;
+  const bannerVersaoAnterior =
+    versaoVista && pSalvoShopee ? (
+      <VFBanner
+        tone={restauro.estado === "legado" ? "danger" : "info"}
+        role="status"
+        title={`Você está vendo a v${versaoAberta?.numero ?? "?"}${versaoAberta ? `, salva por ${versaoAberta.criadoPor?.nome || "—"} em ${formatarDataHora(versaoAberta.criadoEm)}` : ""}`}
+        actions={
+          restauro.estado === "legado" ? (
+            <>
+              <VFButton variant="danger" size="sm" disabled={!restauro.confirmou} onClick={() => restaurarVersao({ confirmarLegado: true })}>
+                Substituir rascunho legado
+              </VFButton>
+              <VFButton variant="ghost" size="sm" onClick={() => setRestauro({ estado: "idle", erro: null, legado: null, confirmou: false })}>
+                Cancelar
+              </VFButton>
+            </>
+          ) : (
+            <>
+              <VFButton size="sm" disabled={restauro.estado === "salvando"} aria-busy={restauro.estado === "salvando" ? "true" : undefined} onClick={() => restaurarVersao()}>
+                {restauro.estado === "salvando" ? "Restaurando…" : "Tornar esta a versão vigente"}
+              </VFButton>
+              <VFButton variant="ghost" size="sm" onClick={() => setVersaoVista(null)}>
+                Voltar à versão vigente
+              </VFButton>
+            </>
+          )
+        }
+      >
+        {restauro.estado === "legado" ? (
+          <>
+            O fechamento salvo hoje é um rascunho legado (planilha){restauro.legado ? `, de ${rotuloEntregaAtual(restauro.legado)}` : ""}, sem histórico: torná-la vigente apaga esse rascunho.
+            <label className="vf-fin-versoes__confirma">
+              <input type="checkbox" checked={restauro.confirmou} onChange={(e) => setRestauro((r) => ({ ...r, confirmou: e.target.checked }))} /> Entendo que o rascunho legado será
+              substituído e não poderá ser recuperado.
+            </label>
+          </>
+        ) : (
+          <>
+            Números desta versão, com os custos congelados nela — sem consultar a Shopee.
+            {versaoVigente ? ` A versão vigente é a v${versaoVigente.numero}.` : " Esta competência não tem versão vigente da API."}
+            {restauro.erro ? <span className="vf-status is-danger" role="alert"> {restauro.erro}</span> : null}
+          </>
+        )}
+      </VFBanner>
+    ) : null;
+  const barraVersao =
+    shopeeApi && (versoesShopee.dados?.versoes?.length || entregaAtualShopee) ? (
+      <BarraVersaoShopee
+        versoes={versoesShopee.dados}
+        calculoAbertoId={!p ? calculoAbertoId : null}
+        processadoNaoSalvo={!!p && f.estado !== "salvo"}
+        onAbrirVersoes={() => setDrawer("versoes")}
+      />
+    ) : null;
+
   let conteudo;
   if ((p && shopeeApi) || pSalvoShopee) {
     conteudo = (
-      <ResultadoShopeeApi
-        processamento={pv}
-        periodoLabel={periodoLabel}
-        salvoEm={!p && entrega ? entrega.created_at : null}
-        onBaixarExcel={podeBaixarExcel ? baixarPlanilha : null}
-        onPendencias={() => document.getElementById("pendencias-shopee-api")?.setAttribute("open", "")}
-      />
+      <>
+        {bannerVersaoAnterior}
+        <ResultadoShopeeApi
+          processamento={pv}
+          periodoLabel={periodoLabel}
+          salvoEm={!p ? pSalvoShopee?.calculo?.criadoEm || entrega?.created_at || null : null}
+          onBaixarExcel={podeBaixarExcel ? baixarPlanilha : null}
+          onPendencias={() => document.getElementById("pendencias-shopee-api")?.setAttribute("open", "")}
+        />
+      </>
     );
-  } else if (salvoSemProcessar && calculoSalvoId && calculoSalvo.carregando) {
+  } else if (!p && (calculoSalvoId || versaoVista) && calculoSalvo.carregando) {
     conteudo = (
       <div className="vf-card vf-fin-mesa-vazio" aria-busy="true">
         <div className="vf-skeleton vf-skeleton--title" />
@@ -710,7 +830,7 @@ export function MesaFechamento({
         <div className="vf-skeleton vf-skeleton--row" />
       </div>
     );
-  } else if (salvoSemProcessar && calculoSalvoId && calculoSalvo.erro) {
+  } else if (!p && (calculoSalvoId || versaoVista) && calculoSalvo.erro) {
     // O cálculo gravado não abriu (motor que não reproduz, conta fora do
     // piloto…): os números que valem são os gravados na entrega.
     conteudo = (
@@ -854,7 +974,30 @@ export function MesaFechamento({
             </div>
           )}
 
-          {f.duplicidade && (
+          {f.duplicidade?.legado && (
+            <VFBanner
+              tone="danger"
+              role="alert"
+              title={`${periodoLabel} tem um rascunho legado (planilha) salvo para esta operação`}
+              actions={
+                <>
+                  <VFButton variant="danger" size="sm" disabled={salvando || !confirmouLegado} onClick={f.substituirLegado}>
+                    {salvando ? "Substituindo…" : "Substituir rascunho legado"}
+                  </VFButton>
+                  <VFButton variant="ghost" size="sm" onClick={f.resetar}>
+                    Cancelar
+                  </VFButton>
+                </>
+              }
+            >
+              {f.duplicidade.entregaAtual ? `Criado por ${rotuloEntregaAtual(f.duplicidade.entregaAtual)}. ` : ""}
+              Esse rascunho não tem histórico: salvar a nova versão substitui o conteúdo dele, que não poderá ser recuperado. As versões salvas pela API continuam no histórico.
+              <label className="vf-fin-versoes__confirma">
+                <input type="checkbox" checked={confirmouLegado} onChange={(e) => setConfirmouLegado(e.target.checked)} /> Entendo que o rascunho legado será substituído.
+              </label>
+            </VFBanner>
+          )}
+          {f.duplicidade && !f.duplicidade.legado && (
             <VFBanner
               tone={f.duplicidade.publicado ? "danger" : "warning"}
               role="alert"
@@ -866,7 +1009,7 @@ export function MesaFechamento({
               actions={
                 <>
                   <VFButton variant="danger" size="sm" disabled={salvando} onClick={f.substituir}>
-                    {salvando ? "Substituindo…" : "Substituir"}
+                    {salvando ? "Substituindo…" : shopeeApi ? "Salvar nova versão" : "Substituir"}
                   </VFButton>
                   <VFButton variant="ghost" size="sm" onClick={f.resetar}>
                     Cancelar
@@ -876,7 +1019,9 @@ export function MesaFechamento({
             >
               {f.duplicidade.publicado
                 ? "Substituir grava um novo fechamento desta competência. O link que já está com o cliente continua abrindo o fechamento antigo; o novo ganha um link próprio quando for publicado."
-                : "Substituir atualiza a entrega existente com o que acabou de ser processado."}
+                : shopeeApi
+                  ? "Salvar grava uma nova versão desta competência; a versão atual continua no histórico de versões."
+                  : "Substituir atualiza a entrega existente com o que acabou de ser processado."}
             </VFBanner>
           )}
 
@@ -905,6 +1050,7 @@ export function MesaFechamento({
             </div>
           )}
 
+          {barraVersao}
           {conteudo}
           {conciliacaoAvulsa}
         </div>
@@ -943,7 +1089,11 @@ export function MesaFechamento({
                 Cancelar
               </VFButton>
               <VFButton variant="primary" disabled={!f.validacao.ok || processando} onClick={processarAgora}>
-                {p || salvoSemProcessar ? (shopeeApi ? "Recalcular" : "Reprocessar") : "Processar fechamento"}
+                {p || salvoSemProcessar
+                  ? shopeeApi
+                    ? f.origemShopee === "shopee" ? "Atualizar vendas pela Shopee" : "Recalcular com a base atual"
+                    : "Reprocessar"
+                  : "Processar fechamento"}
               </VFButton>
             </>
           }
@@ -1069,6 +1219,26 @@ export function MesaFechamento({
             </p>
           </div>
         </VFDrawer>
+      )}
+
+      {drawer === "versoes" && (
+        <PainelVersoesShopee
+          versoes={versoesShopee.dados}
+          carregando={versoesShopee.carregando}
+          erro={versoesShopee.erro}
+          periodoLabel={periodoLabel}
+          clienteSlug={clienteSlug}
+          clienteContaId={clienteContaId}
+          periodo={periodo}
+          calculoAbertoId={!p ? calculoAbertoId : null}
+          avisoDescartar={!!p && f.estado !== "salvo"}
+          onAbrir={(v) => {
+            if (p) f.resetar();
+            setVersaoVista(v.id === calculoVigenteId ? null : v.id);
+            setDrawer(null);
+          }}
+          onClose={fecharDrawer}
+        />
       )}
 
       {drawer === "pendencias" && p && (

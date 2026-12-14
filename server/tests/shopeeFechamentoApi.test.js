@@ -281,6 +281,25 @@ async function testarExtracao() {
   eq("serviço: custo da base vinculada aplicado", out.detailedRows[0].CMV, 5);
   eq("ADS vazio ⇒ resultado final NÃO calculado", [out.summary.adsStatus, out.summary.finalResult, out.summary.adsTotal], ["nao_informado", null, null]);
   ok("ADS vazio ⇒ pendência", out.pendencias.some((p) => p.codigo === "ADS_NAO_INFORMADO"));
+  {
+    // Excel sob demanda: processar sem Excel; baixar depois da extração gravada
+    // devolve a MESMA planilha; impressão divergente é recusada.
+    const sem = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11", incluirExcel: false }, baseDeps);
+    ok("processar sem Excel: excelBase64 nulo e extração gravada", sem.excelBase64 === null && !!sem.extracao?.id);
+    const baixado = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11", origem: "salva", extracaoIdRaw: sem.extracao.id, resultadoSha256EsperadoRaw: sem.resultadoSha256 }, baseDeps);
+    const inline = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11", origem: "salva", extracaoIdRaw: sem.extracao.id }, baseDeps);
+    const abas = (b64) => { const wb = XLSX.read(Buffer.from(b64, "base64"), { type: "buffer" }); return JSON.stringify(wb.SheetNames.map((n) => [n, XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1 })])); };
+    ok("Excel sob demanda = Excel que vinha junto (todas as abas)", baixado.resultadoSha256 === sem.resultadoSha256 && abas(baixado.excelBase64) === abas(inline.excelBase64));
+    await assert.rejects(
+      () => gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11", origem: "salva", extracaoIdRaw: sem.extracao.id, resultadoSha256EsperadoRaw: "0".repeat(64) }, baseDeps),
+      (e) => e.code === "RESULTADO_DIVERGENTE" && e.statusCode === 409
+    );
+    checks += 1;
+    console.log("  ok  Excel sob demanda recusa resultado diferente do da tela");
+    const semGravar = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11", incluirExcel: false },
+      { ...baseDeps, repo: { ...baseDeps.repo, gravarExtracao: async () => { throw new Error("db fora"); } } });
+    ok("extração não gravada: Excel vai junto mesmo sem pedir", !!semGravar.avisoPersistencia && typeof semGravar.excelBase64 === "string");
+  }
   const out30 = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "ultimos30", ajustesRaw: { ads: "0" }, incluirExcel: false, incluirSnapshot: true }, baseDeps);
   eq("últimos 30 dias completos até ontem", [out30.periodo.de, out30.periodo.ate], ["2026-11-07", "2026-12-06"]);
   eq("ADS 0 explícito ⇒ informado", out30.summary.adsStatus, "informado");

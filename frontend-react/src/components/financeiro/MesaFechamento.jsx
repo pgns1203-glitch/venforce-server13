@@ -52,6 +52,7 @@ import { ResultadoTab } from "./ResultadoTab.jsx";
 import { ConciliacaoTab } from "./ConciliacaoTab.jsx";
 import { ResultadoDestaque } from "./mesa/ResultadoDestaque.jsx";
 import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mesa/ResultadoShopeeApi.jsx";
+import { baixarPlanilhaShopeeApi } from "../../services/fechamentoShopeeApi.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
 import { PainelEtapas, AcaoPrincipal, ICONES } from "./mesa/PainelEtapas.jsx";
@@ -173,6 +174,13 @@ export function MesaFechamento({
   const pSalvoShopee = salvoSemProcessar && calculoSalvo.dados ? calculoSalvo.dados : null;
   // O que a tela mostra como resultado Shopee via API: o processado agora ou o salvo.
   const pv = p || pSalvoShopee;
+  const [baixandoExcel, setBaixandoExcel] = useState(false);
+  const [erroExcel, setErroExcel] = useState(null);
+  // Resultado da API Shopee sem o Excel embutido: baixa sob demanda.
+  const excelShopeeSobDemanda =
+    !!pv && !pv.excelBase64 && pv.fonteVendas === "api" && pv.marketplace === "shopee" && !!(pv.calculo?.id || (pv.extracao?.id && pv.resultadoSha256));
+  const podeBaixarExcel = !!pv?.excelBase64 || excelShopeeSobDemanda;
+  useEffect(() => setErroExcel(null), [pv]);
   const definirFonte = f.definirFonte;
   const origemAutoRef = useRef(null);
   useEffect(() => {
@@ -251,12 +259,34 @@ export function MesaFechamento({
   }
 
   // ── Ações ───────────────────────────────────────────────────────────
-  function baixarPlanilha() {
-    // API Shopee: o Excel veio na resposta do servidor (processamento ou
-    // fechamento salvo) — baixar não consulta a Shopee nem recalcula.
+  async function baixarPlanilha() {
     const fonte = p || pSalvoShopee;
     const nome = fonte?.excelFileName || nomeDaPlanilhaProcessada({ marketplace: f.marketplace, periodo });
-    baixarBlob(base64ParaBlob(fonte.excelBase64, TIPO_XLSX), nome);
+    if (fonte?.excelBase64) {
+      baixarBlob(base64ParaBlob(fonte.excelBase64, TIPO_XLSX), nome);
+      return;
+    }
+    // API Shopee: o Excel é gerado só no clique, da extração GRAVADA (não
+    // consulta a Shopee) — o servidor confere que é o resultado em tela.
+    if (!excelShopeeSobDemanda || baixandoExcel) return;
+    setBaixandoExcel(true);
+    setErroExcel(null);
+    try {
+      const blob = await baixarPlanilhaShopeeApi({
+        clienteSlug,
+        clienteContaId,
+        periodo,
+        calculoId: fonte.calculo?.id ?? null,
+        extracaoId: fonte.extracao?.id ?? null,
+        ajustes: fonte.ajustesEnviados || {},
+        resultadoSha256: fonte.resultadoSha256 ?? null,
+      });
+      baixarBlob(blob, nome);
+    } catch (err) {
+      setErroExcel(err?.message || "Não foi possível baixar a planilha.");
+    } finally {
+      setBaixandoExcel(false);
+    }
   }
 
   async function salvarEPublicar() {
@@ -514,9 +544,10 @@ export function MesaFechamento({
           aria-busy={salvando ? "true" : undefined}
           onClick={() => f.salvar()}
         />
-        <VFButton disabled={!p.excelBase64} onClick={baixarPlanilha}>
-          Baixar Excel
+        <VFButton disabled={!podeBaixarExcel || baixandoExcel} aria-busy={baixandoExcel ? "true" : undefined} onClick={baixarPlanilha}>
+          {baixandoExcel ? "Gerando Excel…" : "Baixar Excel"}
         </VFButton>
+        {erroExcel ? <p className="vf-field__hint" role="alert">{erroExcel}</p> : null}
         <p className="vf-fin-mesa-painel__nota">
           {salvavel
             ? "Salvo, abre de novo sem consultar a Shopee. O link para o cliente (API Shopee) ainda está em homologação."
@@ -528,12 +559,14 @@ export function MesaFechamento({
     rodape = (
       <>
         <AcaoPrincipal
-          titulo="Baixar Excel"
+          titulo={baixandoExcel ? "Gerando Excel…" : "Baixar Excel"}
           apoio="O fechamento salvo, pedido a pedido"
           icone={ICONES.arquivo}
-          disabled={!pv?.excelBase64}
+          disabled={!podeBaixarExcel || baixandoExcel}
+          aria-busy={baixandoExcel ? "true" : undefined}
           onClick={baixarPlanilha}
         />
+        {erroExcel ? <p className="vf-field__hint" role="alert">{erroExcel}</p> : null}
         <p className="vf-fin-mesa-painel__nota" role="status">
           {f.estado === "salvo" ? "Fechamento salvo como rascunho. " : ""}
           Link para o cliente: em homologação para a API Shopee. Para atualizar, use Recalcular (sem Shopee) ou uma nova extração em Preparar.
@@ -665,7 +698,7 @@ export function MesaFechamento({
         processamento={pv}
         periodoLabel={periodoLabel}
         salvoEm={!p && entrega ? entrega.created_at : null}
-        onBaixarExcel={pv.excelBase64 ? baixarPlanilha : null}
+        onBaixarExcel={podeBaixarExcel ? baixarPlanilha : null}
         onPendencias={() => document.getElementById("pendencias-shopee-api")?.setAttribute("open", "")}
       />
     );

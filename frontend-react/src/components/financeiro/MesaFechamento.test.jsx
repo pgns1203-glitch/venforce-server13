@@ -50,12 +50,13 @@ vi.mock("../../services/fechamentoViaApiApi.js", async (orig) => ({
 
 // Salvar a planilha de custos como base (POST /importar-base) — controlado por teste.
 // Modo API Shopee (GET status + POST processamento) — controlado por teste.
-const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn() }));
+const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn() }));
 vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   obterStatusFechamentoShopeeApi: shopeeApi.status,
   processarFechamentoShopeeApi: shopeeApi.processar,
   salvarFechamentoShopeeApi: shopeeApi.salvar,
   obterCalculoShopeeApi: shopeeApi.calculo,
+  baixarPlanilhaShopeeApi: shopeeApi.baixar,
 }));
 
 const bases = vi.hoisted(() => ({ importar: vi.fn() }));
@@ -1598,6 +1599,40 @@ describe("Mesa · origem API Shopee", () => {
     expect(clique.mock.instances[0].download).toBe("fechamento-shopee-api-42-2026-08.xlsx");
     expect(shopeeApi.processar).toHaveBeenCalledTimes(1);
     clique.mockRestore();
+  });
+
+  it("Excel sob demanda: sem excelBase64 na resposta, baixa da extração gravada no clique (sem nova extração)", async () => {
+    shopeeApi.processar.mockResolvedValue({ ...respostaShopeeApi(), excelBase64: null });
+    shopeeApi.baixar.mockResolvedValue(new Blob(["xlsx"]));
+    const criar = vi.fn(() => "blob:x");
+    globalThis.URL.createObjectURL = criar;
+    globalThis.URL.revokeObjectURL = vi.fn();
+    const clique = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const usuario = userEvent.setup();
+    const drawer = await escolherApiShopee(usuario);
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+    const botao = screen.getAllByRole("button", { name: "Baixar Excel" })[0];
+    expect(botao).toBeEnabled();
+    await usuario.click(botao);
+    await waitFor(() => expect(criar).toHaveBeenCalled());
+    expect(shopeeApi.baixar).toHaveBeenCalledWith(expect.objectContaining({ calculoId: null, extracaoId: 501, resultadoSha256: "b".repeat(64) }));
+    expect(clique.mock.instances[0].download).toBe("fechamento-shopee-api-42-2026-08.xlsx");
+    expect(shopeeApi.processar).toHaveBeenCalledTimes(1);
+    clique.mockRestore();
+  });
+
+  it("Excel sob demanda: base mudou desde o processamento → mostra o motivo, não baixa outra planilha", async () => {
+    shopeeApi.processar.mockResolvedValue({ ...respostaShopeeApi(), excelBase64: null });
+    shopeeApi.baixar.mockRejectedValue(new Error("Os números mudaram desde o processamento (base de custos atualizada?). Processe de novo para baixar a planilha."));
+    const usuario = userEvent.setup();
+    const drawer = await escolherApiShopee(usuario);
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+    await usuario.click(screen.getAllByRole("button", { name: "Baixar Excel" })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Os números mudaram desde o processamento/);
   });
 
   it("cobertura não representativa aparece como alerta, nunca como margem da operação", async () => {

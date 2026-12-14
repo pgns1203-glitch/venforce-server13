@@ -226,7 +226,7 @@ async function obterStatusFechamentoShopeeApi(params, depsOverride = {}) {
 //   "salva"  → usa a extração gravada (extracaoId ou a mais recente), sem Shopee.
 // Calcula sempre com a base ATUAL. `snapshot` (só CLI/teste) recalcula sem gravar.
 async function gerarFechamentoShopeeApi(
-  { clienteSlugRaw, clienteContaIdRaw, periodoRaw, deRaw, ateRaw, ajustesRaw = {}, origem = "shopee", extracaoIdRaw = null, userId = null, snapshot = null, snapshotAnterior = null, incluirExcel = true, incluirSnapshot = false, limitePedidos = null },
+  { clienteSlugRaw, clienteContaIdRaw, periodoRaw, deRaw, ateRaw, ajustesRaw = {}, origem = "shopee", extracaoIdRaw = null, userId = null, snapshot = null, snapshotAnterior = null, incluirExcel = true, incluirSnapshot = false, limitePedidos = null, resultadoSha256EsperadoRaw = null },
   depsOverride = {}
 ) {
   const deps = { ...defaultDeps(), ...depsOverride };
@@ -286,6 +286,15 @@ async function gerarFechamentoShopeeApi(
   }
 
   const resultado = calcular(snap, custos, ajustes);
+  const sha = repo.impressaoResultado(resultado);
+  // Download sob demanda: a planilha tem de ser a do resultado em tela. Se a
+  // base de custos (ou o motor) mudou desde o processamento, recusa.
+  const esperado = String(resultadoSha256EsperadoRaw || "").trim();
+  if (esperado && esperado !== sha) {
+    throw criarErro(409, "Os números mudaram desde o processamento (base de custos atualizada?). Processe de novo para baixar a planilha.", "RESULTADO_DIVERGENTE");
+  }
+  // Sem extração gravada não há como pedir o Excel depois: vai junto.
+  const comExcel = incluirExcel || (!snapshot && origemNorm === "shopee" && !extracao && !limitePedidos);
   const out = {
     ok: true,
     fonteVendas: "api",
@@ -299,9 +308,9 @@ async function gerarFechamentoShopeeApi(
     costsSource: custos.costMap ? "base" : null,
     costsBase: custos.base,
     ...resultado,
-    resultadoSha256: repo.impressaoResultado(resultado),
+    resultadoSha256: sha,
     excelFileName: nomeExcel(ctx),
-    excelBase64: incluirExcel ? excelBase64(resultado, ctx, snap) : null,
+    excelBase64: comExcel ? excelBase64(resultado, ctx, snap) : null,
   };
   if (incluirSnapshot) out.snapshot = snap;
   return out;

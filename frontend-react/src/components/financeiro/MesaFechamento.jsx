@@ -55,6 +55,8 @@ import { ResultadoDestaque } from "./mesa/ResultadoDestaque.jsx";
 import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mesa/ResultadoShopeeApi.jsx";
 import { baixarPlanilhaShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
 import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
+import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
+import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
 import { PainelEtapas, AcaoPrincipal, ICONES } from "./mesa/PainelEtapas.jsx";
@@ -798,14 +800,24 @@ export function MesaFechamento({
         )}
       </VFBanner>
     ) : null;
+  // Custos na base oficial: a partir do resultado Shopee em tela (produtos vendidos).
+  const custosDisponiveis = shopeeApi && !!pv?.detailedRows?.length && !!f.statusShopee.base?.vinculada;
+  // (sem hook: este trecho vem depois de retornos antecipados da mesa)
+  const semCustoShopee = custosDisponiveis ? linhasDeCusto(pv.detailedRows).filter((l) => l.semCusto).length : 0;
   const barraVersao =
-    shopeeApi && (versoesShopee.dados?.versoes?.length || entregaAtualShopee) ? (
+    shopeeApi && (versoesShopee.dados?.versoes?.length || entregaAtualShopee || pv) ? (
       <BarraVersaoShopee
         versoes={versoesShopee.dados}
         calculoAbertoId={!p ? calculoAbertoId : null}
         processadoNaoSalvo={!!p && f.estado !== "salvo"}
         onAbrirVersoes={() => setDrawer("versoes")}
-      />
+      >
+        {custosDisponiveis ? (
+          <VFButton size="sm" variant="ghost" onClick={() => setDrawer("custos")}>
+            Custos{semCustoShopee ? ` · ${semCustoShopee} sem custo` : ""}
+          </VFButton>
+        ) : null}
+      </BarraVersaoShopee>
     ) : null;
 
   let conteudo;
@@ -1219,6 +1231,22 @@ export function MesaFechamento({
             </p>
           </div>
         </VFDrawer>
+      )}
+
+      {drawer === "custos" && pv && (
+        <PainelCustosShopee
+          processamento={pv}
+          clienteSlug={clienteSlug}
+          clienteContaId={clienteContaId}
+          periodo={periodo}
+          reprocessando={processando}
+          onRecalcular={() => {
+            setDrawer(null);
+            setVersaoVista(null);
+            f.reprocessarComBaseAtual();
+          }}
+          onClose={fecharDrawer}
+        />
       )}
 
       {drawer === "versoes" && (

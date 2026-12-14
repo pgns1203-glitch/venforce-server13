@@ -50,7 +50,7 @@ vi.mock("../../services/fechamentoViaApiApi.js", async (orig) => ({
 
 // Salvar a planilha de custos como base (POST /importar-base) — controlado por teste.
 // Modo API Shopee (GET status + POST processamento) — controlado por teste.
-const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn(), versoes: vi.fn(), comparar: vi.fn(), restaurar: vi.fn() }));
+const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn(), versoes: vi.fn(), comparar: vi.fn(), restaurar: vi.fn(), consultarCustos: vi.fn(), aplicarCustos: vi.fn() }));
 vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   obterStatusFechamentoShopeeApi: shopeeApi.status,
   processarFechamentoShopeeApi: shopeeApi.processar,
@@ -60,6 +60,8 @@ vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   listarVersoesShopeeApi: shopeeApi.versoes,
   compararVersoesShopeeApi: shopeeApi.comparar,
   restaurarVersaoShopeeApi: shopeeApi.restaurar,
+  consultarCustosShopeeApi: shopeeApi.consultarCustos,
+  aplicarCustosShopeeApi: shopeeApi.aplicarCustos,
 }));
 
 const bases = vi.hoisted(() => ({ importar: vi.fn() }));
@@ -1885,5 +1887,94 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     await usuario.click(botao);
     await waitFor(() => expect(shopeeApi.salvar).toHaveBeenCalledTimes(2));
     expect(shopeeApi.salvar.mock.calls[1][0]).toMatchObject({ substituir: true, confirmarSubstituicaoLegado: true });
+  });
+});
+
+describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
+  const CONSULTA = {
+    ok: true,
+    base: { id: 3, slug: "base-zenite", nome: "Base Zenite" },
+    contas: [
+      { cliente: "Zenite", conta: "Shopee Zenite", contaId: 42 },
+      { cliente: "Loja Irmã", conta: "Shopee Irmã", contaId: 43 },
+    ],
+    custos: [{ item: "10", model: "", atual: { custo: 20, imposto: 12 }, conflito: null }],
+  };
+
+  async function abrirCustos(usuario) {
+    shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
+    shopeeApi.processar.mockResolvedValue(respostaShopeeApi());
+    shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [], entregaAtual: null });
+    shopeeApi.consultarCustos.mockResolvedValue(CONSULTA);
+    rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    render(<MesaFechamento {...props} marketplace="shopee" />);
+    await within(painel()).findByText("Base Zenite · vinculada");
+    const drawer = await abrirPreparo(usuario, { origem: "api" });
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+    await usuario.click(within(screen.getByTestId("barra-versao-shopee")).getByRole("button", { name: /^Custos/ }));
+    const painelCustos = await screen.findByTestId("painel-custos-shopee");
+    await within(painelCustos).findByText("R$ 20,00");
+    return painelCustos;
+  }
+
+  it("lê o custo atual da base da conta, confirma anterior → novo com as contas da base e grava em lote", async () => {
+    shopeeApi.aplicarCustos.mockResolvedValue({ ok: true, lote: "x", base: CONSULTA.base, aplicados: [{ item: "10", model: "", acao: "atualizado", custoAnterior: 20, custoNovo: 35 }] });
+    const usuario = userEvent.setup();
+    const p = await abrirCustos(usuario);
+    expect(shopeeApi.consultarCustos).toHaveBeenCalledWith(expect.objectContaining({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08", itens: [{ item: "10", model: "" }] }), expect.any(Object));
+    expect(screen.getByText(/usada também por: Loja Irmã · Shopee Irmã/)).toBeInTheDocument();
+    await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");
+    await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\) na base oficial/ }));
+    const conf = within(p).getByTestId("confirmacao-custos");
+    expect(conf).toHaveTextContent("R$ 20,00");
+    expect(conf).toHaveTextContent("R$ 35,00");
+    expect(conf).toHaveTextContent("+75%");
+    expect(conf).toHaveTextContent(/Variação acima de 50%/);
+    expect(conf).toHaveTextContent(/Zenite · Shopee Zenite, Loja Irmã · Shopee Irmã/);
+    expect(shopeeApi.aplicarCustos).not.toHaveBeenCalled();
+    await usuario.click(within(conf).getByRole("button", { name: "Gravar na base" }));
+    await waitFor(() => expect(shopeeApi.aplicarCustos).toHaveBeenCalledTimes(1));
+    expect(shopeeApi.aplicarCustos.mock.calls[0][0]).toMatchObject({ clienteContaId: 42, periodo: "2026-08", itens: [{ item: "10", model: "", custo: 35, custoAnterior: 20 }] });
+    expect(await within(p).findByText(/1 custo\(s\) gravado\(s\) na base Base Zenite/)).toBeInTheDocument();
+    await waitFor(() => expect(shopeeApi.consultarCustos).toHaveBeenCalledTimes(2));
+    // Recalcular com a base atual: mesmas vendas gravadas, sem nova extração
+    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.salvar).not.toHaveBeenCalled();
+  });
+
+  it("selecionar + % sobre o custo da base preenche o novo custo; cancelar não grava", async () => {
+    const usuario = userEvent.setup();
+    const p = await abrirCustos(usuario);
+    await usuario.click(within(p).getByRole("checkbox", { name: /Selecionar Tenda/ }));
+    await usuario.selectOptions(within(p).getByRole("combobox", { name: "Como alterar" }), "percentual");
+    await usuario.type(within(p).getByRole("textbox", { name: /Percentual sobre o custo da base/ }), "10");
+    await usuario.click(within(p).getByRole("button", { name: "Preencher selecionados" }));
+    expect(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ })).toHaveValue("22");
+    await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\)/ }));
+    await usuario.click(within(p).getByRole("button", { name: "Cancelar" }));
+    expect(within(p).queryByTestId("confirmacao-custos")).not.toBeInTheDocument();
+    expect(shopeeApi.aplicarCustos).not.toHaveBeenCalled();
+  });
+
+  it("custo alterado por outra pessoa (409 CUSTO_MUDOU): avisa, recarrega e nada é gravado", async () => {
+    shopeeApi.aplicarCustos.mockRejectedValue(new FechamentoApiError("O custo de 1 produto(s) mudou na base desde que a tela foi aberta.", { status: 409, codigo: "CUSTO_MUDOU" }));
+    const usuario = userEvent.setup();
+    const p = await abrirCustos(usuario);
+    await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "21");
+    await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\)/ }));
+    await usuario.click(within(p).getByRole("button", { name: "Gravar na base" }));
+    expect(await within(p).findByText("O custo mudou na base")).toBeInTheDocument();
+    await waitFor(() => expect(shopeeApi.consultarCustos).toHaveBeenCalledTimes(2));
+  });
+
+  it("valor inválido bloqueia a gravação", async () => {
+    const usuario = userEvent.setup();
+    const p = await abrirCustos(usuario);
+    await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "abc");
+    expect(within(p).getByText(/1 valor\(es\) inválido\(s\)/)).toBeInTheDocument();
+    expect(within(p).getByRole("button", { name: /na base oficial/ })).toBeDisabled();
   });
 });

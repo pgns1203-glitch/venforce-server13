@@ -170,3 +170,16 @@ export function baixarPlanilhaShopeeApi({ clienteSlug, clienteContaId, periodo, 
     corpo: { clienteContaId, periodo, origem: "salva", extracaoId, resultadoSha256Esperado: resultadoSha256, ...corpoAjustes(ajustes) },
   });
 }
+
+// ── Custos na base oficial (E4) ────────────────────────────────────────────
+// A base é a vinculada à Conta (resolvida no servidor, a mesma do fechamento).
+// → { base, contas: [{ cliente, conta, contaId }], custos: [{ item, model, atual: { custo, imposto } | null, conflito }] }
+export function consultarCustosShopeeApi({ clienteSlug, clienteContaId, periodo, itens }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/custos/consultar`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, itens } });
+}
+
+// Grava o lote numa transação (tudo ou nada). itens: [{ item, model, custo, custoAnterior }].
+// 409 CUSTO_MUDOU quando o custo da base mudou desde a consulta.
+export function aplicarCustosShopeeApi({ clienteSlug, clienteContaId, periodo, itens }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/custos/aplicar`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, itens } });
+}

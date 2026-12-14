@@ -285,7 +285,7 @@ function chamar(server, metodo, url, user) {
 
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
-  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk };
+  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk };
   const autenticar = (req, res, next) => {
     const raw = req.headers["x-user"];
     if (!raw) return res.status(401).json({ ok: false });
@@ -309,6 +309,8 @@ async function testarRotas() {
     ["GET", "/financeiro/cli/shopee/fechamento-api/calculos/1?conta=7&periodo=2026-11"],
     ["GET", "/financeiro/cli/shopee/fechamento-api/versoes?conta=7&periodo=2026-11"],
     ["GET", "/financeiro/cli/shopee/fechamento-api/versoes/comparar?conta=7&periodo=2026-11&de=1&para=2"],
+    ["POST", "/financeiro/cli/shopee/fechamento-api/custos/consultar"],
+    ["POST", "/financeiro/cli/shopee/fechamento-api/custos/aplicar"],
   ];
 
   const desligado = await montar({}, true);
@@ -350,6 +352,10 @@ async function testarRotas() {
   const layer = real.stack.find((l) => l.route && l.route.path === "/:cliente/shopee/fechamento-api/salvar");
   const nomes = layer.route.stack.map((s) => s.name);
   eq("rota real: ordem das guardas", nomes, ["jsonParser", "authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", "salvar"]);
+  for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/custos/consultar", "consultarCustos"], ["/:cliente/shopee/fechamento-api/custos/aplicar", "aplicarCustos"]]) {
+    const l = real.stack.find((x) => x.route && x.route.path === rota);
+    eq(`rota real ${handler}: só POST, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["post"], ["jsonParser", "authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);
+  }
   for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/versoes", "versoes"], ["/:cliente/shopee/fechamento-api/versoes/comparar", "compararVersoes"]]) {
     const l = real.stack.find((x) => x.route && x.route.path === rota);
     eq(`rota real ${handler}: só GET, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["get"], ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);

@@ -6,7 +6,7 @@ const crypto = require("crypto");
 const XLSX = require("xlsx");
 
 const { signShop, createShopeeShopApi, PATHS, CODES, ShopeeApiError } = require("../services/shopee/fechamento/shopeeShopApi");
-const { extrairFechamentoShopee, intervaloDaCompetencia, janelas } = require("../services/shopee/fechamento/extracaoFinanceiraShopee");
+const { extrairFechamentoShopee, intervaloDaCompetencia, janelas, criarApiLimitada, CONCORRENCIA_PADRAO } = require("../services/shopee/fechamento/extracaoFinanceiraShopee");
 const { calcularFechamentoShopeeApi } = require("../services/shopee/fechamento/calculoFinanceiroShopee");
 const { montarWorkbook } = require("../services/shopee/fechamento/exportarExcelShopee");
 const { buildShopeeCostMap } = require("../services/fechamentoFinanceiro/shopeePerformanceService");
@@ -206,7 +206,10 @@ async function testarExtracao() {
   ok("snapshot sem dados pessoais (comprador/endereço)", !JSON.stringify(snap).includes("fulano") && !JSON.stringify(snap).includes("Fulano"));
   ok("snapshot sem token/assinatura", !JSON.stringify(snap).includes("TK") && !/"sign"/.test(JSON.stringify(snap)));
   eq("order_detail em lotes de 50 (1 chamada)", chamadas.filter((c) => c.path === PATHS.ORDER_DETAIL).length, 1);
-  eq("batch POST tentado 1x e abandonado", chamadas.filter((c) => c.path === PATHS.ESCROW_DETAIL_BATCH).length, 1);
+  // 23 pedidos = 2 lotes de 20, que saem juntos (concorrência): os dois tentam
+  // o batch uma vez; nenhum lote novo tenta depois da recusa.
+  eq("batch POST tentado só pelos lotes já em voo e abandonado", chamadas.filter((c) => c.path === PATHS.ESCROW_DETAIL_BATCH).length, 2);
+  eq("um aviso só do fallback", snap.avisos.filter((a) => a.etapa === "escrow_detail_batch").length, 1);
   eq("batch enviado como POST com body", chamadas.find((c) => c.path === PATHS.ESCROW_DETAIL_BATCH).method, "POST");
   eq("fallback individual para os 23", chamadas.filter((c) => c.path === PATHS.ESCROW_DETAIL).length, 23);
   ok("aviso do fallback registrado", snap.avisos.some((a) => a.etapa === "escrow_detail_batch"));
@@ -315,7 +318,49 @@ async function testarExtracao() {
   ok("sem base: pendência bloqueante e LC nulo", semBase.pendencias[0].codigo === "BASE_NAO_RESOLVIDA" && semBase.detailedRows.every((x) => x.LC === null));
 }
 
+// Desempenho: concorrência limitada, erro fatal e pausa coordenada em limite.
+async function testarConcorrencia() {
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  let emVoo = 0;
+  let pico = 0;
+  const base = { chamadas: [], async call(path, o) { emVoo += 1; pico = Math.max(pico, emVoo); await espera(5); emVoo -= 1; return { path, i: o.i }; } };
+  const lim = criarApiLimitada(base, 3);
+  const res = await Promise.all(Array.from({ length: 12 }, (_, i) => lim.call("p", { i })));
+  eq("limitador: nunca passa de N em voo e devolve na ordem pedida", [pico, res.map((r) => r.i).join(",")], [3, Array.from({ length: 12 }, (_, i) => i).join(",")]);
+  eq("concorrência padrão do fechamento", CONCORRENCIA_PADRAO, 4);
+
+  let feitas = 0;
+  const fatal = { chamadas: [], async call() { feitas += 1; await espera(2); throw new ShopeeApiError(CODES.TOKEN_INVALIDO, "x"); } };
+  const limF = criarApiLimitada(fatal, 2);
+  const tent = await Promise.allSettled(Array.from({ length: 10 }, () => limF.call("p", {})));
+  ok("erro fatal: chamadas ainda na fila não saem para a Shopee", feitas === 2 && tent.every((t) => t.status === "rejected" && t.reason.code === CODES.TOKEN_INVALIDO));
+
+  // Pausa coordenada: 1ª resposta é limite; as outras chamadas concorrentes
+  // esperam a MESMA pausa (uma única espera registrada).
+  const config = { configured: true, partnerKey: "k", partnerId: 1, ambiente: "live", transport: "gateway", app: "erp" };
+  let n = 0;
+  const esperas = [];
+  let liberar;
+  const pausa = new Promise((r) => { liberar = r; });
+  const apiL = createShopeeShopApi({
+    config,
+    esperar: (ms) => { esperas.push(ms); return pausa; },
+    tokenProvider: async () => ({ accessToken: "TK", shopId: 55, app: "erp" }),
+    gateway: { async forward() { n += 1; return n === 1 ? { status: 429, body: JSON.stringify({ error: "error_rate_limit", message: "", request_id: "r" }) } : { status: 200, body: JSON.stringify({ error: "", response: { ok: n } }) }; } },
+  });
+  const p1 = apiL.call(PATHS.ORDER_LIST);
+  await espera(5);
+  const p2 = apiL.call(PATHS.ORDER_LIST);
+  const p3 = apiL.call(PATHS.ORDER_LIST);
+  await espera(5);
+  const antesDeLiberar = n;
+  liberar();
+  await Promise.all([p1, p2, p3]);
+  eq("limite: uma pausa só e ninguém chama durante ela", [esperas.length, antesDeLiberar, n], [1, 1, 4]);
+}
+
 testarExtracao()
+  .then(testarConcorrencia)
   .then(() => console.log(`\n${checks} verificações ok`))
   .catch((err) => {
     console.error(err);

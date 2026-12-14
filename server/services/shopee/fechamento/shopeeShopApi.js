@@ -149,9 +149,19 @@ function createShopeeShopApi({ config, tokenProvider, gateway = shopeeGatewayCli
     return interpretar(path, status, raw);
   }
 
+  // Pausa coordenada: quando a Shopee responde limite (429/error_limit), TODAS
+  // as chamadas desta instância esperam a mesma pausa antes de seguir — com
+  // chamadas concorrentes, nenhuma continua batendo enquanto outra recua.
+  let pausa = null;
+  function pausarTodas(ms) {
+    if (!pausa) pausa = Promise.resolve(dormir(ms)).then(() => { pausa = null; });
+    return pausa;
+  }
+
   async function call(path, { method = "GET", query = {}, body } = {}) {
     let ultimo;
     for (let tentativa = 1; tentativa <= maxTentativas; tentativa += 1) {
+      if (pausa) await pausa;
       const inicio = Date.now();
       try {
         const r = await tentar(method, path, query, body);
@@ -161,7 +171,9 @@ function createShopeeShopApi({ config, tokenProvider, gateway = shopeeGatewayCli
         ultimo = err;
         chamadas.push({ path, method, ok: false, tentativa, ms: Date.now() - inicio, code: err && err.code, shopeeError: err && err.shopeeError, requestId: err && err.requestId });
         if (!(err instanceof ShopeeApiError) || !err.retryable || tentativa === maxTentativas) throw err;
-        await dormir(1000 * 2 ** (tentativa - 1));
+        const ms = 1000 * 2 ** (tentativa - 1);
+        if (err.code === CODES.LIMITE) await pausarTodas(ms);
+        else await dormir(ms);
       }
     }
     throw ultimo;

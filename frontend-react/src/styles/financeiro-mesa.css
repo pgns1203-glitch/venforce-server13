@@ -466,3 +466,33 @@
   .vf-fin-shopee-andamento { grid-template-columns: minmax(0, 1fr); }
 }
 .vf-fin-mesa-cascata__valor.is-pendente { color: var(--vf-warning-strong); font-weight: var(--vf-fw-semibold, 600); }
+
+/* ── Cascata Shopee clicável + painel de composição (E1) ───────────── */
+.vf-fin-mesa-cascata__degrau.is-clicavel { cursor: pointer; border-radius: var(--vf-radius-sm, 6px); margin: 0 -6px; padding: 2px 6px; }
+.vf-fin-mesa-cascata__degrau.is-clicavel:hover { background: var(--vf-primary-soft); }
+.vf-fin-mesa-cascata__rotulo.is-botao { all: unset; box-sizing: border-box; cursor: pointer; color: inherit; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 4px; }
+.vf-fin-mesa-cascata__degrau.is-soma .vf-fin-mesa-cascata__rotulo.is-botao { font-weight: var(--vf-fw-bold, 700); color: var(--vf-text); }
+.vf-fin-mesa-cascata__rotulo.is-botao:focus-visible { outline: 2px solid var(--vf-focus-color, var(--vf-primary)); outline-offset: 2px; }
+.vf-fin-mesa-cascata__degrau.is-clicavel:hover .vf-fin-mesa-cascata__rotulo.is-botao::after { content: " ›"; color: var(--vf-primary); }
+.vf-drawer.vf-fin-composicao { max-width: min(780px, 96vw); }
+.vf-fin-composicao__abas { margin-bottom: var(--vf-sp-3, 12px); }
+.vf-fin-composicao__corpo { display: flex; flex-direction: column; gap: var(--vf-sp-3, 12px); }
+.vf-fin-composicao__resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--vf-sp-2, 8px); }
+.vf-fin-composicao__numero { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: var(--vf-radius-sm, 8px); background: var(--vf-bg); }
+.vf-fin-composicao__rotulo { font-size: var(--vf-fs-xs, 0.75rem); color: var(--vf-text-muted); font-weight: var(--vf-fw-semibold, 600); }
+.vf-fin-composicao__valor { font-size: var(--vf-fs-md, 1rem); font-weight: var(--vf-fw-bold, 700); font-variant-numeric: tabular-nums; }
+.vf-fin-composicao__valor.is-pendente { color: var(--vf-warning); }
+.vf-fin-composicao__valor.is-positivo { color: var(--vf-success-strong, var(--vf-success)); }
+.vf-fin-composicao__secao { margin: var(--vf-sp-2, 8px) 0 0; font-size: var(--vf-fs-xs, 0.75rem); text-transform: uppercase; letter-spacing: .05em; color: var(--vf-text-muted); }
+.vf-fin-composicao__formula { margin: 0; padding: 10px 12px; border-radius: var(--vf-radius-sm, 8px); background: var(--vf-bg); font-family: var(--vf-font-mono); font-size: var(--vf-fs-xs, 0.75rem); line-height: 1.55; }
+.vf-fin-composicao__produto { max-width: 300px; font-weight: 400; }
+.vf-fin-composicao__produto > span:first-child { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vf-fin-composicao__origem { margin: 0; display: grid; grid-template-columns: 170px 1fr; gap: 10px 16px; font-size: var(--vf-fs-sm, 0.8125rem); }
+.vf-fin-composicao__origem dt { color: var(--vf-text-muted); font-weight: var(--vf-fw-semibold, 600); }
+.vf-fin-composicao__origem dd { margin: 0; }
+.vf-fin-composicao__pendencias { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.vf-table .vf-num.is-negativo { color: var(--vf-danger-strong); }
+.vf-fin-composicao .vf-table th[scope="row"] { text-align: left; }
+.vf-fin-composicao__numero { text-align: left; align-items: flex-start; }
+.vf-fin-composicao .vf-fin-composicao__produto { max-width: 220px; }
+.vf-fin-composicao .vf-table td .vf-status { white-space: nowrap; }

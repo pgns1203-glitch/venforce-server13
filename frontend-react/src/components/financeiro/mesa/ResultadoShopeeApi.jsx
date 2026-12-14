@@ -20,6 +20,8 @@ import { formatarValor, tomDoValor } from "../shared/ValorFinanceiro.jsx";
 import { VFButton } from "../../ui/VFButton/index.js";
 import { formatarDataHora } from "../../../utils/dates.js";
 import { GRUPOS_PENDENCIA_SHOPEE, classificarPendenciasShopee } from "../../../utils/financeiro/pendenciasShopeeApi.js";
+import { COMPONENTES_SHOPEE } from "../../../utils/financeiro/composicaoShopee.js";
+import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
 
 const FAIXA = {
   utilizavel: { rotulo: "Utilizável", tom: "is-success" },
@@ -89,7 +91,7 @@ export function degrausShopee(summary) {
   const repasse = c.repasse;
   if (!vazio(repasse) && !vazio(c.receitaAposCupons)) {
     const residuo = r2(Number(repasse) - Number(c.receitaAposCupons) - mostrados);
-    mov("residuo", "(±) Outros no repasse", residuo, "afiliados, recarga de Ads, reembolsos, ajustes — ver Excel");
+    mov("residuo", "(±) Outros no repasse", residuo, "afiliados, recarga de Ads, reembolsos, ajustes — clique para ver os pedidos");
   }
   total("repasse", "Repasse Shopee", repasse, {
     soma: true,
@@ -129,7 +131,7 @@ export function degrausShopee(summary) {
   return passos;
 }
 
-function CascataShopee({ summary, onBaixarExcel }) {
+function CascataShopee({ summary, onBaixarExcel, onAbrir = null }) {
   const degraus = useMemo(() => degrausShopee(summary), [summary]);
   return (
     <section className="vf-card vf-fin-mesa-cascata" aria-labelledby="vf-shopee-api-cascata" data-testid="cascata-shopee-api">
@@ -151,10 +153,31 @@ function CascataShopee({ summary, onBaixarExcel }) {
           const negativo = d.valor !== null && d.valor < 0;
           const classe = d.tipo === "saida" ? "is-saida" : d.tipo === "entrada" ? "is-entrada" : d.final ? (negativo ? "is-final is-negativo" : "is-final") : negativo ? "is-negativo" : "is-total";
           return (
-            <div key={d.chave} className={`vf-fin-mesa-cascata__degrau${d.soma ? " is-soma" : ""}`} data-degrau={d.chave} role="listitem" title={d.nota || undefined}>
-              <span className="vf-fin-mesa-cascata__rotulo" title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}>
-                {d.rotulo}
-              </span>
+            // A linha inteira abre a composição (clique); o rótulo é o botão
+            // acessível (teclado/leitor de tela) — mesmo comportamento.
+            <div
+              key={d.chave}
+              className={`vf-fin-mesa-cascata__degrau${d.soma ? " is-soma" : ""}${onAbrir && COMPONENTES_SHOPEE[d.chave] ? " is-clicavel" : ""}`}
+              data-degrau={d.chave}
+              role="listitem"
+              title={d.nota || undefined}
+              onClick={onAbrir && COMPONENTES_SHOPEE[d.chave] ? () => onAbrir(d.chave) : undefined}
+            >
+              {onAbrir && COMPONENTES_SHOPEE[d.chave] ? (
+                <button
+                  type="button"
+                  className="vf-fin-mesa-cascata__rotulo is-botao"
+                  title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}
+                  aria-label={`${d.rotulo}: ver composição`}
+                  onClick={(e) => { e.stopPropagation(); onAbrir(d.chave); }}
+                >
+                  {d.rotulo}
+                </button>
+              ) : (
+                <span className="vf-fin-mesa-cascata__rotulo" title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}>
+                  {d.rotulo}
+                </span>
+              )}
               <span className="vf-fin-mesa-cascata__trilho" aria-hidden="true">
                 {d.barra && <span className={`vf-fin-mesa-cascata__barra ${classe}`} style={{ left: `${d.barra.inicio}%`, width: `${Math.max(d.barra.largura, 0.5)}%` }} />}
               </span>
@@ -166,6 +189,7 @@ function CascataShopee({ summary, onBaixarExcel }) {
         })}
       </div>
       <p className="vf-field__hint" data-testid="legenda-cascata">
+        {onAbrir ? "Clique em uma linha para ver a composição, os pedidos e a origem do valor. " : ""}
         Comissão e taxa de serviço brutas (antes dos incentivos da Shopee) · repasse liquidado{" "}
         {formatarValor(summary?.shopee?.concluidas?.repasseLiquidado, "moeda")}, previsto {formatarValor(summary?.shopee?.concluidas?.repassePrevisto, "moeda")} ·
         MC {mc2(summary?.shopee?.concluidas?.mc)} sobre a receita com custo. Despesas vazias ficam pendentes (vazio não é zero).
@@ -454,6 +478,8 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
     s.versaoCalculo,
   ].filter(Boolean).join(" · ");
   const pedidos = processamento?.orderRows || [];
+  const [componente, setComponente] = useState(null);
+  const degrauAberto = useMemo(() => (componente ? degrausShopee(s).find((d) => d.chave === componente) || null : null), [componente, s]);
 
   return (
     <div className="vf-stack" data-testid="resultado-shopee-api">
@@ -530,7 +556,17 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         </div>
       </section>
 
-      <CascataShopee summary={s} onBaixarExcel={onBaixarExcel} />
+      <CascataShopee summary={s} onBaixarExcel={onBaixarExcel} onAbrir={processamento?.orderRows ? setComponente : null} />
+      {componente && (
+        <PainelComposicaoShopee
+          chave={componente}
+          degrau={degrauAberto}
+          processamento={processamento}
+          periodoLabel={periodoLabel}
+          salvoEm={salvoEm}
+          onClose={() => setComponente(null)}
+        />
+      )}
 
       <DesempenhoComercial summary={s} />
 

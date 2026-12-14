@@ -67,48 +67,97 @@ function erroResumo(err) {
 // Erros que tornam a extração inteira inválida (não adianta seguir pedido a pedido).
 const FATAIS = new Set([CODES.TOKEN_INVALIDO, CODES.NAO_CONFIGURADO, CODES.GATEWAY_PATH, CODES.GATEWAY]);
 
-async function listarPedidos(api, { inicio, fimExclusivo }) {
-  const vistos = new Map();
-  for (const j of janelas(inicio, fimExclusivo)) {
-    let cursor = "";
-    for (let pagina = 0; pagina < 1000; pagina += 1) {
-      const data = await api.call(PATHS.ORDER_LIST, {
-        query: {
-          time_range_field: "create_time",
-          time_from: j.de,
-          time_to: j.ate,
-          page_size: 100,
-          cursor,
-          response_optional_fields: "order_status",
-        },
-      });
-      const r = data.response || {};
-      for (const o of Array.isArray(r.order_list) ? r.order_list : []) {
-        if (o && typeof o.order_sn === "string" && o.order_sn) vistos.set(o.order_sn, o.order_status || null);
-      }
-      if (!r.more) break;
-      if (!r.next_cursor || r.next_cursor === cursor) {
-        throw new ShopeeApiError(CODES.RESPOSTA_INVALIDA, "get_order_list indicou mais páginas sem cursor novo.", { path: PATHS.ORDER_LIST });
-      }
-      cursor = r.next_cursor;
+// Concorrência: no máximo N chamadas à Shopee em voo por extração (um único
+// limitador para todas as etapas). Cada chamada leva ~2 s pelo gateway; em
+// série, 46 chamadas de nov/2026 da Tenda somaram ~94 s em produção.
+const CONCORRENCIA_PADRAO = 4;
+
+// Fila simples com teto de N em execução. Depois de um erro fatal, o que ainda
+// não começou é recusado (não gasta chamada numa extração já perdida).
+function criarApiLimitada(api, concorrencia) {
+  const n = Math.max(1, Math.floor(Number(concorrencia) || CONCORRENCIA_PADRAO));
+  let ativos = 0;
+  let fatal = null;
+  const fila = [];
+  function proximo() {
+    while (ativos < n && fila.length) {
+      const t = fila.shift();
+      if (fatal) { t.falha(fatal); continue; }
+      ativos += 1;
+      Promise.resolve()
+        .then(() => api.call(t.path, t.opcoes))
+        .then(t.ok, (err) => {
+          if (err && FATAIS.has(err.code)) fatal = fatal || err;
+          t.falha(err);
+        })
+        .finally(() => { ativos -= 1; proximo(); });
     }
   }
+  return {
+    call(path, opcoes) {
+      return new Promise((ok, falha) => { fila.push({ path, opcoes, ok, falha }); proximo(); });
+    },
+    chamadas: api.chamadas,
+    concorrencia: n,
+  };
+}
+
+// Pagina uma janela (cursor) — sequencial por natureza dentro da janela.
+async function listarJanela(api, j) {
+  const achados = [];
+  let cursor = "";
+  for (let pagina = 0; pagina < 1000; pagina += 1) {
+    const data = await api.call(PATHS.ORDER_LIST, {
+      query: {
+        time_range_field: "create_time",
+        time_from: j.de,
+        time_to: j.ate,
+        page_size: 100,
+        cursor,
+        response_optional_fields: "order_status",
+      },
+    });
+    const r = data.response || {};
+    for (const o of Array.isArray(r.order_list) ? r.order_list : []) {
+      if (o && typeof o.order_sn === "string" && o.order_sn) achados.push([o.order_sn, o.order_status || null]);
+    }
+    if (!r.more) break;
+    if (!r.next_cursor || r.next_cursor === cursor) {
+      throw new ShopeeApiError(CODES.RESPOSTA_INVALIDA, "get_order_list indicou mais páginas sem cursor novo.", { path: PATHS.ORDER_LIST });
+    }
+    cursor = r.next_cursor;
+  }
+  return achados;
+}
+
+// Janelas em paralelo; o resultado é juntado na ordem das janelas (igual ao
+// percurso sequencial).
+async function listarPedidos(api, { inicio, fimExclusivo }) {
+  const porJanela = await Promise.all(janelas(inicio, fimExclusivo).map((j) => listarJanela(api, j)));
+  const vistos = new Map();
+  for (const achados of porJanela) for (const [sn, status] of achados) vistos.set(sn, status);
   return vistos;
 }
 
 async function detalharPedidos(api, orderSns, erros) {
-  const detalhes = new Map();
-  for (const lote of lotes(orderSns, DETALHE_LOTE)) {
+  const resultados = await Promise.all(lotes(orderSns, DETALHE_LOTE).map(async (lote) => {
     try {
       const data = await api.call(PATHS.ORDER_DETAIL, {
         query: { order_sn_list: lote.join(","), response_optional_fields: DETAIL_OPTIONAL_FIELDS },
       });
-      const lista = (data.response && data.response.order_list) || [];
-      for (const o of lista) if (o && o.order_sn) detalhes.set(o.order_sn, o);
+      return { lote, lista: (data.response && data.response.order_list) || [] };
     } catch (err) {
       if (FATAIS.has(err && err.code)) throw err;
-      for (const sn of lote) erros.push({ etapa: "order_detail", orderSn: sn, ...erroResumo(err) });
+      return { lote, err };
     }
+  }));
+  const detalhes = new Map();
+  for (const r of resultados) {
+    if (r.err) {
+      for (const sn of r.lote) erros.push({ etapa: "order_detail", orderSn: sn, ...erroResumo(r.err) });
+      continue;
+    }
+    for (const o of r.lista) if (o && o.order_sn) detalhes.set(o.order_sn, o);
   }
   return detalhes;
 }
@@ -122,74 +171,90 @@ function escrowDoItemBatch(item) {
   return null;
 }
 
+// Batch em paralelo. Se um lote falhar, SÓ os pedidos dele (e os lotes que
+// ainda não começaram) caem para o get_escrow_detail individual — lotes que já
+// voltaram certos não são refeitos. Um aviso só, como antes.
 async function buscarEscrows(api, orderSns, erros, avisos) {
-  const escrows = new Map();
   let batchDisponivel = true;
-  const pendentesIndividuais = [];
-
-  for (const lote of lotes(orderSns, ESCROW_LOTE)) {
-    if (!batchDisponivel) {
-      pendentesIndividuais.push(...lote);
-      continue;
-    }
+  let avisoBatch = null;
+  const resultados = await Promise.all(lotes(orderSns, ESCROW_LOTE).map(async (lote, indice) => {
+    if (!batchDisponivel) return { lote, indice, individual: true };
     try {
       const data = await api.call(PATHS.ESCROW_DETAIL_BATCH, { method: "POST", body: { order_sn_list: lote } });
-      const lista = Array.isArray(data.response) ? data.response : [];
-      const achados = new Set();
-      for (const item of lista) {
-        const ed = escrowDoItemBatch(item);
-        if (ed && ed.order_sn) {
-          escrows.set(ed.order_sn, { origem: "batch", detalhe: ed });
-          achados.add(ed.order_sn);
-        }
-      }
-      for (const sn of lote) if (!achados.has(sn)) pendentesIndividuais.push(sn);
+      return { lote, indice, lista: Array.isArray(data.response) ? data.response : [] };
     } catch (err) {
       if (err && [CODES.TOKEN_INVALIDO, CODES.NAO_CONFIGURADO].includes(err.code)) throw err;
       // Batch fora da allowlist, sem permissão, ou método diferente do
       // documentado (GET no espelho da doc × POST no SDK): segue 1 a 1.
       batchDisponivel = false;
-      avisos.push({ etapa: "escrow_detail_batch", ...erroResumo(err), acao: "fallback para get_escrow_detail por pedido" });
-      pendentesIndividuais.push(...lote);
+      if (!avisoBatch || indice < avisoBatch.indice) avisoBatch = { indice, err };
+      return { lote, indice, individual: true };
     }
+  }));
+  if (avisoBatch) avisos.push({ etapa: "escrow_detail_batch", ...erroResumo(avisoBatch.err), acao: "fallback para get_escrow_detail por pedido" });
+
+  const escrows = new Map();
+  const pendentesIndividuais = [];
+  for (const r of resultados) {
+    if (r.individual) {
+      pendentesIndividuais.push(...r.lote);
+      continue;
+    }
+    const achados = new Set();
+    for (const item of r.lista) {
+      const ed = escrowDoItemBatch(item);
+      if (ed && ed.order_sn) {
+        escrows.set(ed.order_sn, { origem: "batch", detalhe: ed });
+        achados.add(ed.order_sn);
+      }
+    }
+    for (const sn of r.lote) if (!achados.has(sn)) pendentesIndividuais.push(sn);
   }
 
-  for (const sn of pendentesIndividuais) {
+  const individuais = await Promise.all(pendentesIndividuais.map(async (sn) => {
     try {
       const data = await api.call(PATHS.ESCROW_DETAIL, { query: { order_sn: sn } });
-      const ed = data.response || null;
-      if (ed && ed.order_income) escrows.set(sn, { origem: "individual", detalhe: { order_sn: sn, ...ed } });
-      else erros.push({ etapa: "escrow_detail", orderSn: sn, code: CODES.RESPOSTA_INVALIDA, message: "Escrow sem order_income." });
+      return { sn, ed: data.response || null };
     } catch (err) {
       if (FATAIS.has(err && err.code)) throw err;
-      erros.push({ etapa: "escrow_detail", orderSn: sn, ...erroResumo(err) });
+      return { sn, err };
     }
+  }));
+  for (const r of individuais) {
+    if (r.err) erros.push({ etapa: "escrow_detail", orderSn: r.sn, ...erroResumo(r.err) });
+    else if (r.ed && r.ed.order_income) escrows.set(r.sn, { origem: "individual", detalhe: { order_sn: r.sn, ...r.ed } });
+    else erros.push({ etapa: "escrow_detail", orderSn: r.sn, code: CODES.RESPOSTA_INVALIDA, message: "Escrow sem order_income." });
   }
   return escrows;
 }
 
 // Liberações (repasse efetivo) de release_time_from = início da competência
 // até agora (no máximo fim + 90 dias). Sem permissão/erro: disponivel=false —
-// todo escrow fica "previsto", nunca "liquidado".
+// todo escrow fica "previsto", nunca "liquidado". Janelas em paralelo,
+// páginas em sequência dentro da janela; junta na ordem das janelas.
 async function buscarLiberacoes(api, { inicio, fimExclusivo }, agoraSeg) {
   const ate = Math.min(agoraSeg, fimExclusivo + LIBERACAO_DIAS_APOS_FIM * 86400);
   const liberacoes = {};
   if (ate <= inicio) return { disponivel: true, consultadoAte: ate, liberacoes };
   try {
-    for (const j of janelas(inicio, ate + 1)) {
+    const porJanela = await Promise.all(janelas(inicio, ate + 1).map(async (j) => {
+      const itens = [];
       for (let pagina = 1; pagina <= 10000; pagina += 1) {
         const data = await api.call(PATHS.ESCROW_LIST, {
           query: { release_time_from: j.de, release_time_to: j.ate, page_size: 100, page_no: pagina },
         });
         const r = data.response || {};
-        for (const e of Array.isArray(r.escrow_list) ? r.escrow_list : []) {
-          if (!e || !e.order_sn) continue;
-          // Mesma liberação pode aparecer em janelas vizinhas: guarda a 1ª.
-          if (!liberacoes[e.order_sn]) {
-            liberacoes[e.order_sn] = { payoutAmount: e.payout_amount ?? null, escrowReleaseTime: e.escrow_release_time ?? null };
-          }
-        }
+        for (const e of Array.isArray(r.escrow_list) ? r.escrow_list : []) if (e && e.order_sn) itens.push(e);
         if (!r.more) break;
+      }
+      return itens;
+    }));
+    for (const itens of porJanela) {
+      for (const e of itens) {
+        // Mesma liberação pode aparecer em janelas vizinhas: guarda a 1ª.
+        if (!liberacoes[e.order_sn]) {
+          liberacoes[e.order_sn] = { payoutAmount: e.payout_amount ?? null, escrowReleaseTime: e.escrow_release_time ?? null };
+        }
       }
     }
     return { disponivel: true, consultadoAte: ate, liberacoes };
@@ -217,7 +282,7 @@ function completo(p) {
 
 // periodo: resultado de resolverPeriodo (periodoShopee.js).
 // snapshotAnterior: retomada — mesmo período/conta/app; reaproveita pedidos completos.
-async function extrairFechamentoShopee({ api, periodo, conta = null, app = null, now = Date.now, limitePedidos = null, snapshotAnterior = null }) {
+async function extrairFechamentoShopee({ api, periodo, conta = null, app = null, now = Date.now, limitePedidos = null, snapshotAnterior = null, concorrencia = CONCORRENCIA_PADRAO }) {
   if (!periodo || !Number.isFinite(periodo.inicio)) throw new ShopeeApiError(CODES.PARAMETRO, "Período não resolvido.");
   const intervalo = { inicio: periodo.inicio, fimExclusivo: periodo.fimExclusivo };
   const agoraSeg = Math.floor(now() / 1000);
@@ -232,14 +297,29 @@ async function extrairFechamentoShopee({ api, periodo, conta = null, app = null,
     for (const p of snapshotAnterior.pedidos || []) if (completo(p)) reaproveitar.set(p.orderSn, p);
   }
 
-  const statusDaLista = await listarPedidos(api, intervalo);
+  const inicioMs = Date.now();
+  const etapasMs = {};
+  const medir = (nome, promessa) => promessa.then((v) => { etapasMs[nome] = Date.now() - inicioMs; return v; });
+  const lim = criarApiLimitada(api, concorrencia);
+
+  // Liberações não dependem da lista de pedidos: correm junto com o resto.
+  const liberacoesP = medir("liberacoes", buscarLiberacoes(lim, intervalo, agoraSeg));
+  liberacoesP.catch(() => {}); // erro (fatal) é tratado no await abaixo
+  const statusDaLista = await medir("lista", listarPedidos(lim, intervalo));
   const todos = [...statusDaLista.keys()].sort();
   // limitePedidos: só para sonda de contrato (amostra); fechamento real usa todos.
   const orderSns = Number(limitePedidos) > 0 ? todos.slice(0, Number(limitePedidos)) : todos;
   const buscar = orderSns.filter((sn) => !reaproveitar.has(sn));
-  const detalhes = await detalharPedidos(api, buscar, erros);
-  const escrows = await buscarEscrows(api, buscar, erros, avisos);
-  const liberacoes = await buscarLiberacoes(api, intervalo, agoraSeg);
+  // Detalhe e escrow em paralelo; erros juntados na mesma ordem de antes
+  // (detalhe primeiro, depois escrow).
+  const errosDetalhe = [];
+  const errosEscrow = [];
+  const [detalhes, escrows] = await Promise.all([
+    medir("detalhe", detalharPedidos(lim, buscar, errosDetalhe)),
+    medir("escrow", buscarEscrows(lim, buscar, errosEscrow, avisos)),
+  ]);
+  erros.push(...errosDetalhe, ...errosEscrow);
+  const liberacoes = await liberacoesP;
 
   const pedidos = orderSns.map((sn) => {
     if (reaproveitar.has(sn)) return { ...reaproveitar.get(sn), statusLista: statusDaLista.get(sn) || reaproveitar.get(sn).statusLista, reaproveitado: true };
@@ -275,6 +355,13 @@ async function extrairFechamentoShopee({ api, periodo, conta = null, app = null,
       chamadasApi: Array.isArray(api.chamadas) ? api.chamadas.length : null,
       falhasApi: Array.isArray(api.chamadas) ? api.chamadas.filter((c) => !c.ok).length : null,
     },
+    // Só observabilidade (não entra no cálculo): tempo total e por etapa,
+    // contados do início da extração até o fim de cada uma.
+    desempenho: {
+      concorrencia: lim.concorrencia,
+      duracaoMs: Date.now() - inicioMs,
+      etapasMs,
+    },
     pedidos,
     liberacoes,
     erros,
@@ -288,4 +375,6 @@ module.exports = {
   janelas,
   SNAPSHOT_VERSAO,
   DETAIL_OPTIONAL_FIELDS,
+  CONCORRENCIA_PADRAO,
+  criarApiLimitada,
 };

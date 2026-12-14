@@ -3,7 +3,11 @@
 // Investigação (Etapa 2): NÃO faz parte do fechamento e não grava nada.
 //
 // Uso (Shell do serviço no Render, dentro de server/):
-//   node scripts/shopeeSondaPrecos.js --conta 104 [--competencia 2026-11] [--pedidos 5]
+//   node scripts/shopeeSondaPrecos.js --conta 138 [--competencia 2026-11] [--pedidos 5] [--modo tudo|precos|escrow]
+//
+// --modo escrow: mesmos ≤100 pedidos pelo get_escrow_detail_batch com lotes de
+// 50 (2 chamadas) e de 20 (5 chamadas); compara cobertura, latência, tamanho
+// da resposta, falhas e se o escrow de cada pedido é idêntico nos dois.
 //
 // Por conta, ~14 chamadas GET (o batch de escrow é POST de leitura):
 //   ERP       order.get_order_list (1 página), order.get_order_detail,
@@ -30,6 +34,7 @@ function arg(nome, padrao) {
 const contaId = Number(arg("conta"));
 const competencia = arg("competencia", "2026-11");
 const nPedidos = Math.min(10, Math.max(1, Number(arg("pedidos", 5))));
+const modo = arg("modo", "tudo");
 if (!Number.isInteger(contaId) || contaId <= 0) {
   console.error("Use --conta <id>");
   process.exit(2);
@@ -55,7 +60,7 @@ async function chamar(rotulo, api, p, opcoes = {}) {
   const t0 = Date.now();
   try {
     const d = await api.call(p, opcoes);
-    registro.chamadas.push({ rotulo, path: p, ok: true, ms: Date.now() - t0 });
+    registro.chamadas.push({ rotulo, path: p, ok: true, ms: Date.now() - t0, bytes: JSON.stringify(d).length });
     return { ok: true, resposta: limpo(d.response ?? d) };
   } catch (err) {
     registro.chamadas.push({ rotulo, path: p, ok: false, ms: Date.now() - t0, code: err.code, shopeeError: err.shopeeError || null });
@@ -63,8 +68,81 @@ async function chamar(rotulo, api, p, opcoes = {}) {
   }
 }
 
+function ordenado(v) {
+  if (Array.isArray(v)) return v.map(ordenado);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordenado(v[k])]));
+}
+
+// Batch de escrow: lotes de 50 × lotes de 20 sobre os MESMOS pedidos.
+async function compararEscrowBatch(api, inicio) {
+  const sns = [];
+  let cursor = "";
+  for (let pagina = 0; pagina < 2 && sns.length < 100; pagina += 1) {
+    const l = await chamar("escrow.order_list", api, "/api/v2/order/get_order_list", {
+      query: { time_range_field: "create_time", time_from: inicio, time_to: inicio + 15 * 86400 - 1, page_size: 100, cursor, response_optional_fields: "order_status" },
+    });
+    for (const o of (l.resposta && l.resposta.order_list) || []) if (sns.length < 100) sns.push(o.order_sn);
+    if (!l.resposta || !l.resposta.more) break;
+    cursor = l.resposta.next_cursor;
+  }
+  const rodar = async (tam) => {
+    const porSn = new Map();
+    const chamadas = [];
+    const falhasPedido = [];
+    for (let i = 0; i < sns.length; i += tam) {
+      const lote = sns.slice(i, i + tam);
+      const n0 = registro.chamadas.length;
+      const r = await chamar(`escrow.batch${tam}`, api, "/api/v2/payment/get_escrow_detail_batch", { method: "POST", body: { order_sn_list: lote } });
+      chamadas.push(registro.chamadas[n0]);
+      for (const item of (r.ok && Array.isArray(r.resposta) ? r.resposta : [])) {
+        const ed = item && (item.escrow_detail || (item.order_sn && item.order_income ? item : null));
+        if (ed && ed.order_sn) porSn.set(ed.order_sn, ed);
+        else falhasPedido.push({ fail_error: item && item.fail_error, fail_message: item && item.fail_message });
+      }
+    }
+    const ms = chamadas.map((c) => c.ms);
+    return {
+      lote: tam,
+      chamadas: chamadas.length,
+      chamadasComErro: chamadas.filter((c) => !c.ok).length,
+      pedidosCobertos: porSn.size,
+      falhasPorPedido: falhasPedido.length,
+      msTotal: ms.reduce((a, b) => a + b, 0),
+      msPorChamada: { min: Math.min(...ms), max: Math.max(...ms), media: Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) },
+      bytesTotal: chamadas.reduce((a, c) => a + (c.bytes || 0), 0),
+      bytesMaxChamada: Math.max(...chamadas.map((c) => c.bytes || 0)),
+      porSn,
+    };
+  };
+  const b50 = await rodar(50);
+  const b20 = await rodar(20);
+  let iguais = 0;
+  const diferentes = [];
+  for (const sn of sns) {
+    const a = b50.porSn.get(sn);
+    const b = b20.porSn.get(sn);
+    if (a && b && JSON.stringify(ordenado(a)) === JSON.stringify(ordenado(b))) iguais += 1;
+    else diferentes.push({ sn, em50: !!a, em20: !!b });
+  }
+  delete b50.porSn;
+  delete b20.porSn;
+  return { pedidos: sns.length, lote50: b50, lote20: b20, escrowIdenticoPorPedido: iguais, diferentes: diferentes.slice(0, 10) };
+}
+
 (async () => {
   const { inicio } = intervaloDaCompetencia(competencia);
+  if (modo === "escrow" || modo === "tudo") {
+    const erpE = apiDo("erp");
+    if (!erpE.api) throw new Error(erpE.erro);
+    registro.escrowBatch = await compararEscrowBatch(erpE.api, inicio);
+    console.log(JSON.stringify({ escrowBatch: registro.escrowBatch }, null, 1));
+    if (modo === "escrow") {
+      const arq = path.join("/tmp", `sonda-escrow-${contaId}-${competencia}.json`);
+      fs.writeFileSync(arq, JSON.stringify(registro, null, 1));
+      return;
+    }
+  }
 
   // ── ERP: pedidos concluídos da 1ª página da 1ª quinzena ──
   const erp = apiDo("erp");

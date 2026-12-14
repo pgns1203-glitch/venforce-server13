@@ -62,6 +62,7 @@ async function gerar(req, res) {
       extracaoIdRaw: body.extracaoId,
       userId: req.user && req.user.id,
       incluirExcel: formato !== "snapshot" && body.excel !== false,
+      resultadoSha256EsperadoRaw: body.resultadoSha256Esperado,
       incluirSnapshot: formato === "snapshot",
       limitePedidos: Number(body.amostra) > 0 ? Math.min(Number(body.amostra), 50) : null,
     });

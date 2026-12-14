@@ -184,8 +184,8 @@ async function testarServico() {
   const r5 = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee" }, { ...deps, repo: { ...deps.repo, gravarExtracao: async () => { throw new Error("pg fora"); } } });
   eq("extração não gravada é declarada", [r5.extracao, r5.avisoPersistencia && r5.avisoPersistencia.code], [null, "EXTRACAO_NAO_GRAVADA"]);
 
-  // Allowlist sem curinga
-  eq("allowlist: \"*\" não libera; lista explícita sim", [svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "*" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "147, 7" })], [false, true]);
+  // Allowlist: "*" exato libera todas; lista explícita; vazio = nenhuma
+  eq("allowlist: \"*\" libera; lista explícita sim; vazio não", [svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "*" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "147, 7" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "" })], [true, true, false]);
 }
 
 function chamar(server, metodo, url, user) {

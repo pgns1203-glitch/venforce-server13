@@ -64,11 +64,17 @@ function parseAjustes(body) {
   return out;
 }
 
-// Piloto: SHOPEE_FECHAMENTO_API_CONTAS = "147,236" lista as Contas liberadas.
-// Ausente = nenhuma (fail-closed). NÃO existe curinga: "*" libera nada — cada
-// Conta entra na lista de propósito.
+// SHOPEE_FECHAMENTO_API_CONTAS:
+//   ausente/vazio → nenhuma Conta (fail-closed);
+//   "147,236"     → só as Contas listadas (piloto);
+//   "*"           → todas as Contas Shopee. Só o valor exato "*" — misturado
+//                   com números ("147,*") não vale como curinga.
+// A allowlist é só o portão do recurso: pertença da Conta ao cliente, Conta
+// ativa, marketplace Shopee, carteira do gestor e grant ERP continuam sendo
+// exigidos a cada chamada.
 function contaLiberada(contaId, env = process.env) {
   const raw = String(env.SHOPEE_FECHAMENTO_API_CONTAS || "").trim();
+  if (raw === "*") return Number.isInteger(Number(contaId)) && Number(contaId) > 0;
   return raw
     .split(",")
     .map((x) => x.trim())

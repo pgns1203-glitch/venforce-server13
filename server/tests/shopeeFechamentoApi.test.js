@@ -271,7 +271,7 @@ async function testarExtracao() {
   await assert.rejects(() => gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11" }, { ...baseDeps, contaLiberada: () => false }), (e) => e.code === "FECHAMENTO_API_FORA_DO_PILOTO");
   checks += 1;
   console.log("  ok  conta fora do piloto recusada");
-  eq("piloto: env ausente = ninguém; lista; \"*\" NÃO é curinga", [contaLiberada(7, {}), contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "3, 7" }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: "3,7" }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: "*" })], [false, true, false, false]);
+  eq("allowlist: env ausente = ninguém; lista; \"*\" exato = todas; \"*\" misturado não vale", [contaLiberada(7, {}), contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "3, 7" }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: "3,7" }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: "*" }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: " * " }), contaLiberada(9, { SHOPEE_FECHAMENTO_API_CONTAS: "3,*" }), contaLiberada("x", { SHOPEE_FECHAMENTO_API_CONTAS: "*" })], [false, true, false, true, true, false, false]);
   const out = await gerarFechamentoShopeeApi({ clienteSlugRaw: "cli", clienteContaIdRaw: 7, periodoRaw: "2026-11" }, baseDeps);
   eq("serviço: 22 pedidos com escrow calculados", out.detailedRows.length, 22);
   ok("serviço: Excel gerado", typeof out.excelBase64 === "string" && out.excelBase64.length > 100);

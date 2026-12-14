@@ -9,7 +9,7 @@
 //   3. requireAutomacoesAccess (mesmo gate de role do Financeiro);
 //   4. carteira: o cliente da URL precisa estar na carteira do usuário;
 //   5. no serviço: a Conta é do cliente, é Shopee, está ativa e está na
-//      allowlist do piloto (SHOPEE_FECHAMENTO_API_CONTAS, sem curinga).
+//      allowlist SHOPEE_FECHAMENTO_API_CONTAS (lista de ids, ou "*" exato = todas).
 const express = require("express");
 const { authMiddleware } = require("../middlewares/authMiddleware");
 const { requireAutomacoesAccess } = require("../middlewares/accessMiddleware");

@@ -192,12 +192,12 @@ export function simularCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, 
   return chamar(`${base(clienteSlug)}/cenarios/simular`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros } });
 }
 
-export function salvarCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256 }, { signal } = {}) {
-  return chamar(`${base(clienteSlug)}/cenarios`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256 } });
+export function salvarCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256, tipo = "fechamento" }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/cenarios`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256, tipo } });
 }
 
-export function listarCenariosShopeeApi({ clienteSlug, clienteContaId, periodo, arquivados = false }, { signal } = {}) {
-  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo), ...(arquivados ? { arquivados: "1" } : {}) });
+export function listarCenariosShopeeApi({ clienteSlug, clienteContaId, periodo, arquivados = false, tipo = null }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo), ...(arquivados ? { arquivados: "1" } : {}), ...(tipo ? { tipo } : {}) });
   return chamar(`${base(clienteSlug)}/cenarios?${query}`, { signal });
 }
 
@@ -209,4 +209,16 @@ export function abrirCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, ce
 // { nome } ou { arquivado: true|false }
 export function atualizarCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, cenarioId, ...mudancas }, { signal } = {}) {
   return chamar(`${base(clienteSlug)}/cenarios/${encodeURIComponent(cenarioId)}`, { metodo: "PATCH", signal, corpo: { clienteContaId, periodo, ...mudancas } });
+}
+
+// ── Preços (E5) — simulação apenas; nunca altera preço na Shopee ────────────
+// parametros: { regras: [{ tipo: percentual|valor|preco|margem, valor, itens: ["item|model"] }] }
+export function simularPrecosShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, parametros = {} }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/precos/simular`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros } });
+}
+
+// Taxa efetiva por produto nas versões salvas da conta (até 6 competências).
+export function validarPrecosShopeeApi({ clienteSlug, clienteContaId, periodo }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo) });
+  return chamar(`${base(clienteSlug)}/precos/validacao?${query}`, { signal });
 }

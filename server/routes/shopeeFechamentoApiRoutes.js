@@ -57,6 +57,9 @@ function criarRouter({ env = process.env, autenticar = authMiddleware, carteira 
   router.post("/:cliente/shopee/fechamento-api/cenarios", express.json({ limit: "512kb" }), ...guardas, controller.salvarCenario);
   router.get("/:cliente/shopee/fechamento-api/cenarios/:cenarioId", ...guardas, controller.abrirCenario);
   router.patch("/:cliente/shopee/fechamento-api/cenarios/:cenarioId", express.json({ limit: "16kb" }), ...guardas, controller.atualizarCenario);
+  // Preços (E5): simulação apenas — nunca altera preço na Shopee.
+  router.post("/:cliente/shopee/fechamento-api/precos/simular", express.json({ limit: "512kb" }), ...guardas, controller.simularPrecos);
+  router.get("/:cliente/shopee/fechamento-api/precos/validacao", ...guardas, controller.validarPrecos);
   router.post("/:cliente/shopee/fechamento-api", express.json({ limit: "64kb" }), ...guardas, controller.gerar);
   return router;
 }

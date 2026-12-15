@@ -331,7 +331,7 @@ function chamar(server, metodo, url, user) {
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
   const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk,
-    simularCenario: respostaOk, salvarCenario: respostaOk, listarCenarios: respostaOk, abrirCenario: respostaOk, atualizarCenario: respostaOk };
+    simularCenario: respostaOk, salvarCenario: respostaOk, listarCenarios: respostaOk, abrirCenario: respostaOk, atualizarCenario: respostaOk, simularPrecos: respostaOk, validarPrecos: respostaOk };
   const autenticar = (req, res, next) => {
     const raw = req.headers["x-user"];
     if (!raw) return res.status(401).json({ ok: false });
@@ -362,6 +362,8 @@ async function testarRotas() {
     ["POST", "/financeiro/cli/shopee/fechamento-api/cenarios"],
     ["GET", "/financeiro/cli/shopee/fechamento-api/cenarios/1?conta=7&periodo=2026-11"],
     ["PATCH", "/financeiro/cli/shopee/fechamento-api/cenarios/1"],
+    ["POST", "/financeiro/cli/shopee/fechamento-api/precos/simular"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/precos/validacao?conta=7&periodo=2026-11"],
   ];
 
   const desligado = await montar({});

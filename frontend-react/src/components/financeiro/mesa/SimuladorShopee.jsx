@@ -97,7 +97,7 @@ export function PainelSimuladorShopee({ clienteSlug, clienteContaId, periodo, ca
   useEffect(() => {
     let vivo = true;
     setCenarios((c) => ({ ...c, carregando: true, erro: null }));
-    listarCenariosShopeeApi({ clienteSlug, clienteContaId, periodo, arquivados: verArquivados })
+    listarCenariosShopeeApi({ clienteSlug, clienteContaId, periodo, arquivados: verArquivados, tipo: "fechamento" })
       .then((r) => vivo && setCenarios({ carregando: false, lista: r.cenarios || [], erro: null }))
       .catch((err) => vivo && setCenarios({ carregando: false, lista: [], erro: err }));
     return () => {

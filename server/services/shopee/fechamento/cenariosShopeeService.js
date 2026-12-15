@@ -7,7 +7,8 @@
 const defaultPool = require("../../../config/database");
 const repoFechamento = require("./fechamentoShopeeApiRepository");
 const repoCenarios = require("./cenariosShopeeRepository");
-const { resolverContexto, contaLiberada } = require("./fechamentoShopeeApiService");
+const { resolverContexto, contaLiberada, reproduzirCalculoSalvo } = require("./fechamentoShopeeApiService");
+const { simularPrecos, taxasPorMes } = require("./simuladorPrecosShopee");
 const { resolverClientePorIdOuSlug, obterConta } = require("../../clienteContas/clienteContaService");
 const { simularCenario } = require("./simuladorFechamentoShopee");
 
@@ -59,10 +60,24 @@ async function carregarVersao(ctx, calculoId, deps) {
   return { calculo, snapshot: lida.snapshot };
 }
 
-function rodar(calculo, snapshot, parametros) {
+function rodar(calculo, snapshot, parametros, tipo = "fechamento") {
+  if (tipo === "precos") {
+    // Realizado = a própria versão (mesma metodologia, base congelada).
+    const { resultado } = reproduzirCalculoSalvo(calculo, snapshot);
+    const sim = simularPrecos({ productRows: resultado.productRows, parametros });
+    return {
+      tipo,
+      ...sim,
+      metodologia: calculo.versaoCalculo,
+      resumo: sim.totais,
+      versao: { calculoId: calculo.id, criadoEm: calculo.criadoEm, versaoCalculo: calculo.versaoCalculo, base: calculo.base, resultadoSha256: calculo.resultadoSha256 },
+    };
+  }
   const sim = simularCenario({ snapshot, calculo, parametros });
   return {
+    tipo,
     ...sim,
+    resumo: sim.cenario.resumo,
     versao: { calculoId: calculo.id, criadoEm: calculo.criadoEm, versaoCalculo: calculo.versaoCalculo, base: calculo.base, resultadoSha256: calculo.resultadoSha256 },
   };
 }
@@ -77,13 +92,53 @@ async function simularCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, periodo
 
 // POST salvar: recalcula no servidor e só grava se a impressão bater com a
 // que o gestor viu (mesma regra do salvar fechamento).
-async function salvarCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, calculoIdRaw, parametros, nomeRaw, resultadoSha256Raw, userId = null }, depsOverride = {}) {
+function tipoValido(raw) {
+  const tipo = raw === undefined || raw === null || raw === "" ? "fechamento" : String(raw);
+  if (!["fechamento", "precos"].includes(tipo)) throw erro(400, "tipo: fechamento ou precos.", "PARAMETRO_INVALIDO");
+  return tipo;
+}
+
+// POST simular preços (E5): não grava nada; nunca altera preço real.
+async function simularPrecosShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, calculoIdRaw, parametros }, depsOverride = {}) {
+  const deps = { ...defaultDeps(), ...depsOverride };
+  const ctx = await contextoMensal({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
+  const { calculo, snapshot } = await carregarVersao(ctx, idPositivo(calculoIdRaw, "calculoId", "CALCULO_ID_INVALIDO"), deps);
+  return { ok: true, conta: ctx.conta, competencia: ctx.competencia, ...rodar(calculo, snapshot, parametros, "precos") };
+}
+
+// GET validação: taxa efetiva de cada produto nas últimas versões salvas da
+// Conta (a mais recente de cada competência, até 6). Lê só o que já está
+// gravado; não consulta a Shopee.
+async function validarTaxasPrecosShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, depsOverride = {}) {
+  const deps = { ...defaultDeps(), ...depsOverride };
+  const ctx = await contextoMensal({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
+  const versoes = await deps.repo.ultimaVersaoPorCompetencia(deps.db, { clienteContaId: ctx.conta.id, limite: 6 });
+  const meses = [];
+  for (const v of versoes) {
+    const calculo = await deps.repo.lerCalculo(deps.db, { id: v.id, clienteContaId: ctx.conta.id });
+    if (!calculo) continue;
+    const lida = await deps.repo.lerExtracao(deps.db, { id: calculo.extracaoId, clienteContaId: ctx.conta.id, competencia: calculo.competencia });
+    if (!lida) continue;
+    const { resultado } = reproduzirCalculoSalvo(calculo, lida.snapshot);
+    meses.push({ competencia: calculo.competencia, calculoId: calculo.id, productRows: resultado.productRows });
+  }
+  return {
+    ok: true,
+    conta: ctx.conta,
+    competencias: meses.map((m) => ({ competencia: m.competencia, calculoId: m.calculoId })),
+    produtos: taxasPorMes(meses),
+  };
+}
+
+async function salvarCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, calculoIdRaw, parametros, nomeRaw, resultadoSha256Raw, tipoRaw, userId = null }, depsOverride = {}) {
   const deps = { ...defaultDeps(), ...depsOverride };
   const ctx = await contextoMensal({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
   const nome = nomeValido(nomeRaw);
+  const tipo = tipoValido(tipoRaw);
   const { calculo, snapshot } = await carregarVersao(ctx, idPositivo(calculoIdRaw, "calculoId", "CALCULO_ID_INVALIDO"), deps);
-  const sim = rodar(calculo, snapshot, parametros);
-  if (!Object.keys(sim.parametros).length) throw erro(400, "Nenhum valor simulado: o cenário seria igual à versão.", "CENARIO_VAZIO");
+  const sim = rodar(calculo, snapshot, parametros, tipo);
+  const vazio = tipo === "precos" ? !sim.parametros.regras.length : !Object.keys(sim.parametros).length;
+  if (vazio) throw erro(400, "Nenhum valor simulado: o cenário seria igual à versão.", "CENARIO_VAZIO");
   if (String(resultadoSha256Raw || "") !== sim.resultadoSha256) {
     throw erro(409, "O cenário mudou desde a simulação. Simule de novo antes de salvar.", "RESULTADO_DIVERGENTE");
   }
@@ -91,22 +146,23 @@ async function salvarCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, periodoR
     calculoId: calculo.id,
     clienteContaId: ctx.conta.id,
     competencia: ctx.competencia,
-    tipo: "fechamento",
+    tipo,
     nome,
     parametros: sim.parametros,
     versaoSimulador: sim.versaoSimulador,
     metodologia: sim.metodologia,
-    resumo: sim.cenario.resumo,
+    resumo: sim.resumo,
     resultadoSha256: sim.resultadoSha256,
     criadoPor: userId,
   });
   return { ok: true, cenario };
 }
 
-async function listarCenariosShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, incluirArquivados = false }, depsOverride = {}) {
+async function listarCenariosShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, incluirArquivados = false, tipoRaw = null }, depsOverride = {}) {
   const deps = { ...defaultDeps(), ...depsOverride };
   const ctx = await contextoMensal({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
-  const cenarios = await deps.repoCenarios.listarCenarios(deps.db, { clienteContaId: ctx.conta.id, competencia: ctx.competencia, incluirArquivados });
+  const tipo = tipoRaw === null || tipoRaw === undefined || tipoRaw === "" ? null : tipoValido(tipoRaw);
+  const cenarios = await deps.repoCenarios.listarCenarios(deps.db, { clienteContaId: ctx.conta.id, competencia: ctx.competencia, incluirArquivados, tipo });
   return { ok: true, conta: ctx.conta, competencia: ctx.competencia, cenarios };
 }
 
@@ -124,7 +180,7 @@ async function abrirCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, periodoRa
   const ctx = await contextoMensal({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
   const cenario = await cenarioDaConta(ctx, cenarioIdRaw, deps);
   const { calculo, snapshot } = await carregarVersao(ctx, cenario.calculoId, deps);
-  const sim = rodar(calculo, snapshot, cenario.parametros);
+  const sim = rodar(calculo, snapshot, cenario.parametros, cenario.tipo);
   // `salvo` = o registro gravado; `cenario`/`referencia` = o recálculo (mesmo formato do simular).
   return { ok: true, salvo: cenario, ...sim, integro: sim.resultadoSha256 === cenario.resultadoSha256 };
 }
@@ -146,6 +202,8 @@ async function atualizarCenarioShopee({ clienteSlugRaw, clienteContaIdRaw, perio
 }
 
 module.exports = {
+  simularPrecosShopee,
+  validarTaxasPrecosShopee,
   simularCenarioShopee,
   salvarCenarioShopee,
   listarCenariosShopee,

@@ -271,6 +271,20 @@ async function entregaDaCompetencia(db, { clienteId, clienteContaId, periodo }) 
   };
 }
 
+// A versão mais recente de cada competência da Conta (validação de taxas da E5).
+async function ultimaVersaoPorCompetencia(db, { clienteContaId, limite = 6 }) {
+  if (!(await tabelasExistem(db))) return [];
+  const r = await db.query(
+    `SELECT DISTINCT ON (competencia) id, competencia
+       FROM shopee_fechamento_calculos
+      WHERE cliente_conta_id = $1
+      ORDER BY competencia DESC, criado_em DESC, id DESC
+      LIMIT $2`,
+    [clienteContaId, limite]
+  );
+  return r.rows.map((x) => ({ id: Number(x.id), competencia: x.competencia }));
+}
+
 module.exports = {
   FORMATO_SNAPSHOT,
   stableStringify,
@@ -282,4 +296,5 @@ module.exports = {
   lerCalculo,
   listarCalculos,
   entregaDaCompetencia,
+  ultimaVersaoPorCompetencia,
 };

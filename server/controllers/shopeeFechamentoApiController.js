@@ -217,7 +217,7 @@ async function salvarCenario(req, res) {
     const b = req.body || {};
     const dados = await cenarios.salvarCenarioShopee({
       clienteSlugRaw: req.params.cliente, clienteContaIdRaw: b.clienteContaId, periodoRaw: b.periodo, calculoIdRaw: b.calculoId,
-      parametros: b.parametros, nomeRaw: b.nome, resultadoSha256Raw: b.resultadoSha256, userId: req.user && req.user.id,
+      parametros: b.parametros, nomeRaw: b.nome, resultadoSha256Raw: b.resultadoSha256, tipoRaw: b.tipo, userId: req.user && req.user.id,
     });
     return res.status(201).json(dados);
   } catch (err) {
@@ -225,11 +225,36 @@ async function salvarCenario(req, res) {
   }
 }
 
-// GET .../cenarios?conta=&periodo=[&arquivados=1]
+// ── Preços (E5) ──────────────────────────────────────────────────────────────
+// POST .../precos/simular { clienteContaId, periodo, calculoId, parametros: { regras } } — nunca altera preço real
+async function simularPrecos(req, res) {
+  try {
+    const b = req.body || {};
+    const dados = await cenarios.simularPrecosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: b.clienteContaId, periodoRaw: b.periodo, calculoIdRaw: b.calculoId, parametros: b.parametros });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET .../precos/validacao?conta=&periodo= — taxa efetiva por produto nas versões salvas
+async function validarPrecos(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await cenarios.validarTaxasPrecosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET .../cenarios?conta=&periodo=[&arquivados=1][&tipo=fechamento|precos]
 async function listarCenarios(req, res) {
   try {
     const q = req.query || {};
-    const dados = await cenarios.listarCenariosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo, incluirArquivados: q.arquivados === "1" });
+    const dados = await cenarios.listarCenariosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo, incluirArquivados: q.arquivados === "1", tipoRaw: q.tipo });
     res.set("Cache-Control", "no-store");
     return res.json(dados);
   } catch (err) {
@@ -265,5 +290,5 @@ async function atualizarCenario(req, res) {
 
 module.exports = {
   status, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos,
-  simularCenario, salvarCenario, listarCenarios, abrirCenario, atualizarCenario,
+  simularCenario, salvarCenario, listarCenarios, abrirCenario, atualizarCenario, simularPrecos, validarPrecos,
 };

@@ -600,3 +600,14 @@
 .vf-fin-simulador tr.is-arquivado { opacity: 0.65; }
 .vf-fin-simulador td.is-positivo { color: var(--vf-success, #1a7f37); }
 .vf-fin-simulador td.is-negativo { color: var(--vf-danger, #c62828); }
+
+/* E5 — Simular preços */
+.vf-fin-precos .is-desatualizado { opacity: .55; }
+.vf-fin-precos tr.is-alterado td { background: var(--vf-surface-accent, rgba(59,130,246,.06)); }
+.vf-fin-precos .vf-fin-custos__novo { width: 96px; }
+.vf-fin-precos__cenarios { list-style: none; padding: 0; margin: var(--vf-sp-2, 8px) 0 0; display: grid; gap: 6px; }
+.vf-fin-precos__cenarios li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vf-fin-precos .vf-link { background: none; border: 0; padding: 0; color: var(--vf-accent, #2563eb); cursor: pointer; text-decoration: underline; font: inherit; }
+.vf-fin-precos [data-testid="tabela-precos"] td:nth-child(2) { min-width: 260px; }
+.vf-fin-precos [data-testid="tabela-precos"] .vf-fin-versoes__meta { display: block; }
+.vf-fin-precos [data-testid="tabela-precos"] .vf-fin-composicao__produto { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

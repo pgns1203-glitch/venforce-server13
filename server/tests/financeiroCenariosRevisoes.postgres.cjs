@@ -210,6 +210,26 @@ async function main() {
     await rejeita("parâmetros gravados não mudam (trigger)", () => pool.query("UPDATE shopee_fechamento_cenarios SET parametros_json = '{\"ads\":1}' WHERE id = $1", [g1.cenario.id]), (e) => /só nome e arquivamento/.test(e.message));
     await rejeita("nome vazio recusado também no banco", () => pool.query("UPDATE shopee_fechamento_cenarios SET nome = '  ' WHERE id = $1", [g1.cenario.id]), (e) => e.code === "23514");
 
+    // ── E5: simulação de preços (tipo precos) ───────────────────────────
+    const pr = await cen.simularPrecosShopee({ ...C, parametros: { regras: [{ tipo: "percentual", valor: "10", itens: ["1|"] }] } }, deps);
+    const p1 = pr.produtos.find((x) => x.chave === "1|");
+    eq("preço +10%: realizado 100 → 110; líquido 80 → 88 (taxa efetiva 20%); LC 30 → 37", [p1.realizado.preco, p1.projetado.preco, p1.projetado.receitaLiquida, p1.realizado.lc, p1.projetado.lc], [100, 110, 88, 30, 37]);
+    eq("impacto total estimado no LC: +7", [pr.totais.impactoLc, pr.totais.produtosAlterados], [7, 1]);
+    const pm = await cen.simularPrecosShopee({ ...C, parametros: { regras: [{ tipo: "margem", valor: "50", itens: ["1|", "3|"] }] } }, deps);
+    eq("MC alvo 50%: preço 200, MC projetada 50%", [pm.produtos.find((x) => x.chave === "1|").projetado.preco, pm.produtos.find((x) => x.chave === "1|").projetado.mc], [200, 0.5]);
+    ok("produto sem custo selecionado: avisado e não projetado", pm.avisos.some((a) => /sem custo/.test(a)) && !pm.produtos.find((x) => x.chave === "3|").projetado);
+    ok("premissas explícitas (volume, taxa efetiva, nunca altera preço real)", pm.premissas.some((x) => /Mesmo volume/.test(x)) && pm.premissas.some((x) => /taxa efetiva/.test(x)) && pm.premissas.some((x) => /nenhum preço é alterado/.test(x)));
+    const so = await cen.simularPrecosShopee({ ...C, parametros: {} }, deps);
+    eq("sem regras: só o realizado, nada projetado", [so.totais.produtosAlterados, so.totais.impactoLc, so.produtos.find((x) => x.chave === "1|").realizado.lc], [0, 0, 30]);
+    await rejeita("salvar cenário de preços sem alteração → 400", () => cen.salvarCenarioShopee({ ...C, tipoRaw: "precos", parametros: {}, nomeRaw: "Nada", resultadoSha256Raw: so.resultadoSha256 }, deps), (e) => e.code === "CENARIO_VAZIO");
+    const gp = await cen.salvarCenarioShopee({ ...C, tipoRaw: "precos", parametros: { regras: [{ tipo: "percentual", valor: "10", itens: ["1|"] }] }, nomeRaw: "Item 1 +10%", resultadoSha256Raw: pr.resultadoSha256, userId: 2 }, deps);
+    eq("cenário de preços gravado com tipo e totais", [gp.cenario.tipo, gp.cenario.resumo.impactoLc], ["precos", 7]);
+    eq("lista por tipo separa preços de fechamento", [(await cen.listarCenariosShopee({ ...P, tipoRaw: "precos" }, deps)).cenarios.map((c) => c.nome), (await cen.listarCenariosShopee({ ...P, tipoRaw: "fechamento" }, deps)).cenarios.length], [["Item 1 +10%"], 2]);
+    const abp = await cen.abrirCenarioShopee({ ...P, cenarioIdRaw: gp.cenario.id }, deps);
+    eq("reabrir cenário de preços: recalcula e confere", [abp.integro, abp.tipo, abp.totais.impactoLc], [true, "precos", 7]);
+    const val = await cen.validarTaxasPrecosShopee(P, deps);
+    eq("validação nos meses salvos: 1 competência, taxa do item 1 = 20%", [val.competencias.map((c) => c.competencia), val.produtos["1|"].meses[0].taxaEfetiva, val.produtos["1|"].confianca], [["2026-11"], 0.2, "um mês"]);
+
     // A Conta some → cenários vão junto
     await pool.query("DELETE FROM entregas_cliente");
     await pool.query("DELETE FROM cliente_contas WHERE id = 7");

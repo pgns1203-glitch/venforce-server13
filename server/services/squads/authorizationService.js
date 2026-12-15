@@ -65,8 +65,13 @@ async function resolverClienteRef(ref, db = pool) {
   return rows[0] || null;
 }
 
+// `estrita: true` (ferramentas financeiras dos gestores): o escopo por Squad
+// vale SEMPRE, mesmo com o enforcement global desligado ou o rollout gate
+// bloqueado. Libera o gestor ali sem abrir a carteira inteira e sem depender
+// do rollout global. Sem a opção, o comportamento é o de sempre.
+
 // Carteira autorizada do usuário: [{ id, slug, nome }].
-async function resolvePortfolioClientes(user = {}, db = pool) {
+async function resolvePortfolioClientes(user = {}, db = pool, { estrita = false } = {}) {
   if (ehAdmin(user)) {
     const { rows } = await db.query(
       `/* authz:PORTFOLIO_ADMIN_ALL */
@@ -92,7 +97,7 @@ async function resolvePortfolioClientes(user = {}, db = pool) {
   if (ehInterno(user)) {
     // P2.2 — enforcement OFF: papel interno enxerga TODOS os clientes ativos
     // (comportamento pré-Squads). Nunca carteira vazia por falta de migração.
-    if (!isEnforcementEnabled()) {
+    if (!estrita && !isEnforcementEnabled()) {
       const { rows } = await db.query(
         `/* authz:PORTFOLIO_INTERNAL_ENFORCEMENT_OFF */
          SELECT c.id, c.slug, c.nome FROM clientes c
@@ -123,7 +128,7 @@ async function resolvePortfolioClientes(user = {}, db = pool) {
 }
 
 // Booleano: o usuário pode acessar este cliente?
-async function canAccessCliente(user = {}, clienteId, db = pool) {
+async function canAccessCliente(user = {}, clienteId, db = pool, { estrita = false } = {}) {
   const id = Number(clienteId);
   if (!Number.isInteger(id) || id <= 0) return false;
 
@@ -151,7 +156,7 @@ async function canAccessCliente(user = {}, clienteId, db = pool) {
   if (ehInterno(user)) {
     // P2.2 — enforcement OFF: interno acessa qualquer cliente existente
     // (espelha o bypass legado). O gate de papel continua valendo acima.
-    if (!isEnforcementEnabled()) {
+    if (!estrita && !isEnforcementEnabled()) {
       const { rows } = await db.query(
         `/* authz:CAN_ACCESS_ENFORCEMENT_OFF */ SELECT 1 FROM clientes WHERE id = $1`,
         [id]
@@ -179,12 +184,12 @@ async function canAccessCliente(user = {}, clienteId, db = pool) {
 //   404 CLIENTE_NAO_ENCONTRADO — id/slug não existe
 //   403 CLIENTE_FORA_DA_CARTEIRA — existe mas fora da carteira do usuário
 // Retorna { id, slug, nome, ativo } quando autorizado.
-async function assertClienteNaCarteira(user, ref, db = pool) {
+async function assertClienteNaCarteira(user, ref, db = pool, { estrita = false } = {}) {
   const cliente = await resolverClienteRef(ref, db);
   if (!cliente) {
     throw erro(404, CODIGOS_CANONICOS.CLIENTE_NAO_ENCONTRADO, "Cliente não encontrado.");
   }
-  const ok = await canAccessCliente(user, cliente.id, db);
+  const ok = await canAccessCliente(user, cliente.id, db, { estrita });
   if (!ok) {
     throw erro(403, CODIGOS_CANONICOS.CLIENTE_FORA_DA_CARTEIRA, "Cliente fora da sua carteira.", { clienteId: cliente.id });
   }
@@ -232,8 +237,8 @@ async function assertClienteContaNaCarteira(user, clienteContaId, db = pool) {
 }
 
 // Ids de cliente que o usuário acessa, como Set (para interseções em memória).
-async function clientesAutorizadosSet(user, db = pool) {
-  const lista = await resolvePortfolioClientes(user, db);
+async function clientesAutorizadosSet(user, db = pool, { estrita = false } = {}) {
+  const lista = await resolvePortfolioClientes(user, db, { estrita });
   return new Set(lista.map((c) => c.id));
 }
 
@@ -243,7 +248,7 @@ async function clientesAutorizadosSet(user, db = pool) {
 // ativo) fica acessível às roles internas — não há dado de cliente a vazar.
 // admin → sempre. Lança 404 (base não existe) / 403 CLIENTE_FORA_DA_CARTEIRA.
 // Retorna { baseId, baseSlug, baseNome }.
-async function assertBaseNaCarteira(user, baseRef, { bySlug = false } = {}, db = pool) {
+async function assertBaseNaCarteira(user, baseRef, { bySlug = false, estrita = false } = {}, db = pool) {
   const bruto = String(baseRef ?? "").trim();
   if (!bruto) {
     throw erro(404, "BASE_NAO_ENCONTRADA", "Base não encontrada.");
@@ -267,7 +272,7 @@ async function assertBaseNaCarteira(user, baseRef, { bySlug = false } = {}, db =
   // P2.2 — enforcement OFF: papel interno mexe em qualquer base (a base
   // editor era `authMiddleware`-only antes de P2.1). Seller segue pelo
   // caminho normal (interseção com seller_clientes) — o flag não o toca.
-  if (!isEnforcementEnabled() && ehInterno(user)) {
+  if (!estrita && !isEnforcementEnabled() && ehInterno(user)) {
     return { baseId: base.id, baseSlug: base.slug, baseNome: base.nome };
   }
   const { rows: vinc } = await db.query(
@@ -283,7 +288,7 @@ async function assertBaseNaCarteira(user, baseRef, { bySlug = false } = {}, db =
     }
     throw erro(403, CODIGOS_CANONICOS.CLIENTE_FORA_DA_CARTEIRA, "Base fora da sua carteira.", { baseId: base.id });
   }
-  const permitidos = await clientesAutorizadosSet(user, db);
+  const permitidos = await clientesAutorizadosSet(user, db, { estrita });
   const cobre = vinc.some((v) => permitidos.has(v.cliente_id));
   if (!cobre) {
     throw erro(403, CODIGOS_CANONICOS.CLIENTE_FORA_DA_CARTEIRA, "Base fora da sua carteira.", { baseId: base.id });

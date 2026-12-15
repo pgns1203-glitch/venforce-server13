@@ -70,7 +70,7 @@ async function resolverBase({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, use
     throw criarErro(409, `Base de custos Shopee não resolvida para esta conta: ${(err && (err.payload?.erro || err.message)) || "—"}`, "BASE_NAO_RESOLVIDA");
   }
   if (!base || !Number.isInteger(Number(base.id))) throw criarErro(409, "Sem base de custos Shopee vinculada a esta conta.", "BASE_NAO_RESOLVIDA");
-  await deps.assertBaseNaCarteira(user || {}, String(base.id), { bySlug: false });
+  await deps.assertBaseNaCarteira(user || {}, String(base.id), { bySlug: false, estrita: true });
   return { ctx, base: { id: Number(base.id), slug: base.slug || null, nome: base.nome || null } };
 }
 

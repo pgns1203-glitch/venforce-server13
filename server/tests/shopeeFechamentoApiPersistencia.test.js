@@ -9,11 +9,16 @@ const path = require("path");
 const express = require("express");
 
 // Carteira FALSA antes de carregar o middleware real: user 2 só enxerga "cli".
+// `carteiraFalsa.enforcementGlobal = false` imita o rollout gate bloqueado:
+// fora do modo estrito, qualquer interno passaria (é o que o modo estrito evita).
+const carteiraFalsa = { enforcementGlobal: true, chamadasEstritas: 0 };
 const authzPath = require.resolve("../services/squads/authorizationService");
 require.cache[authzPath] = {
   id: authzPath, filename: authzPath, loaded: true,
   exports: {
-    assertClienteNaCarteira: async (user, ref) => {
+    assertClienteNaCarteira: async (user, ref, _db, opcoes = {}) => {
+      if (opcoes.estrita) carteiraFalsa.chamadasEstritas += 1;
+      if (!opcoes.estrita && !carteiraFalsa.enforcementGlobal && user.role !== "seller") return { id: 1, slug: ref, nome: "Cliente", ativo: true };
       if (user.role === "admin" || (user.id === 2 && ref === "cli")) return { id: 1, slug: ref, nome: "Cliente", ativo: true };
       const e = new Error("Cliente fora da sua carteira."); e.statusCode = 403; e.code = "CLIENTE_FORA_DA_CARTEIRA"; throw e;
     },
@@ -336,9 +341,9 @@ async function testarRotas() {
     return next();
   };
   const { requireClienteNaCarteira } = require("../middlewares/carteiraMiddleware");
-  const montar = (env, carteiraAplicada) => {
+  const montar = (env, carteira = undefined) => {
     const app = express();
-    app.use("/financeiro", criarRouter({ env, carteiraAplicada: () => carteiraAplicada, autenticar, carteira: requireClienteNaCarteira("cliente"), controller }));
+    app.use("/financeiro", criarRouter({ env, autenticar, controller, ...(carteira ? { carteira } : {}) }));
     return new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   };
   const admin = { id: 1, role: "admin" };
@@ -356,7 +361,7 @@ async function testarRotas() {
     ["POST", "/financeiro/cli/shopee/fechamento-api/custos/aplicar"],
   ];
 
-  const desligado = await montar({}, true);
+  const desligado = await montar({});
   try {
     for (const [m, u] of rotas) {
       eq(`flag OFF: admin passa ${m} ${u.split("?")[0].split("/").pop()}`, (await chamar(desligado, m, u, admin)).status, 200);
@@ -368,7 +373,7 @@ async function testarRotas() {
     desligado.close();
   }
 
-  const ligado = await montar({ SHOPEE_FECHAMENTO_API_GESTORES: "true" }, true);
+  const ligado = await montar({ SHOPEE_FECHAMENTO_API_GESTORES: "true" });
   try {
     for (const [m, u] of rotas) {
       const nome = `${m} ${u.split("?")[0].split("/").pop()}`;
@@ -381,13 +386,30 @@ async function testarRotas() {
     ligado.close();
   }
 
-  const semCarteira = await montar({ SHOPEE_FECHAMENTO_API_GESTORES: "true" }, false);
+  // Rollout gate bloqueado (enforcement global efetivo OFF): a guarda padrão
+  // das rotas é a carteira ESTRITA — o gestor do Squad passa, o de fora não.
+  carteiraFalsa.enforcementGlobal = false;
+  const gateBloqueado = await montar({ SHOPEE_FECHAMENTO_API_GESTORES: "true" });
   try {
-    const r = await chamar(semCarteira, "GET", rotas[0][1], gestor);
-    eq("flag ON + carteira desligada: gestor barrado", [r.status, r.body.code], [403, "FECHAMENTO_API_CARTEIRA_DESLIGADA"]);
-    eq("flag ON + carteira desligada: admin segue passando", (await chamar(semCarteira, "GET", rotas[0][1], admin)).status, 200);
+    const antes = carteiraFalsa.chamadasEstritas;
+    for (const [m, u] of rotas) {
+      const nome = `${m} ${u.split("?")[0].split("/").pop()}`;
+      eq(`gate bloqueado: gestor do Squad passa ${nome}`, (await chamar(gateBloqueado, m, u, gestor)).status, 200);
+      const fora = await chamar(gateBloqueado, m, u, outroGestor);
+      eq(`gate bloqueado: gestor fora do Squad → 403 ${nome}`, [fora.status, fora.body.code], [403, "CLIENTE_FORA_DA_CARTEIRA"]);
+      eq(`gate bloqueado: admin passa ${nome}`, (await chamar(gateBloqueado, m, u, admin)).status, 200);
+    }
+    ok("as rotas usam a carteira em modo estrito", carteiraFalsa.chamadasEstritas - antes >= rotas.length * 3);
   } finally {
-    semCarteira.close();
+    gateBloqueado.close();
+  }
+  // Contraprova: com a carteira comum o gestor de fora passaria — por isso o modo estrito.
+  const comum = await montar({ SHOPEE_FECHAMENTO_API_GESTORES: "true" }, requireClienteNaCarteira("cliente"));
+  try {
+    eq("contraprova: carteira comum com gate bloqueado deixaria passar", (await chamar(comum, "GET", rotas[0][1], outroGestor)).status, 200);
+  } finally {
+    comum.close();
+    carteiraFalsa.enforcementGlobal = true;
   }
 
   // Ordem das guardas na rota real (exportada): auth → acesso → role → carteira → controller
@@ -403,7 +425,7 @@ async function testarRotas() {
     const l = real.stack.find((x) => x.route && x.route.path === rota);
     eq(`rota real ${handler}: só GET, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["get"], ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);
   }
-  eq("guarda exportada: role desconhecida barrada", await new Promise((resolve) => requireAcessoFechamentoShopeeApi({ user: { role: "x" } }, { status: (c) => ({ json: () => resolve(c) }) }, () => resolve(200), { env: { SHOPEE_FECHAMENTO_API_GESTORES: "true" }, carteiraAplicada: () => true })), 403);
+  eq("guarda exportada: role desconhecida barrada", await new Promise((resolve) => requireAcessoFechamentoShopeeApi({ user: { role: "x" } }, { status: (c) => ({ json: () => resolve(c) }) }, () => resolve(200), { env: { SHOPEE_FECHAMENTO_API_GESTORES: "true" } })), 403);
 }
 
 (async () => {

@@ -714,7 +714,10 @@ export function StatusShopeeApi({ status, aviso = null }) {
           <span className="vf-fin-base__marca" aria-hidden="true">!</span>
           <div className="vf-fin-base__corpo">
             <p className="vf-fin-base__titulo">{titulo}</p>
-            <p className="vf-fin-base__detalhe">{status.erro?.message || "Tente de novo."}</p>
+            <p className="vf-fin-base__detalhe">
+              {status.erro?.message || "Tente de novo."}
+              {codigo === "CLIENTE_FORA_DA_CARTEIRA" ? " O acesso segue o Squad do cliente: peça a um administrador para incluir você no Squad." : ""}
+            </p>
           </div>
         </div>
       </div>

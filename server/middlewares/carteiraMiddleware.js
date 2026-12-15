@@ -102,14 +102,16 @@ function responderErro(req, res, err, contexto) {
   return res.status(status).json({ ok: false, code: err.code, erro: err.message });
 }
 
-function requireClienteNaCarteira(source = "cliente") {
+// `{ estrita: true }`: escopo por Squad aplicado mesmo com o enforcement
+// global desligado (ver authorizationService). Só nas rotas que pedem.
+function requireClienteNaCarteira(source = "cliente", { estrita = false } = {}) {
   return async function carteiraClienteGuard(req, res, next) {
     const refs = extrairRefs(req, source);
     if (!refs.length) return next(); // nada informado → controller valida (400)
     try {
       let primeiro = null;
       for (const ref of refs) {
-        const cliente = await assertClienteNaCarteira(req.user || {}, ref);
+        const cliente = await assertClienteNaCarteira(req.user || {}, ref, undefined, { estrita });
         if (!primeiro) primeiro = cliente;
       }
       req.clienteAutorizado = primeiro;

@@ -52,7 +52,7 @@ function Resumo({ itens }) {
 
 function Estados({ chave, pedidos }) {
   const def = COMPONENTES_SHOPEE[chave];
-  const familia = def.familia === "lc" ? "lc" : def.familia;
+  const familia = chave === "imposto" ? "imposto" : def.familia;
   const est = useMemo(() => resumoEstados(chave, pedidos), [chave, pedidos]);
   const desc = DESCRICAO_ESTADO[familia];
   if (!desc) return null;
@@ -66,7 +66,7 @@ function Estados({ chave, pedidos }) {
         </tr>
       </thead>
       <tbody>
-        {["comprovado", "previsto", "ausente"].map((e) => (
+        {Object.keys(desc).map((e) => (
           <tr key={e} data-estado={e}>
             <th scope="row">
               <span className={`vf-status ${ROTULO_ESTADO[e].tom}`}>{ROTULO_ESTADO[e].rotulo}</span>{" "}
@@ -241,7 +241,7 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
         {def.familia === "final" ? (
           <p className="vf-fin-composicao__formula" data-testid="composicao-formula">
             Resultado final = LC {moeda(c.lc)} − Ads {vazio(s.adsTotal) ? "(não informado)" : moeda(s.adsTotal)}
-            {ehMetodologia20(s) ? ` − Venforce ${vazio(s.venforceTotal) ? "(não informado)" : moeda(s.venforceTotal)}` : ""} − afiliados {vazio(s.affiliatesTotal) ? "(não informado)" : moeda(s.affiliatesTotal)} − FULL{" "}
+            {ehMetodologia20(s) ? ` − Venforce ${vazio(s.venforceTotal) ? "(não informado)" : moeda(s.venforceTotal)}` : ""} − afiliados complementares {vazio(s.affiliatesTotal) ? "(não informado)" : moeda(s.affiliatesTotal)} − FULL{" "}
             {vazio(s.fullCostTotal) ? "(não informado)" : moeda(s.fullCostTotal)}
             {vazio(s.finalResult) ? ` → pendente até informar ${pendentes.join(", ") || "as despesas"}` : ` = ${moeda(s.finalResult)}`}
           </p>
@@ -249,7 +249,9 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
           <p className="vf-field__hint">
             Valor do gestor, gravado junto com o fechamento. Vazio não é descontado.
             {chave === "ads" && !vazio(k.recargaAds) && num(k.recargaAds) !== 0 ? ` A recarga de Ads de ${moeda(k.recargaAds)} já está dentro do repasse.` : ""}
-            {chave === "afiliados" && !vazio(k.afiliados) && num(k.afiliados) !== 0 ? ` Afiliados AMS de ${moeda(k.afiliados)} já estão dentro do repasse.` : ""}
+            {chave === "afiliados"
+              ? ` Aqui entram só despesas complementares manuais. Afiliados automáticos (AMS)${!vazio(k.afiliados) && num(k.afiliados) !== 0 ? ` de ${moeda(Math.abs(num(k.afiliados)))}` : ""} já estão descontados no repasse, em degrau próprio.`
+              : ""}
           </p>
         )}
       </div>
@@ -260,8 +262,8 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
   if (chave !== "residuo") resumoItens.push({ rotulo: "Pedidos com valor", valor: `${comValor.toLocaleString("pt-BR")} de ${pedidos.length.toLocaleString("pt-BR")}` });
   if (chave === "comissao") resumoItens.push({ rotulo: "Líquida (após incentivos)", valor: moeda(k.comissao), apoio: `incentivo Shopee ${moeda(r2(num(k.comissaoBruta) - num(k.comissao)))}` }, { rotulo: "% efetivo (bruta)", valor: pct(num(k.comissaoBruta) / num(c.receitaAposCupons) || null) });
   if (chave === "servico") resumoItens.push({ rotulo: "Líquida", valor: moeda(k.servico) }, { rotulo: "% efetivo (bruta)", valor: pct(num(k.servicoBruto) / num(c.receitaAposCupons) || null) });
-  if (chave === "freteReal" || chave === "freteComprador" || chave === "freteRebate")
-    resumoItens.push({ rotulo: "Efeito do frete no repasse", valor: moeda(r2(num(k.freteComprador) + num(k.freteRebateShopee) - Math.abs(num(k.freteReal)))), apoio: "comprador + subsídio − frete real" });
+  if (["freteReal", "freteComprador", "freteRebate", "freteReverso", "protecaoFrete"].includes(chave))
+    resumoItens.push({ rotulo: "Saldo do frete para o vendedor", valor: moeda(r2(num(k.freteComprador) + num(k.freteRebateShopee) - Math.abs(num(k.freteReal)))), apoio: "comprador + subsídio − transporte" });
   if (chave === "cmv" || chave === "imposto" || chave === "lc")
     resumoItens.push({ rotulo: "Cobertura de custos", valor: `${(c.coberturaCustosPercent ?? 0).toLocaleString("pt-BR")}%`, apoio: num(c.receitaSemCusto) > 0 ? `${moeda(c.receitaSemCusto)} sem custo` : "toda a receita com custo" });
   if (chave === "repasse") resumoItens.push({ rotulo: "Liquidado", valor: moeda(c.repasseLiquidado) }, { rotulo: "Previsto", valor: moeda(c.repassePrevisto) });
@@ -290,6 +292,7 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
       {chave === "comissao" && (
         <p className="vf-field__hint">A comissão vem da cobrança de cada pedido: quando varia no mesmo preço, nenhum percentual único a representa.</p>
       )}
+      {["freteReal", "freteComprador", "freteRebate", "freteReverso", "protecaoFrete"].includes(chave) && <DetalheFrete k={k} />}
       {(chave === "residuo" || chave === "repasse") && <ComponentesDoRepasse k={k} pedidos={pedidos} linhas={linhas} />}
       {["cmv", "imposto", "lc", "receitaAntes", "receitaApos"].includes(chave) && (
         <>
@@ -328,11 +331,53 @@ function ImpostoPorAliquota({ processamento }) {
   );
 }
 
+// Frete das vendas concluídas: custo do transporte, quem pagou o quê e o
+// saldo que fica para o vendedor. Proteção de frete e frete reverso são
+// cobranças à parte (não custo do transporte da venda). Só exibe o que o
+// escrow devolveu — nada é estimado aqui.
+export function DetalheFrete({ k }) {
+  const transporte = Math.abs(num(k.freteReal));
+  const comprador = num(k.freteComprador);
+  const subsidio = num(k.freteRebateShopee);
+  const saldo = r2(comprador + subsidio - transporte);
+  // final_shipping_fee da Shopee = subsídio − frete real (não inclui o comprador).
+  const conferencia = vazio(k.freteFinal) ? null : r2(comprador + num(k.freteFinal));
+  const confere = conferencia !== null && Math.abs(conferencia - saldo) < 0.02;
+  return (
+    <>
+      <h4 className="vf-fin-composicao__secao">Frete das vendas concluídas</h4>
+      <table className="vf-table vf-table--compact" data-testid="composicao-frete">
+        <tbody>
+          <tr><th scope="row">Custo do transporte <span className="vf-field__hint">frete real cobrado pela transportadora</span></th><td className="vf-num">{moeda(vazio(k.freteReal) ? null : -transporte)}</td></tr>
+          <tr><th scope="row">Contribuição do comprador <span className="vf-field__hint">frete pago na compra</span></th><td className="vf-num">{moeda(k.freteComprador)}</td></tr>
+          <tr><th scope="row">Subsídio de frete Shopee</th><td className="vf-num">{moeda(k.freteRebateShopee)}</td></tr>
+          <tr data-linha="saldo-frete"><th scope="row"><strong>Saldo do frete para o vendedor</strong> <span className="vf-field__hint">{saldo < 0 ? "o vendedor arcou com esta parte" : saldo > 0 ? "o vendedor recebeu mais do que o transporte custou" : "transporte coberto exatamente"}</span></th><td className="vf-num"><strong>{moeda(vazio(k.freteReal) ? null : saldo)}</strong></td></tr>
+        </tbody>
+      </table>
+      {conferencia !== null && (
+        <p className="vf-field__hint" data-testid="frete-conferencia">
+          {confere
+            ? `Confere com a Shopee: comprador + final_shipping_fee (${moeda(k.freteFinal)}) = ${moeda(conferencia)}.`
+            : `Não confere com a Shopee: comprador + final_shipping_fee = ${moeda(conferencia)} (diferença ${moeda(r2(conferencia - saldo))}). Veja os pedidos em "Outros no repasse".`}
+        </p>
+      )}
+      <h4 className="vf-fin-composicao__secao">Cobranças de frete à parte</h4>
+      <table className="vf-table vf-table--compact" data-testid="composicao-frete-apartes">
+        <tbody>
+          <tr><th scope="row">Proteção de frete <span className="vf-field__hint">taxa do seguro do envio — não é custo de transporte</span></th><td className="vf-num">{moeda(vazio(k.protecaoFrete) ? null : -Math.abs(num(k.protecaoFrete)))}</td></tr>
+          <tr><th scope="row">Frete reverso <span className="vf-field__hint">devoluções cobradas do vendedor</span></th><td className="vf-num">{moeda(vazio(k.freteReverso) ? null : -Math.abs(num(k.freteReverso)))}</td></tr>
+        </tbody>
+      </table>
+      <p className="vf-field__hint">Todos já estão dentro do repasse: aparecem para explicar o número, não são descontados de novo.</p>
+    </>
+  );
+}
+
 function ComponentesDoRepasse({ k, pedidos, linhas }) {
   const comResiduo = useMemo(() => pedidosDoComponente("residuo", pedidos, linhas), [pedidos, linhas]);
   const soma = r2(comResiduo.reduce((t, x) => t + num(x.valor), 0));
   const dentro = [
-    ["Afiliados (AMS)", k.afiliados],
+    ["Afiliados AMS (automático)", k.afiliados],
     ["Recarga de Ads no repasse", k.recargaAds],
     ["Frete reverso", k.freteReverso],
     ["Proteção de frete", k.protecaoFrete],

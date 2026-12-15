@@ -792,7 +792,7 @@ describe("Mesa · FULL do faturamento do ML", () => {
     await abrirPreparo(usuario);
     expect(screen.getByLabelText(/^FULL/)).toHaveValue("");
     const rotulos = [...document.querySelectorAll(".vf-fin-ajustes__grid .vf-fin-ajuste__label")].map((e) => e.textContent);
-    expect(rotulos).toEqual(["ADS", "FULL", "Afiliados"]);
+    expect(rotulos).toEqual(["ADS", "FULL", "Afiliados complementares"]);
     expect(seloFull()).toBeNull();
     expect(screen.queryByRole("button", { name: "Atualizar do faturamento do ML agora" })).not.toBeInTheDocument();
     expect(chamadasFull()).toHaveLength(0);
@@ -1796,7 +1796,7 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await screen.findByTestId("resultado-shopee-api");
-    const linha = screen.getByText("Efeito do frete no repasse").closest("tr");
+    const linha = screen.getByText("Saldo do frete para o vendedor").closest("tr");
     expect(linha).toHaveTextContent("R$ 443,14");
     expect(linha).toHaveTextContent(/final_shipping_fee da Shopee \(−R\$ 1\.818,46\) é subsídio − frete real/);
   });

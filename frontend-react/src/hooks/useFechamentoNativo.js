@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { processarFechamento, salvarEntregaFechamento, FechamentoApiError } from "../services/financeiroFechamentoApi.js";
 import { processarFechamentoApi } from "../services/fechamentoViaApiApi.js";
 import { processarFechamentoShopeeApi, salvarFechamentoShopeeApi } from "../services/fechamentoShopeeApi.js";
+import { useAdsShopee } from "./useAdsShopee.js";
 import { useStatusFechamentoShopeeApi } from "./useStatusFechamentoShopeeApi.js";
 import { importarBaseDeCustos } from "../services/basesCustoApi.js";
 import { montarPayloadFechamento } from "../utils/fechamentoPayload.js";
@@ -198,12 +199,21 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   // campo. Só substitui o campo quando ele está vazio ou ainda tem o valor
   // que a API pôs antes (troca de conta/período, ↻) — nunca por cima do que
   // a pessoa digitou.
-  const ads = useAdsMercadoAds({
+  const adsMl = useAdsMercadoAds({
     clienteSlug,
     clienteContaId,
     periodo,
     habilitado: mkt === "meli",
   });
+  // Shopee: investimento CONSUMIDO (histórico diário gravado), mesmo campo e
+  // mesma regra de não sobrescrever o que a pessoa digitou.
+  const adsShopee = useAdsShopee({
+    clienteSlug,
+    clienteContaId,
+    periodo,
+    habilitado: mkt === "shopee",
+  });
+  const ads = mkt === "shopee" ? adsShopee : adsMl;
   const ultimoAdsDaApiRef = useRef(null);
   useEffect(() => {
     if (ads.status !== "ok" || ads.valorCampo === null) return;
@@ -772,7 +782,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   const temAjuste = Object.entries(ajustes).some(
     ([campo, v]) =>
       String(v ?? "").trim() !== "" &&
-      !(campo === "ads" && adsOrigem === "mercado_ads") &&
+      !(campo === "ads" && adsOrigem && adsOrigem !== "manual") &&
       !(campo === "fullCost" && fullOrigem === "ml_billing")
   );
   const temResultado = !!processamento && estado !== "form" && estado !== "processando";

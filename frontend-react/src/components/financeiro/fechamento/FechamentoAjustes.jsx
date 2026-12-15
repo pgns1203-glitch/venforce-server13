@@ -90,6 +90,70 @@ function LegendaAds({ ads, origem, onUsarAdsDaApi }) {
   );
 }
 
+const MOTIVO_SHOPEE_ADS = {
+  SEM_GRANT_MARKETING: "Esta loja não autorizou o app Marketing da Shopee. Autorize em Clientes e Contas ou digite o valor.",
+  APP_MARKETING_NAO_CONFIGURADO: "O app Marketing da Shopee não está configurado. Digite o valor.",
+  SEM_PERMISSAO_ADS: "A Shopee recusou o acesso ao Ads desta loja. Digite o valor.",
+  GRANT_MARKETING_INVALIDO: "A autorização Marketing desta loja venceu ou foi revogada. Reautorize ou digite o valor.",
+  HISTORICO_INDISPONIVEL: "A Shopee não guarda mais o Ads deste período (cerca de 6 meses). Digite o valor.",
+  LIMITE_SHOPEE: "A Shopee limitou as consultas agora. Tente ↻ em alguns minutos ou digite o valor.",
+  SEM_LINHAS: "A Shopee não devolveu nenhum dia de Ads (isso não é gasto zero). Digite o valor.",
+  COBERTURA_INCOMPLETA: "A Shopee não devolveu todos os dias do mês. Tente ↻ ou digite o valor.",
+  COMPETENCIA_EM_ABERTO: "O mês ainda está em andamento: o Ads só fica completo após o último dia.",
+};
+const MOTIVO_SHOPEE_PADRAO = "A Shopee não respondeu agora. Tente ↻ em alguns minutos ou digite o valor.";
+
+function quandoShopee(dados) {
+  const d = new Date(dados?.consultadoEm);
+  if (Number.isNaN(d.getTime())) return null;
+  if (dados?.fonte === "ao_vivo") return "agora";
+  return `${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}, ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+// Origem e cobertura do ADS da Shopee. Investimento CONSUMIDO por dia, nunca
+// a recarga da carteira; falha/ausência nunca é "zero".
+function LegendaAdsShopee({ ads, origem, onUsarAdsDaApi }) {
+  if (ads.status === "carregando") {
+    return <p className="vf-fin-ajuste__legenda" role="status">Buscando no Shopee Ads…</p>;
+  }
+  const dados = ads.dados;
+  if (ads.status === "parcial") {
+    return (
+      <p className="vf-fin-ajuste__legenda vf-fin-ajuste__legenda--aviso" role="status" title="O campo não foi preenchido: só entra o total quando o mês está fechado e todos os dias foram devolvidos pela Shopee.">
+        Shopee Ads parcial · {dados.diasCobertos} de {dados.diasEsperados} dias ({formatarMoeda(dados.investimentoParcial)}) · não preenchido
+        {dados.motivo ? ` · ${dados.motivo}` : ""}
+      </p>
+    );
+  }
+  if (ads.status === "indisponivel" || ads.status === "erro") {
+    return (
+      <p className="vf-fin-ajuste__legenda vf-fin-ajuste__legenda--aviso" role="status">
+        {MOTIVO_SHOPEE_ADS[ads.codigo] || MOTIVO_SHOPEE_PADRAO}
+      </p>
+    );
+  }
+  if (ads.status !== "ok") return null;
+  if (origem === "manual") {
+    return (
+      <p className="vf-fin-ajuste__legenda">
+        <span className="vf-fin-ajuste__ponto vf-fin-ajuste__ponto--manual" aria-hidden="true" />
+        <span>Editado à mão · Shopee Ads: {formatarMoeda(dados.investimentoAds)}</span>
+        <button type="button" className="vf-fin-ajuste__link" onClick={onUsarAdsDaApi}>
+          Usar o da Shopee
+        </button>
+      </p>
+    );
+  }
+  const quando = quandoShopee(dados);
+  const partes = [`${dados.diasCobertos}/${dados.diasEsperados} dias`, quando ? `consultado ${quando}` : null, "investimento consumido"].filter(Boolean);
+  return (
+    <p className="vf-fin-ajuste__legenda" title="Soma do gasto diário de anúncios (expense). Recarga de carteira não é investimento consumido e não entra aqui.">
+      <span className="vf-fin-ajuste__ponto" aria-hidden="true" />
+      <span>Shopee Ads · {partes.join(" · ")}</span>
+    </p>
+  );
+}
+
 function LegendaFull({ full, origem, onUsarFullDaApi }) {
   if (full.status === "carregando") {
     return (
@@ -204,6 +268,24 @@ function CampoDaApi({ rotulo, variante, valor, onChange, estado, origem, origemA
   );
 }
 
+function CampoAdsShopee({ valor, onChange, ads, origem, onUsarAdsDaApi }) {
+  return (
+    <CampoDaApi
+      rotulo="ADS"
+      variante="ads"
+      valor={valor}
+      onChange={onChange}
+      estado={ads}
+      origem={origem}
+      origemApi="shopee_ads"
+      seloApi="Shopee Ads"
+      tituloAtualizar="Atualizar do Shopee Ads agora"
+    >
+      <LegendaAdsShopee ads={ads} origem={origem} onUsarAdsDaApi={onUsarAdsDaApi} />
+    </CampoDaApi>
+  );
+}
+
 function CampoAds({ valor, onChange, ads, origem, onUsarAdsDaApi }) {
   return (
     <CampoDaApi
@@ -242,7 +324,8 @@ function CampoFull({ valor, onChange, full, origem, onUsarFullDaApi }) {
 
 export function FechamentoAjustes({ marketplace, ajustes, onAjuste, ads, adsOrigem, onUsarAdsDaApi, full, fullOrigem, onUsarFullDaApi }) {
   const ehMeli = marketplace === "meli";
-  const adsDaApi = ehMeli && ads && ads.status !== "inativo";
+  const ehShopee = marketplace === "shopee";
+  const adsDaApi = (ehMeli || ehShopee) && ads && ads.status !== "inativo";
   const fullDaApi = ehMeli && full && full.status !== "inativo";
   // Shopee ainda não tem API de custos do fulfillment: FULL manual, salvo
   // como o ADS e descontado do resultado final.
@@ -250,7 +333,15 @@ export function FechamentoAjustes({ marketplace, ajustes, onAjuste, ads, adsOrig
   return (
     <div className="vf-fin-ajustes">
       <div className="vf-fin-ajustes__grid">
-        {adsDaApi ? (
+        {adsDaApi && ehShopee ? (
+          <CampoAdsShopee
+            valor={ajustes.ads}
+            onChange={(v) => onAjuste("ads", v)}
+            ads={ads}
+            origem={adsOrigem}
+            onUsarAdsDaApi={onUsarAdsDaApi}
+          />
+        ) : adsDaApi ? (
           <CampoAds
             valor={ajustes.ads}
             onChange={(v) => onAjuste("ads", v)}

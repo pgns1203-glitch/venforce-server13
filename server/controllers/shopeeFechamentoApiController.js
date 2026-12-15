@@ -13,6 +13,7 @@ const {
 const { consultarCustosShopee, aplicarCustosShopee } = require("../services/shopee/fechamento/custosFechamentoShopeeService");
 const { extrairIp, dadosUsuarioDeReq } = require("../services/activityLogService");
 const cenarios = require("../services/shopee/fechamento/cenariosShopeeService");
+const { obterAdsShopee } = require("../services/shopee/ads/shopeeAdsService");
 
 function responderErro(res, err) {
   const status = Number.isFinite(Number(err && err.statusCode)) && Number(err.statusCode) >= 400 ? Number(err.statusCode) : 500;
@@ -42,6 +43,24 @@ async function status(req, res) {
       ...paramsPeriodo(req.query || {}),
     });
     return res.json({ ok: true, ...dados });
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET /financeiro/:cliente/shopee/fechamento-api/ads?conta=&periodo=YYYY-MM[&atualizar=1]
+// Investimento consumido em Shopee Ads (histórico diário gravado + coleta incremental).
+async function ads(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await obterAdsShopee({
+      clienteSlugRaw: req.params.cliente,
+      clienteContaIdRaw: q.conta,
+      periodoRaw: q.periodo,
+      atualizar: q.atualizar === "1" || q.atualizar === "true",
+    });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
   } catch (err) {
     return responderErro(res, err);
   }
@@ -292,6 +311,6 @@ async function atualizarCenario(req, res) {
 }
 
 module.exports = {
-  status, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos,
+  status, ads, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos,
   simularCenario, salvarCenario, listarCenarios, abrirCenario, atualizarCenario, simularPrecos, validarPrecos,
 };

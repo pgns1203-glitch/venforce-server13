@@ -394,7 +394,7 @@ async function testarVendasValidas() {
 
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
-  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk,
+  const controller = { status: respostaOk, ads: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk,
     simularCenario: respostaOk, salvarCenario: respostaOk, listarCenarios: respostaOk, abrirCenario: respostaOk, atualizarCenario: respostaOk, simularPrecos: respostaOk, validarPrecos: respostaOk };
   const autenticar = (req, res, next) => {
     const raw = req.headers["x-user"];
@@ -414,6 +414,7 @@ async function testarRotas() {
   const seller = { id: 4, role: "seller" };
   const rotas = [
     ["GET", "/financeiro/cli/shopee/fechamento-api/status?conta=7&periodo=2026-11"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/ads?conta=7&periodo=2026-11"],
     ["POST", "/financeiro/cli/shopee/fechamento-api"],
     ["POST", "/financeiro/cli/shopee/fechamento-api/salvar"],
     ["GET", "/financeiro/cli/shopee/fechamento-api/calculos/1?conta=7&periodo=2026-11"],

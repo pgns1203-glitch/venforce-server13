@@ -70,6 +70,9 @@ const authoritative = [
   // chaveados só pela Conta (sem cliente_id). Seguem a Conta, nada a mover.
   "shopee_fechamento_extracoes",
   "shopee_fechamento_calculos",
+  // Ads automático Shopee (migration 20261216): chaveado só pela Conta.
+  "shopee_ads_diario",
+  "shopee_ads_coletas",
 ];
 const registry = Object.fromEntries([
   ...move.map((t) => [t, "MOVE_TO_CANONICAL"]),

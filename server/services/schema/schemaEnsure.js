@@ -485,6 +485,21 @@ async function ensureFinanceiroCenariosRevisoesSchema(db = pool) {
   });
 }
 
+// Ads automático do Financeiro Shopee: histórico diário de investimento por
+// Conta (aditivo, 2 tabelas novas). Garantida na primeira utilização.
+const SHOPEE_ADS_DIARIO_MIGRATION = "20261216_shopee_ads_diario.sql";
+const SHOPEE_ADS_DIARIO_LOCK_KEY = "vf:schema:shopee_ads_diario";
+const shopeeAdsDiarioEmCurso = new WeakMap();
+
+function shopeeAdsDiarioDdl() {
+  return fs.readFileSync(path.join(migrationsDir, SHOPEE_ADS_DIARIO_MIGRATION), "utf8");
+}
+
+async function ensureShopeeAdsDiarioSchema(db = pool) {
+  return singleFlight(shopeeAdsDiarioEmCurso, db, (chave) =>
+    aplicarMigrationSerializada(chave, shopeeAdsDiarioDdl(), SHOPEE_ADS_DIARIO_LOCK_KEY));
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // BLOCO 18 — GOVERNANÇA DE MIGRATIONS (inventário legível por máquina)
 // ───────────────────────────────────────────────────────────────────────────
@@ -789,6 +804,22 @@ const MIGRATIONS_INVENTARIO = [
       "continuam abrindo pelo summary/detailedRows gravados nelas)",
   },
   {
+    arquivo: SHOPEE_ADS_DIARIO_MIGRATION,
+    descricao:
+      "cria shopee_ads_diario (investimento diário de Shopee Ads por Conta, idempotente por " +
+      "Conta+dia) e shopee_ads_coletas (último resultado de consulta por Conta+competência) — " +
+      "aprovada em 15/12/2026",
+    tipo: "estrutural-aditiva",
+    auto: true,
+    runner: "schemaEnsure.ensureShopeeAdsDiarioSchema",
+    idempotente: true,
+    risco: "baixo",
+    prerequisito:
+      "nenhum; FK para cliente_contas guardada por to_regclass. Aplicada na primeira utilização, " +
+      "serializada por pg_advisory_xact_lock",
+    rollback: "DROP TABLE shopee_ads_coletas, shopee_ads_diario (nenhuma tabela existente é alterada)",
+  },
+  {
     arquivo: FINANCEIRO_CENARIOS_REVISOES_MIGRATION,
     descricao:
       "cria entregas_cliente_revisoes (cópia imutável da entrega ANTES de substituir o conteúdo, " +
@@ -847,6 +878,7 @@ const MIGRATIONS_AUTO = MIGRATIONS_INVENTARIO.filter((m) => m.auto).map((m) => m
 module.exports = {
   ensureShopeeFechamentoApiSchema,
   ensureFinanceiroCenariosRevisoesSchema,
+  ensureShopeeAdsDiarioSchema,
   ensureEntregasClienteSchema,
   ENTREGAS_CLIENTE_DDL,
   ensureAnunciosMargemProjetadaSnapshotSchema,

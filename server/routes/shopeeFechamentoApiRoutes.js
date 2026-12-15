@@ -44,6 +44,8 @@ function criarRouter({ env = process.env, autenticar = authMiddleware, carteira 
     carteira,
   ];
   router.get("/:cliente/shopee/fechamento-api/status", ...guardas, controller.status);
+  // Ads automático: leitura do histórico diário gravado + coleta incremental (só leitura na Shopee).
+  router.get("/:cliente/shopee/fechamento-api/ads", ...guardas, controller.ads);
   router.post("/:cliente/shopee/fechamento-api/salvar", express.json({ limit: "64kb" }), ...guardas, controller.salvar);
   router.get("/:cliente/shopee/fechamento-api/calculos/:calculoId", ...guardas, controller.calculo);
   router.get("/:cliente/shopee/fechamento-api/versoes/comparar", ...guardas, controller.compararVersoes);

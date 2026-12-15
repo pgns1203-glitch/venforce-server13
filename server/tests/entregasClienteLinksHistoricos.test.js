@@ -38,10 +38,28 @@ function criarBanco() {
   let relogio = 0;
   const copia = (e) => ({ ...e });
 
+  const revisoes = [];
   return {
     linhas,
+    revisoes,
     async query(sql, params = []) {
-      const q = String(sql).replace(/\s+/g, " ").trim();
+      let q = String(sql).replace(/\s+/g, " ").trim();
+      // E6: a substituição do conteúdo copia a linha ANTERIOR para as
+      // revisões no mesmo comando; o mock registra a cópia e aplica o UPDATE.
+      if (q.startsWith("WITH revisao AS ( INSERT INTO entregas_cliente_revisoes")) {
+        const anterior = linhas.find((e) => e.id === Number(params[params.length - 2]));
+        if (anterior) {
+          revisoes.push({
+            entrega_id: anterior.id,
+            revisao: revisoes.filter((r) => r.entrega_id === anterior.id).length + 1,
+            payload_json: anterior.payload_json,
+            periodo: anterior.periodo,
+            substituida_por: params[params.length - 1],
+          });
+        }
+        q = q.slice(q.indexOf(") UPDATE entregas_cliente SET") + 2);
+        params = params.slice(0, -1);
+      }
 
       if (q.startsWith("SELECT id, cliente_id, nome, ativo FROM cliente_contas WHERE id = $1")) {
         const c = CONTAS.find((x) => x.id === Number(params[0]));
@@ -416,6 +434,21 @@ async function run() {
     const l = db.linhas[0];
     ok("rascunho sem link: periodo, conta, titulo e payload continuam editaveis",
       l.periodo === "2026-10" && l.cliente_conta_id === 11 && l.titulo === "Novo" && l.payload_json.marca === "R2");
+    ok("E6: o conteúdo substituído do rascunho fica preservado como revisão 1",
+      db.revisoes.length === 1 && db.revisoes[0].revisao === 1 && db.revisoes[0].payload_json.marca === "R1"
+      && db.revisoes[0].periodo === "2026-09");
+  });
+
+  // E6: substituir (criarEntrega com substituir=true) também preserva a anterior;
+  // PATCH que não muda o conteúdo não cria revisão.
+  await comBanco(async (db) => {
+    await servico.criarEntrega({ userId: 7, body: corpo({ periodo: "2026-09", marca: "S1", conta: 10 }) });
+    await servico.criarEntrega({ userId: 8, body: { ...corpo({ periodo: "2026-09", marca: "S2", conta: 10 }), substituir: true } });
+    await servico.criarEntrega({ userId: 9, body: { ...corpo({ periodo: "2026-09", marca: "S3", conta: 10 }), substituir: true } });
+    await servico.atualizarEntrega({ idRaw: db.linhas[0].id, body: { status: "rascunho" } });
+    ok("E6: duas substituições = duas revisões, na ordem, com quem substituiu",
+      db.linhas.length === 1 && db.linhas[0].payload_json.marca === "S3"
+      && db.revisoes.map((r) => `${r.revisao}:${r.payload_json.marca}:${r.substituida_por}`).join(",") === "1:S1:8,2:S2:9");
   });
 
   console.log(`\nentregasClienteLinksHistoricos.test.js: ${checks} verificacoes passaram.`);

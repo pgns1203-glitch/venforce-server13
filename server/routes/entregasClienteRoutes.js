@@ -7,6 +7,8 @@ const {
   listarEntregasController,
   buscarEntregaPorIdController,
   atualizarEntregaController,
+  listarRevisoesEntregaController,
+  lerRevisaoEntregaController,
   publicarEntregaController,
   despublicarEntregaController,
   excluirEntregaController,
@@ -20,6 +22,8 @@ router.post("/entregas-cliente", authMiddleware, requireAutomacoesAccess, criarE
 router.get("/entregas-cliente", authMiddleware, requireAutomacoesAccess, listarEntregasController);
 router.get("/entregas-cliente/:id", authMiddleware, requireAutomacoesAccess, buscarEntregaPorIdController);
 router.patch("/entregas-cliente/:id", authMiddleware, requireAutomacoesAccess, atualizarEntregaController);
+router.get("/entregas-cliente/:id/revisoes", authMiddleware, requireAutomacoesAccess, listarRevisoesEntregaController);
+router.get("/entregas-cliente/:id/revisoes/:revisao", authMiddleware, requireAutomacoesAccess, lerRevisaoEntregaController);
 router.post("/entregas-cliente/:id/publicar", authMiddleware, requireAutomacoesAccess, publicarEntregaController);
 router.post("/entregas-cliente/:id/despublicar", authMiddleware, requireAutomacoesAccess, despublicarEntregaController);
 router.delete("/entregas-cliente/:id", authMiddleware, requireAutomacoesAccess, excluirEntregaController);

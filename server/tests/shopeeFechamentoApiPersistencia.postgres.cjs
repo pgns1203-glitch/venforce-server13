@@ -191,7 +191,7 @@ async function main() {
     eq("restaurar a v1: entrega volta ao cálculo e aos números da v1", [rest.calculo.id, entR.rows[0].payload_json.metadados.shopeeApi.calculoId, entR.rows[0].payload_json.summary.contributionProfitTotal], [s1.calculo.id, s1.calculo.id, proc.summary.contributionProfitTotal]);
     eq("restaurar não grava cálculo novo", (await pool.query("SELECT count(*)::int AS n FROM shopee_fechamento_calculos")).rows[0].n, 2);
 
-    // Rascunho legado (planilha) na Conta 8: substituir só com confirmação
+    // Rascunho legado (planilha) na Conta 8: substituir guarda a versão anterior (E6)
     const leg = await pool.query(
       `INSERT INTO entregas_cliente (tipo, titulo, cliente_id, cliente_conta_id, periodo, status, publicado, payload_json, created_by)
        VALUES ('fechamento_mensal', 'Fechamento Financeiro', 2, 8, '2026-11', 'rascunho', false, $1, 1) RETURNING id`,
@@ -201,11 +201,11 @@ async function main() {
     const p8 = await svc.gerarFechamentoShopeeApi({ ...P8, origem: "shopee", ajustesRaw: ajustes, userId: 1 }, deps);
     const corpo8 = { ...P8, extracaoIdRaw: p8.extracao.id, ajustesRaw: ajustes, resultadoSha256Raw: p8.resultadoSha256, userId: 1 };
     eq("legado no banco é reconhecido", (await svc.listarVersoesShopeeApi(P8, deps)).entregaAtual.legado, true);
-    await rejeita("substituir legado sem confirmação → 409", () => svc.salvarFechamentoShopeeApi({ ...corpo8, substituir: true }, deps), (e) => e.code === "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO" && e.payload.entregaId === leg.rows[0].id);
-    eq("legado intacto após a recusa", (await pool.query("SELECT payload_json->'summary'->>'finalResult' AS f FROM entregas_cliente WHERE id = $1", [leg.rows[0].id])).rows[0].f, "123");
-    await svc.salvarFechamentoShopeeApi({ ...corpo8, substituir: true, confirmarSubstituicaoLegado: true }, deps);
+    await svc.salvarFechamentoShopeeApi({ ...corpo8, substituir: true }, deps);
     const leg2 = await pool.query("SELECT payload_json->'metadados'->>'fonteVendas' AS f, payload_json->'metadados'->'shopeeApi'->'substituiu'->>'legado' AS l FROM entregas_cliente WHERE id = $1", [leg.rows[0].id]);
-    eq("com confirmação: substitui e registra que era legado", [leg2.rows[0].f, leg2.rows[0].l], ["api-shopee", "true"]);
+    eq("substitui o legado sem confirmação e registra que era legado", [leg2.rows[0].f, leg2.rows[0].l], ["api-shopee", "true"]);
+    const rev = await pool.query("SELECT revisao, substituida_por, payload_json->'metadados'->>'fonteVendas' AS f, payload_json->'summary'->>'finalResult' AS r FROM entregas_cliente_revisoes WHERE entrega_id = $1", [leg.rows[0].id]);
+    eq("E6: a planilha substituída ficou inteira como revisão 1", rev.rows.map((x) => [x.revisao, x.substituida_por, x.f, x.r]), [[1, 1, "planilha", "123"]]);
 
     await rejeita("Conta 9 (fora do piloto) não processa", () => svc.gerarFechamentoShopeeApi({ ...P, clienteContaIdRaw: 9, origem: "salva" }, deps), (e) => e.code === "FECHAMENTO_API_FORA_DO_PILOTO");
 

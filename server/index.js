@@ -150,6 +150,7 @@ const {
   ensureFinanceiroFullCacheSchema,
   ensureShopeeGrantsSchema,
   ensureShopeeFlashSaleRecorrenciaSchema,
+  ensureFinanceiroCenariosRevisoesSchema,
 } = require("./services/schema/schemaEnsure");
 const { logReadinessNoBoot, verificarSchemaV3 } = require("./services/schema/schemaReadiness");
 const {
@@ -2199,6 +2200,12 @@ function etapasDeBoot() {
       nome: "entregas-cliente",
       executar: () => ensureEntregasClienteSchema(),
       aoFalhar: (err) => console.error("[schema] erro ao garantir schema de entregas_cliente / readiness no boot:", err.message),
+    },
+    {
+      // E6 do Financeiro: revisões de entregas + cenários (depois de entregas_cliente).
+      nome: "financeiro-cenarios-revisoes",
+      executar: () => ensureFinanceiroCenariosRevisoesSchema(),
+      aoFalhar: (err) => console.error("[schema] erro ao garantir revisões de entregas / cenários no boot:", err.message),
     },
     {
       // Só as tabelas: o cleanup e o job de retenção ficam para o fim do boot.

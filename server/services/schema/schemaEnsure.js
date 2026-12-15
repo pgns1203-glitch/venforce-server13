@@ -467,6 +467,24 @@ async function ensureShopeeFechamentoApiSchema(db = pool) {
     aplicarMigrationSerializada(chave, shopeeFechamentoApiDdl(), SHOPEE_FECHAMENTO_API_LOCK_KEY));
 }
 
+// E6 do Financeiro: revisões de entregas (histórico antes de substituir) e
+// cenários do simulador. Depende de 20261211 (FK para os cálculos): garante
+// aquela antes. Mesmo desenho: .sql versionado, serializado por advisory lock.
+const FINANCEIRO_CENARIOS_REVISOES_MIGRATION = "20261215_financeiro_cenarios_revisoes.sql";
+const FINANCEIRO_CENARIOS_REVISOES_LOCK_KEY = "vf:schema:financeiro_cenarios_revisoes";
+const financeiroCenariosRevisoesEmCurso = new WeakMap();
+
+function financeiroCenariosRevisoesDdl() {
+  return fs.readFileSync(path.join(migrationsDir, FINANCEIRO_CENARIOS_REVISOES_MIGRATION), "utf8");
+}
+
+async function ensureFinanceiroCenariosRevisoesSchema(db = pool) {
+  return singleFlight(financeiroCenariosRevisoesEmCurso, db, async (chave) => {
+    await ensureShopeeFechamentoApiSchema(chave);
+    await aplicarMigrationSerializada(chave, financeiroCenariosRevisoesDdl(), FINANCEIRO_CENARIOS_REVISOES_LOCK_KEY);
+  });
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // BLOCO 18 — GOVERNANÇA DE MIGRATIONS (inventário legível por máquina)
 // ───────────────────────────────────────────────────────────────────────────
@@ -771,6 +789,25 @@ const MIGRATIONS_INVENTARIO = [
       "continuam abrindo pelo summary/detailedRows gravados nelas)",
   },
   {
+    arquivo: FINANCEIRO_CENARIOS_REVISOES_MIGRATION,
+    descricao:
+      "cria entregas_cliente_revisoes (cópia imutável da entrega ANTES de substituir o conteúdo, " +
+      "gravada no mesmo comando da substituição) e shopee_fechamento_cenarios (cálculo salvo + " +
+      "parâmetros esparsos do simulador; só nome/arquivamento mudam) — aprovada em 15/12/2026",
+    tipo: "estrutural-aditiva",
+    auto: true,
+    runner: "schemaEnsure.ensureFinanceiroCenariosRevisoesSchema",
+    idempotente: true,
+    risco: "baixo",
+    prerequisito:
+      "20261211 (garantida antes pelo próprio runner); FKs para entregas_cliente e " +
+      "cliente_contas guardadas por to_regclass. Aplicada no boot e na primeira utilização, " +
+      "serializada por pg_advisory_xact_lock",
+    rollback:
+      "DROP TABLE shopee_fechamento_cenarios, entregas_cliente_revisoes; DROP FUNCTION " +
+      "entregas_cliente_revisao_imutavel(), shopee_cenario_imutavel() (nenhuma tabela existente é alterada)",
+  },
+  {
     arquivo: SHOPEE_FLASH_SALE_RECORRENCIA_RUN_DAY_INDEX_MIGRATION,
     descricao:
       "converte uq_sfsr_exec_run_day de índice UNIQUE (recorrencia_id, dia_execucao) para " +
@@ -809,6 +846,7 @@ const MIGRATIONS_AUTO = MIGRATIONS_INVENTARIO.filter((m) => m.auto).map((m) => m
 
 module.exports = {
   ensureShopeeFechamentoApiSchema,
+  ensureFinanceiroCenariosRevisoesSchema,
   ensureEntregasClienteSchema,
   ENTREGAS_CLIENTE_DDL,
   ensureAnunciosMargemProjetadaSnapshotSchema,

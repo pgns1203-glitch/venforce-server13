@@ -60,7 +60,6 @@ describe("fechamentoViaApiApi", () => {
       clienteContaId: 42,
       periodo: "2026-08",
       ads: "1.234,56",
-      venforce: "0",
       affiliates: "0",
       fullCost: "0",
       additionalCosts: "300",

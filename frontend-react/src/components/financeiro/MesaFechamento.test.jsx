@@ -596,6 +596,39 @@ describe("Mesa · ADS do Mercado Ads (modelo B)", () => {
     expect(screen.queryByText("Mercado Ads")).not.toBeInTheDocument();
   });
 
+  it("trocar a competência sem resposta da API limpa o ADS da competência anterior (não vira 'Manual')", async () => {
+    redeComAds((opcoes) =>
+      opcoes.params?.periodo === "2026-08" ? ADS_OK : { ok: true, disponivel: false, codigo: "ML_ADS_API_ERROR", motivo: "x" }
+    );
+    const usuario = userEvent.setup();
+    const { rerender } = await renderPlanilha(<MesaFechamento {...props} />);
+    await abrirPreparo(usuario);
+    await waitFor(() => expect(campoAds()).toHaveValue("4.812,40"));
+    rerender(<MesaFechamento {...props} periodo="2026-09" />);
+    await waitFor(() => expect(chamadasAds().some(([, o]) => o.params?.periodo === "2026-09")).toBe(true));
+    await abrirPreparo(usuario);
+    expect((await screen.findAllByText(/O Mercado Livre não respondeu agora/)).length).toBeGreaterThan(0);
+    expect(campoAds()).toHaveValue("");
+    expect(screen.queryByText("Manual")).not.toBeInTheDocument();
+  });
+
+  it("trocar a competência mantém o ADS digitado à mão", async () => {
+    redeComAds((opcoes) =>
+      opcoes.params?.periodo === "2026-08" ? ADS_OK : { ok: true, disponivel: false, codigo: "ML_ADS_API_ERROR", motivo: "x" }
+    );
+    const usuario = userEvent.setup();
+    const { rerender } = await renderPlanilha(<MesaFechamento {...props} />);
+    await abrirPreparo(usuario);
+    await waitFor(() => expect(campoAds()).toHaveValue("4.812,40"));
+    await usuario.clear(campoAds());
+    await usuario.type(campoAds(), "100,00");
+    rerender(<MesaFechamento {...props} periodo="2026-09" />);
+    await waitFor(() => expect(chamadasAds().some(([, o]) => o.params?.periodo === "2026-09")).toBe(true));
+    await abrirPreparo(usuario);
+    expect((await screen.findAllByText(/O Mercado Livre não respondeu agora/)).length).toBeGreaterThan(0);
+    expect(campoAds()).toHaveValue("100,00");
+  });
+
   it("Shopee: ADS segue manual e nem consulta o Mercado Ads", async () => {
     redeComAds(ADS_OK, vinculosCom({ marketplace: "shopee", contaId: 42 }));
     const usuario = userEvent.setup();
@@ -732,7 +765,7 @@ describe("Mesa · FULL do faturamento do ML", () => {
     await abrirPreparo(usuario);
     expect(screen.getByLabelText(/^FULL/)).toHaveValue("");
     const rotulos = [...document.querySelectorAll(".vf-fin-ajustes__grid .vf-fin-ajuste__label")].map((e) => e.textContent);
-    expect(rotulos).toEqual(["ADS", "FULL", "Venforce", "Afiliados"]);
+    expect(rotulos).toEqual(["ADS", "FULL", "Afiliados"]);
     expect(seloFull()).toBeNull();
     expect(screen.queryByRole("button", { name: "Atualizar do faturamento do ML agora" })).not.toBeInTheDocument();
     expect(chamadasFull()).toHaveLength(0);

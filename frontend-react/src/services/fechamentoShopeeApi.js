@@ -19,12 +19,12 @@ import { FechamentoApiError } from "./financeiroFechamentoApi.js";
 const base = (clienteSlug) => `/financeiro/${encodeURIComponent(clienteSlug)}/shopee/fechamento-api`;
 const campo = (v) => (v === null || v === undefined ? "" : String(v));
 
-// Ajustes vão como digitados: vazio = NÃO informado (o backend mantém o
-// resultado final pendente), nunca "0" inventado pela tela.
+// Ajustes vão como digitados: vazio = NÃO informado (não desconta e não deixa
+// o resultado final pendente), nunca "0" inventado pela tela. Taxa Venforce
+// retirada dos fechamentos: não é enviada.
 function corpoAjustes(ajustes = {}) {
   return {
     ads: campo(ajustes.ads),
-    venforce: campo(ajustes.venforce),
     affiliates: campo(ajustes.affiliates),
     fullCost: campo(ajustes.fullCost),
   };

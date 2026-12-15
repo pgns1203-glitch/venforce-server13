@@ -50,11 +50,10 @@ export const COMPONENTES_SHOPEE = {
   lc: { titulo: "Lucro de contribuição", familia: "lc", campo: "LC",
     origem: "Repasse − CMV − impostos, linha a linha, só das vendas concluídas com custo." },
   ads: { titulo: "Ads", familia: "despesa", resumo: "adsTotal", origem: "Valor informado pelo gestor em Ajustes do período (não vem da Shopee)." },
-  venforce: { titulo: "Taxa Venforce", familia: "despesa", resumo: "venforceTotal", origem: "Valor informado pelo gestor em Ajustes do período." },
   afiliados: { titulo: "Afiliados", familia: "despesa", resumo: "affiliatesTotal", origem: "Valor informado pelo gestor em Ajustes do período. Afiliados AMS já cobrados no repasse não devem ser lançados de novo." },
   full: { titulo: "FULL", familia: "despesa", resumo: "fullCostTotal", origem: "Valor informado pelo gestor em Ajustes do período." },
   final: { titulo: "Resultado final", familia: "final", resumo: "finalResult",
-    origem: "Lucro de contribuição − Ads − Venforce − afiliados − FULL. Fica pendente enquanto Ads, Venforce ou FULL não forem informados." },
+    origem: "Lucro de contribuição − Ads − afiliados − FULL. Despesas são opcionais: vazio ou zero não desconta." },
 };
 
 // Pendências do motor que dizem respeito a cada componente.
@@ -68,7 +67,7 @@ const PENDENCIAS_POR_COMPONENTE = {
   repasse: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW"],
   residuo: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW", "AFILIADOS_JA_NO_ESCROW", "ADS_RECARGA_NO_REPASSE"],
   cmv: PEND_CUSTO, imposto: PEND_CUSTO, lc: [...PEND_CUSTO, ...PEND_REPASSE],
-  ads: [...PEND_DESPESA, "ADS_RECARGA_NO_REPASSE"], venforce: PEND_DESPESA, full: PEND_DESPESA,
+  ads: [...PEND_DESPESA, "ADS_RECARGA_NO_REPASSE"], full: PEND_DESPESA,
   afiliados: [...PEND_DESPESA, "AFILIADOS_JA_NO_ESCROW"], final: PEND_DESPESA,
 };
 

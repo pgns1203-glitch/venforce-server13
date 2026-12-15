@@ -62,14 +62,14 @@ function mcCalculada(summary) {
 export function kpisPrincipais(summary = {}) {
   const s = summary || {};
   return limpar([
-    item(s, "finalResult", "Resultado Final", "moeda", "Resultado após despesas comerciais (LC menos ADS, Venforce, afiliados e demais custos do período).", { sempre: true }),
+    item(s, "finalResult", "Resultado Final", "moeda", "Resultado após despesas comerciais (LC menos ADS, afiliados, FULL e demais custos do período).", { sempre: true }),
     item(s, "grossRevenueTotal", "Receita Bruta Total", "moeda", "Total vendido no período, com e sem custo cadastrado.", { sempre: true }),
     item(s, "paidRevenueTotal", "Receita Líquida", "moeda", "Receita após taxas/reembolsos conforme as planilhas.", { sempre: true }),
     item(s, "contributionProfitTotal", "LC Total", "moeda", "Lucro de contribuição calculado pelo motor, antes das despesas comerciais.", { sempre: true }),
     { chave: "mcCalculada", rotulo: "MC Calculada", valor: numOuNull(mcCalculada(s)), tipo: "fracao", descricao: "LC Total sobre a receita calculável." },
     item(s, "finalMarginCalculated", "MC Final", "fracao", "Resultado Final sobre a receita calculável."),
     item(s, "tacos", "TACoS", "fracao", "ADS sobre o faturamento total."),
-    item(s, "tacox", "TACoX", "fracao", "ADS + Venforce + afiliados sobre o faturamento total."),
+    item(s, "tacox", "TACoX", "fracao", "ADS + afiliados sobre o faturamento total."),
   ]);
 }
 
@@ -82,7 +82,8 @@ export function composicaoResultado(summary = {}) {
   const s = summary || {};
   const despesas = limpar([
     item(s, "adsTotal", "ADS", "moeda"),
-    item(s, "venforceTotal", "Venforce", "moeda"),
+    // Taxa Venforce retirada: só aparece em fechamento histórico que a descontou.
+    numOuNull(s.venforceTotal) ? item(s, "venforceTotal", "Venforce", "moeda") : null,
     item(s, "affiliatesTotal", "Afiliados", "moeda"),
     item(s, "fullCostTotal", "FULL", "moeda"),
     item(s, "additionalCostsTotal", "Custos adicionais", "moeda"),

@@ -49,10 +49,11 @@ const STATUS_POR_CODIGO_API = Object.freeze({
 
 function parseAjustes(body) {
   const out = {};
-  for (const [campo, label] of [["ads", "ADS"], ["venforce", "Venforce"], ["affiliates", "Afiliados"], ["fullCost", "FULL"]]) {
+  // Taxa Venforce retirada dos fechamentos: não é lida nem gravada.
+  for (const [campo, label] of [["ads", "ADS"], ["affiliates", "Afiliados"], ["fullCost", "FULL"]]) {
     const raw = body ? body[campo] : undefined;
-    // Vazio = NÃO informado (null), nunca despesa zero confirmada: o
-    // resultado final fica pendente até Ads, Venforce e FULL serem informados.
+    // Vazio = NÃO informado (null): não desconta e não deixa o resultado
+    // final pendente; a tela mostra "não informado", nunca zero confirmado.
     if (raw === undefined || raw === null || String(raw).trim() === "") {
       out[campo] = null;
       continue;

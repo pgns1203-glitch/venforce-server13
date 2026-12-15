@@ -12,7 +12,9 @@ function processFechamentoFinanceiro({
   salesRowsRaw,
   costRowsRaw,
   ads,
-  venforce,
+  // Taxa Venforce retirada dos fechamentos (hotfix dez/2026): recebida por
+  // compatibilidade com clientes antigos, mas NUNCA descontada.
+  venforce: _venforceIgnorada,
   affiliates,
   fullCost,
   additionalCosts,
@@ -27,6 +29,7 @@ function processFechamentoFinanceiro({
   debugCollector,
 }) {
   const marketplaceNorm = String(marketplace || "").trim().toLowerCase();
+  const venforce = 0;
 
   if (marketplaceNorm === "meli") {
     return processMeli(salesRowsRaw, costRowsRaw, ads, venforce, affiliates, fullCost, additionalCosts, debugCollector);

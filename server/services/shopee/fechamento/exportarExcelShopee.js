@@ -29,7 +29,7 @@ const METODOLOGIA = [
   ["MC", "LC ÷ receita após cupons das mesmas linhas com custo."],
   ["Cobertura de custos", "Receita com custo ÷ receita concluída (após cupons): ≥95% utilizável; 80–95% parcial; <80% NÃO representativa."],
   ["Cobertura da extração", "Pedidos listados × pedidos com detalhe e escrow. É diferente da cobertura de custos."],
-  ["Resultado final", "LC das concluídas − Ads − taxa Venforce − FULL (− afiliados manuais quando não há AMS no repasse). Só aparece com Ads, Venforce e FULL informados; despesa não informada fica pendente."],
+  ["Resultado final", "LC das concluídas − Ads − FULL (− afiliados manuais quando não há AMS no repasse). Despesas são opcionais: vazio ou zero não desconta e não deixa o resultado pendente."],
   ["Status", "\"calculado\" pelo motor; \"provisorio\" enquanto houver pendência bloqueante. Conciliação com a Renda oficial: pendente."],
 ];
 
@@ -133,9 +133,8 @@ function fechamentoAoa(resultado, conta) {
   linhas.push(["MC prevista (%)", pct(a.mc)]);
   linhas.push([]);
   linhas.push(["4. Despesas e resultado final", "Valor", "Situação"]);
-  linhas.push(["Ads", s.adsTotal ?? null, informado(s.adsTotal) ? "informado" : "PENDENTE (não informado)"]);
-  linhas.push(["Taxa Venforce", s.venforceTotal ?? null, informado(s.venforceTotal) ? "informado" : "PENDENTE (não informado)"]);
-  linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "PENDENTE (não informado)"]);
+  linhas.push(["Ads", s.adsTotal ?? null, informado(s.adsTotal) ? "informado" : "não informado (não descontado)"]);
+  linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "não informado (não descontado)"]);
   linhas.push(["Afiliados manuais abatidos", s.affiliatesTotal ?? 0, s.affiliatesInformado > 0 && !s.affiliatesTotal ? "não abatido: AMS já no repasse" : null]);
   linhas.push(["RESULTADO FINAL", s.finalResult ?? null, informado(s.finalResult) ? "LC − despesas" : `PENDENTE: falta ${(x.despesasPendentes || []).join(", ") || "—"}`]);
   linhas.push(["Margem final (%)", pct(s.finalMarginCalculated)]);

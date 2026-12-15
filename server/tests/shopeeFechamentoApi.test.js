@@ -279,8 +279,8 @@ async function testarExtracao() {
   eq("serviço: 22 pedidos com escrow calculados", out.detailedRows.length, 22);
   ok("serviço: Excel gerado", typeof out.excelBase64 === "string" && out.excelBase64.length > 100);
   eq("serviço: custo da base vinculada aplicado", out.detailedRows[0].CMV, 5);
-  eq("ADS vazio ⇒ resultado final NÃO calculado", [out.summary.adsStatus, out.summary.finalResult, out.summary.adsTotal], ["nao_informado", null, null]);
-  ok("ADS vazio ⇒ pendência", out.pendencias.some((p) => p.codigo === "ADS_NAO_INFORMADO"));
+  eq("ADS vazio ⇒ não informado, não descontado, resultado final = LC", [out.summary.adsStatus, out.summary.finalResult, out.summary.adsTotal], ["nao_informado", out.summary.contributionProfitTotal, null]);
+  ok("ADS vazio ⇒ sem pendência de despesa", !out.pendencias.some((p) => p.codigo === "ADS_NAO_INFORMADO" || p.codigo === "DESPESAS_NAO_INFORMADAS"));
   {
     // Excel sob demanda: processar sem Excel; baixar depois da extração gravada
     // devolve a MESMA planilha; impressão divergente é recusada.

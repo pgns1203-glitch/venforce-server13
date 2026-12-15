@@ -62,11 +62,18 @@ eq("faixas de cobertura", [faixaCobertura(100), faixaCobertura(95), faixaCobertu
   eq("MC sobre a receita após cupons", Math.round(s.contributionMarginCalculated * 10000) / 10000, 0.3333);
   eq("em andamento à parte: 16 − 10 − 2", x.emAndamento.lc, 4);
   eq("repasse liquidado × previsto (concluídas)", [s.repasseLiquidadoTotal, s.repassePrevistoTotal], [80, 0]);
-  eq("despesas não informadas ⇒ resultado final pendente", [s.finalResult, x.despesasPendentes], [null, ["Ads", "taxa Venforce", "FULL"]]);
+  eq("despesas vazias ⇒ resultado final disponível = LC, sem pendência", [s.finalResult, x.despesasPendentes, s.pendencias], [30, [], undefined]);
   eq("cobertura 100% ⇒ utilizável, status calculado", [s.calculatedCoveragePercent, s.coberturaCustos, s.statusResultado], [100, "utilizavel", "calculado"]);
 
-  const comDespesas = calcularFechamentoShopeeApi({ snapshot, costMap, ajustes: { ads: 5, venforce: 3, fullCost: 0 } }).summary;
-  eq("resultado final com as 3 despesas informadas (FULL 0 explícito)", comDespesas.finalResult, 22);
+  const r0 = calcularFechamentoShopeeApi({ snapshot, costMap, ajustes: {} });
+  eq("despesas vazias não geram pendência de despesa", r0.pendencias.some((p) => /DESPESAS_NAO_INFORMADAS|ADS_NAO_INFORMADO/.test(p.codigo)), false);
+  const final = (ajustes) => calcularFechamentoShopeeApi({ snapshot, costMap, ajustes }).summary;
+  eq("só Ads", final({ ads: 5 }).finalResult, 25);
+  eq("só FULL", final({ fullCost: "2" }).finalResult, 28);
+  eq("zero explícito não desconta", final({ ads: 0, fullCost: 0 }).finalResult, 30);
+  const comDespesas = final({ ads: 5, venforce: 3, fullCost: 2 });
+  eq("todas as despesas; Venforce histórica ignorada", [comDespesas.finalResult, comDespesas.venforceTotal, comDespesas.adsTotal, comDespesas.fullCostTotal], [23, undefined, 5, 2]);
+  eq("ADS vazio: TACoS/TACoX não inventam zero", [s.tacos, s.tacox, s.adsTotal, s.fullCostTotal], [null, null, null, null]);
 }
 
 // ─── mês histórico com custo ausente: nunca representativo ──────────────────

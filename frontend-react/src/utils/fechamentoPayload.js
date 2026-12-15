@@ -132,7 +132,6 @@ export function montarPayloadFechamento({
       // campo ficou com o valor da API, { origem: "manual" } quando foi
       // digitado. Para auditoria — o número em si é o `ads` acima.
       adsOrigem: adsOrigem || null,
-      venforce: parseMoedaBR(ajustes.venforce),
       affiliates: parseMoedaBR(ajustes.affiliates),
       fullCost: parseMoedaBR(ajustes.fullCost),
       fullCostOrigem: fullCostOrigem || null,

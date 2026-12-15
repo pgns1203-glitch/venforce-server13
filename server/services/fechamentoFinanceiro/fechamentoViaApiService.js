@@ -156,7 +156,6 @@ function somaFaturamento(pedidos) {
 function parseAjustesFechamentoApi(body) {
   const campos = [
     ["ads", "ADS"],
-    ["venforce", "Venforce"],
     ["affiliates", "Afiliados"],
     ["fullCost", "FULL"],
     ["additionalCosts", "Custos adicionais"],
@@ -173,6 +172,9 @@ function parseAjustesFechamentoApi(body) {
     }
     out[campo] = parsed.value;
   }
+  // Taxa Venforce retirada dos fechamentos: valor enviado (cliente antigo,
+  // rascunho reaberto) é ignorado, nunca descontado.
+  out.venforce = 0;
   return out;
 }
 

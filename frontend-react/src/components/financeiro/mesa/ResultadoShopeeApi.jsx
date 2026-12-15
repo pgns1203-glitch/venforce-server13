@@ -102,15 +102,14 @@ export function degrausShopee(summary) {
   total("lc", "Lucro de contribuição", c.lc, { soma: true, nota: `MC ${mc2(c.mc)} sobre a receita com custo` });
   const desp = [
     ["ads", "(−) Ads", s.adsTotal],
-    ["venforce", "(−) Venforce", s.venforceTotal],
     ["afiliados", "(−) Afiliados", s.affiliatesTotal],
     ["full", "(−) FULL", s.fullCostTotal],
   ];
   for (const [chave, rotulo, v] of desp) {
-    if (vazio(v)) passos.push({ chave, rotulo, valor: null, tipo: "pendente", nota: "não informado" });
-    else mov(chave, rotulo, -Math.abs(Number(v)));
+    // Despesa opcional: vazio não desconta e não deixa o resultado pendente.
+    if (!vazio(v)) mov(chave, rotulo, -Math.abs(Number(v)));
   }
-  total("final", "Resultado final", s.finalResult, { soma: true, final: true, nota: vazio(s.finalResult) ? "pendente até Ads, Venforce e FULL" : null });
+  total("final", "Resultado final", s.finalResult, { soma: true, final: true, nota: null });
 
   // Barras: escala pela maior receita; saídas/entradas partem do total corrente.
   const escala = Math.max(num(c.receitaAntesCupons), num(c.receitaAposCupons), num(repasse), 1);
@@ -192,7 +191,7 @@ function CascataShopee({ summary, onBaixarExcel, onAbrir = null }) {
         {onAbrir ? "Clique em uma linha para ver a composição, os pedidos e a origem do valor. " : ""}
         Comissão e taxa de serviço brutas (antes dos incentivos da Shopee) · repasse liquidado{" "}
         {formatarValor(summary?.shopee?.concluidas?.repasseLiquidado, "moeda")}, previsto {formatarValor(summary?.shopee?.concluidas?.repassePrevisto, "moeda")} ·
-        MC {mc2(summary?.shopee?.concluidas?.mc)} sobre a receita com custo. Despesas vazias ficam pendentes (vazio não é zero).
+        MC {mc2(summary?.shopee?.concluidas?.mc)} sobre a receita com custo. Despesas vazias não são descontadas.
       </p>
     </section>
   );

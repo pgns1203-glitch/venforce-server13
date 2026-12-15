@@ -198,10 +198,12 @@ describe("detalhes · o detalhamento completo (drawer)", () => {
 
   it("despesa ausente é '—', zero real é R$ 0,00 (nunca o contrário)", () => {
     const { adsTotal, ...semAds } = SUMMARY_MELI;
-    detalhes({ summary: { ...semAds, venforceTotal: 0, affiliatesTotal: null } });
+    detalhes({ summary: { ...semAds, venforceTotal: 0, fullCostTotal: 0, affiliatesTotal: null } });
     const comp = screen.getByRole("region", { name: "Composição financeira" });
     expect(comp.querySelector('[data-despesa="adsTotal"]')).toBeNull();
-    expect(comp.querySelector('[data-despesa="venforceTotal"] dd')).toHaveTextContent("R$ 0,00");
+    expect(comp.querySelector('[data-despesa="fullCostTotal"] dd')).toHaveTextContent("R$ 0,00");
+    // Taxa Venforce retirada: zero (processamento novo) não vira linha.
+    expect(comp.querySelector('[data-despesa="venforceTotal"]')).toBeNull();
     expect(comp.querySelector('[data-despesa="affiliatesTotal"] dd')).toHaveTextContent("—");
   });
 

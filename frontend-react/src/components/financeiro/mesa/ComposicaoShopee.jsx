@@ -239,14 +239,13 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
         />
         {def.familia === "final" ? (
           <p className="vf-fin-composicao__formula" data-testid="composicao-formula">
-            Resultado final = LC {moeda(c.lc)} − Ads {vazio(s.adsTotal) ? "(não informado)" : moeda(s.adsTotal)} − Venforce{" "}
-            {vazio(s.venforceTotal) ? "(não informado)" : moeda(s.venforceTotal)} − afiliados {vazio(s.affiliatesTotal) ? "(não informado)" : moeda(s.affiliatesTotal)} − FULL{" "}
+            Resultado final = LC {moeda(c.lc)} − Ads {vazio(s.adsTotal) ? "(não informado)" : moeda(s.adsTotal)} − afiliados {vazio(s.affiliatesTotal) ? "(não informado)" : moeda(s.affiliatesTotal)} − FULL{" "}
             {vazio(s.fullCostTotal) ? "(não informado)" : moeda(s.fullCostTotal)}
             {vazio(s.finalResult) ? ` → pendente até informar ${pendentes.join(", ") || "as despesas"}` : ` = ${moeda(s.finalResult)}`}
           </p>
         ) : (
           <p className="vf-field__hint">
-            Valor do gestor, gravado junto com o fechamento. Vazio fica pendente — ausência não é gasto zero.
+            Valor do gestor, gravado junto com o fechamento. Vazio não é descontado.
             {chave === "ads" && !vazio(k.recargaAds) && num(k.recargaAds) !== 0 ? ` A recarga de Ads de ${moeda(k.recargaAds)} já está dentro do repasse.` : ""}
             {chave === "afiliados" && !vazio(k.afiliados) && num(k.afiliados) !== 0 ? ` Afiliados AMS de ${moeda(k.afiliados)} já estão dentro do repasse.` : ""}
           </p>
@@ -488,7 +487,7 @@ function OrigemECobertura({ chave, processamento, salvoEm }) {
       <dt>Cobertura</dt>
       <dd>
         {def.familia === "despesa" || def.familia === "final"
-          ? vazio(s[def.resumo]) ? "Não informado — fica pendente (vazio não é zero)." : "Informado."
+          ? vazio(s[def.resumo]) ? "Não informado — não descontado." : "Informado."
           : def.familia === "custo" || def.familia === "lc"
             ? `${(c.coberturaCustosPercent ?? 0).toLocaleString("pt-BR")}% da receita concluída com custo${num(c.receitaSemCusto) > 0 ? ` · ${moeda(c.receitaSemCusto)} sem custo` : ""}`
             : `${c.pedidosLiquidados ?? 0} de ${c.pedidos ?? 0} vendas concluídas com repasse liberado · ${c.pedidosPrevistos ?? 0} previstas · ${c.pedidosSemRepasse ?? 0} sem repasse · extração: ${cob.comEscrow ?? "—"} de ${cob.pedidosListados ?? "—"} pedidos com financeiro`}

@@ -46,7 +46,7 @@ import { useFullMercadoLivre, origemDoFull } from "./useFullMercadoLivre.js";
 import { useStatusFechamentoApi } from "./useStatusFechamentoApi.js";
 import { useSyncCentral } from "./useSyncCentral.js";
 
-const AJUSTES_INICIAIS = { ads: "", venforce: "", affiliates: "", fullCost: "", additionalCosts: "" };
+const AJUSTES_INICIAIS = { ads: "", affiliates: "", fullCost: "", additionalCosts: "" };
 const ARQUIVOS_INICIAIS = { sales: null, costs: null, ordersAll: null };
 const SALVAMENTO_INICIAL = { estado: "inativo", mensagem: null, base: null };
 
@@ -262,6 +262,19 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     setNomeBaseNova(null);
     setSalvamentoBase(SALVAMENTO_INICIAL);
     setBaseSalva(null);
+    // ADS/FULL que a API preencheu são da conta+mês anterior: limpa, para
+    // não serem descontados (como "Manual") se a consulta nova falhar ou se
+    // o marketplace não tiver API. O que a pessoa digitou fica.
+    const adsAnterior = ultimoAdsDaApiRef.current;
+    const fullAnterior = ultimoFullDaApiRef.current;
+    ultimoAdsDaApiRef.current = null;
+    ultimoFullDaApiRef.current = null;
+    setAjustes((a) => {
+      const limpar = (v, daApi) => (daApi !== null && String(v ?? "").trim() === daApi ? "" : v);
+      const ads = limpar(a.ads, adsAnterior);
+      const fullCost = limpar(a.fullCost, fullAnterior);
+      return ads === a.ads && fullCost === a.fullCost ? a : { ...a, ads, fullCost };
+    });
   }, [clienteSlug, clienteContaId, periodo, mkt]);
 
   const competencia = processamento?.competencia || null;
@@ -428,7 +441,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     if (modoShopeeApi && abortRef.current && estadoRef.current === "processando") return;
     const extracaoUsada = origemShopee === "salva" ? ultimaExtracaoShopee?.id ?? null : null;
     const chaveShopee = modoShopeeApi
-      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemShopee, extracaoUsada, ajustes.ads ?? "", ajustes.venforce ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""])
+      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemShopee, extracaoUsada, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""])
       : null;
     // "Refazer"/"Reprocessar" pede dados novos; o resto reaproveita a sessão.
     const forcar = opcoes?.forcar === true || custosDaBaseAtual;
@@ -467,7 +480,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
           if (origemShopee === "shopee") {
             if (resposta?.extracao?.id) {
               cacheShopeeRef.current.set(
-                JSON.stringify([clienteSlug, clienteContaId, periodo, "salva", resposta.extracao.id, ajustes.ads ?? "", ajustes.venforce ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""]),
+                JSON.stringify([clienteSlug, clienteContaId, periodo, "salva", resposta.extracao.id, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""]),
                 completo
               );
             }
@@ -532,7 +545,6 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
         if (arquivos.costs) form.append("costs", arquivos.costs);
         if (mkt === "shopee" && arquivos.ordersAll) form.append("ordersAll", arquivos.ordersAll);
         form.append("ads", String(ajustes.ads || "0"));
-        form.append("venforce", String(ajustes.venforce || "0"));
         form.append("affiliates", String(ajustes.affiliates || "0"));
         // FULL: Mercado Livre e Shopee (manual na Shopee). Custos adicionais: só MELI.
         if (mkt === "meli" || mkt === "shopee") form.append("fullCost", String(ajustes.fullCost || "0"));

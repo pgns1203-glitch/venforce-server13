@@ -129,7 +129,7 @@ async function main() {
     eq("receita sem custo", s.revenueWithoutCost, 100);
     eq("confiança parcial", s.financialConfidence, "parcial");
     ok("TACoS usa o faturamento total", Math.abs(s.tacos - 50 / 300) < 1e-9);
-    ok("TACoX inclui afiliados", Math.abs(s.tacox - 80 / 300) < 1e-9);
+    ok("TACoX inclui afiliados e NÃO a taxa Venforce", Math.abs(s.tacox - 60 / 300) < 1e-9);
   }
 
   // ── SHOPEE — planilha financeira deixou de ser rejeitada ───────────────────
@@ -167,7 +167,7 @@ async function main() {
     eq("receita perdida no cancelamento", s.cancelledLostRevenue, 50);
     eq("receita líquida vem do repasse", s.paidRevenueTotal, 80);
     eq("LC = repasse − CMV", s.contributionProfitTotal, 50);
-    eq("Resultado Final desconta ads/venforce/afiliados", s.finalResult, -30);
+    eq("Resultado Final desconta ads/afiliados (Venforce enviada é ignorada)", s.finalResult, -10);
     ok("LC Total e Resultado Final são diferentes", s.contributionProfitTotal !== s.finalResult);
 
     const workbook = XLSX.read(Buffer.from(res.body.excelBase64, "base64"), { type: "buffer" });

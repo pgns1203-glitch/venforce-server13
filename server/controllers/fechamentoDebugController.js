@@ -72,7 +72,7 @@ async function debugFechamentoFinanceiroController(req, res) {
     const payload = runFechamentoDebug({
       uploadedFiles,
       ads: optionalMoney(req.body, "ads"),
-      venforce: optionalMoney(req.body, "venforce"),
+      venforce: 0, // taxa Venforce retirada dos fechamentos (nunca descontada)
       affiliates: optionalMoney(req.body, "affiliates"),
       fullCost: optionalMoney(req.body, "fullCost"),
       additionalCosts: optionalMoney(req.body, "additionalCosts"),

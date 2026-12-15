@@ -137,15 +137,27 @@ describe("E1 · cascata Shopee interativa", () => {
     expect(within(painel()).getByTestId("composicao-origem")).toHaveTextContent("congelada no salvamento");
   });
 
-  it("despesa não informada fica ausente; sem aba de pedidos; resultado final mostra a fórmula pendente", async () => {
+  it("despesa opcional vazia não desconta nem aparece na cascata; resultado final = LC (Venforce retirada)", async () => {
     const usuario = userEvent.setup();
-    render(<ResultadoShopeeApi processamento={processamento()} periodoLabel="Novembro/2026" />);
-    await abrir(usuario, "\\(−\\) Ads");
-    expect(within(painel()).getAllByText("Não informado").length).toBeGreaterThan(0);
-    expect(within(painel()).queryByRole("tab", { name: "Pedidos" })).toBeNull();
-    await usuario.keyboard("{Escape}");
+    const base = processamento();
+    const atual = {
+      ...base,
+      summary: {
+        ...base.summary,
+        versaoCalculo: "shopee-api-calculo/2.1",
+        finalResult: 55.96,
+        venforceTotal: undefined,
+        shopee: { ...base.summary.shopee, despesasPendentes: [] },
+      },
+    };
+    render(<ResultadoShopeeApi processamento={atual} periodoLabel="Novembro/2026" />);
+    expect(cascata().querySelector('[data-degrau="ads"]')).toBeNull();
+    expect(cascata().querySelector('[data-degrau="venforce"]')).toBeNull();
     await abrir(usuario, "Resultado final");
-    expect(within(painel()).getByTestId("composicao-formula")).toHaveTextContent("pendente até informar Ads, FULL");
+    const formula = within(painel()).getByTestId("composicao-formula");
+    expect(formula).toHaveTextContent("Ads (não informado)");
+    expect(formula).not.toHaveTextContent("Venforce");
+    expect(formula).toHaveTextContent("= R$ 55,96");
   });
 
   it("linha da cascata inteira abre o painel (clique fora do rótulo)", async () => {

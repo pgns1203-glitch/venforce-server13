@@ -118,7 +118,6 @@ export function processarFechamentoApi(
     clienteContaId,
     periodo,
     ads: String(ajustes.ads || "0"),
-    venforce: String(ajustes.venforce || "0"),
     affiliates: String(ajustes.affiliates || "0"),
     fullCost: String(ajustes.fullCost || "0"),
     additionalCosts: String(ajustes.additionalCosts || "0"),

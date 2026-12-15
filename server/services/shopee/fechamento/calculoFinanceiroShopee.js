@@ -36,7 +36,7 @@ const { allocateByRevenue, computeTacos, computeTacox, legacyRatio, safeRatio } 
 const { resolveShopeeLineCost, describeShopeeCostGap } = require("../../fechamentoFinanceiro/shopeeOrderAllService");
 
 const TOLERANCIA = 0.011;
-const VERSAO_CALCULO = "shopee-api-calculo/2.0";
+const VERSAO_CALCULO = "shopee-api-calculo/2.1";
 
 const CLASSES = Object.freeze({
   CONCLUIDA: "concluida",
@@ -224,7 +224,6 @@ function fecharResultado(r) {
 function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {} }) {
   if (!snapshot || !Array.isArray(snapshot.pedidos)) throw new TypeError("snapshot inválido");
   const adsInformado = ajusteInformado(ajustes.ads);
-  const venforceInformado = ajusteInformado(ajustes.venforce);
   const fullInformado = ajusteInformado(ajustes.fullCost);
   const affiliatesInformado = ajusteInformado(ajustes.affiliates) ?? 0;
 
@@ -580,21 +579,13 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {} }) {
     pendencia(pendencias, "COBERTURA_PARCIAL", "atencao", `${rConcluidas.coberturaCustosPercent}% da receita concluída tem custo: LC/MC parcial.`);
   }
 
+  // Despesas complementares (Ads, FULL, afiliados) são opcionais: vazio ou
+  // zero não desconta e não deixa o resultado final pendente. A taxa
+  // Venforce foi retirada dos fechamentos: nunca é descontada.
   const despesasPendentes = [];
-  if (adsInformado === null) despesasPendentes.push("Ads");
-  if (venforceInformado === null) despesasPendentes.push("taxa Venforce");
-  if (fullInformado === null) despesasPendentes.push("FULL");
-  if (despesasPendentes.length > 0) {
-    pendencia(pendencias, "DESPESAS_NAO_INFORMADAS", "atencao",
-      `${despesasPendentes.join(", ")} não informado(s): o resultado final fica pendente (não informado não é zero). LC e MC não dependem dessas despesas.`);
-  }
-  if (adsInformado === null) {
-    pendencia(pendencias, "ADS_NAO_INFORMADO", "atencao", "ADS não informado: ausência de ADS não é gasto zero confirmado.");
-  }
   const ads = adsInformado ?? 0;
-  const venforce = venforceInformado ?? 0;
   const fullCost = fullInformado ?? 0;
-  const finalResult = despesasPendentes.length > 0 ? null : round2(rConcluidas.lc - ads - venforce - affiliates - fullCost);
+  const finalResult = round2(rConcluidas.lc - ads - affiliates - fullCost);
 
   const evidLiquido = {
     liquidado: { count: concluidas.pedidosLiquidados + andamento.pedidosLiquidados, valor: round2(concluidas.repasseLiquidado + andamento.repasseLiquidado) },
@@ -697,14 +688,13 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {} }) {
       finalResult,
       finalMarginCalculated: finalResult === null ? null : safeRatio(finalResult, rConcluidas.receitaComCusto),
       tacos: adsInformado === null ? null : computeTacos(ads, rConcluidas.receitaAposCupons),
-      tacox: adsInformado === null ? null : computeTacox(ads, venforce, affiliates, rConcluidas.receitaAposCupons),
+      tacox: adsInformado === null ? null : computeTacox(ads, 0, affiliates, rConcluidas.receitaAposCupons),
       cmvTotal: round2(-rConcluidas.cmv),
       taxValueTotal: round2(-rConcluidas.imposto),
       marketplaceFeesTotal: round2(-(evid.comissao + evid.servico + evid.transacao)),
       shippingActualTotal: round2(-evid.frete),
       amsCommissionTotal: round2(-evid.afiliados),
       adsTotal: adsInformado,
-      venforceTotal: venforceInformado,
       affiliatesTotal: affiliates,
       affiliatesInformado,
       fullCostTotal: fullInformado,

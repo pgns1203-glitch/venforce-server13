@@ -16,12 +16,18 @@
 //   5. Recargas × repasse: payment.get_wallet_transaction_list na competência
 //      (janelas de 15 dias), agrupado por tipo — mostra se a recarga de Ads
 //      sai da carteira (fora do escrow dos pedidos) e evita contar duas vezes.
+//   6. Repasse salvo (só PG, sem Shopee): nas últimas versões salvas da conta,
+//      quanto do repasse das concluídas já é recarga de Ads, afiliados AMS,
+//      proteção de frete e cada componente de frete (pedidos com valor ≠ 0).
+//   Use --so-salvo para rodar só o item 6.
 // Datas da Ads API no formato DD-MM-YYYY. Ausência de dado ≠ zero: cada mês
 // registra se veio lista vazia, erro ou dias faltando.
 const pool = require("../config/database");
 const { readLiveConfig } = require("../services/shopee/shopeeLiveConfig");
 const { createShopeeShopApi } = require("../services/shopee/fechamento/shopeeShopApi");
 const { criarTokenProvider } = require("../services/shopee/fechamento/shopeeShopToken");
+const repo = require("../services/shopee/fechamento/fechamentoShopeeApiRepository");
+const { reproduzirCalculoSalvo } = require("../services/shopee/fechamento/fechamentoShopeeApiService");
 
 function arg(nome, padrao) {
   const i = process.argv.indexOf(`--${nome}`);
@@ -30,6 +36,7 @@ function arg(nome, padrao) {
 const contaId = Number(arg("conta"));
 const meses = Math.min(24, Math.max(1, Number(arg("meses", 13))));
 const competenciaArg = arg("competencia", null);
+const soSalvo = process.argv.includes("--so-salvo");
 if (!Number.isInteger(contaId) || contaId <= 0) {
   console.error("Use --conta <id>");
   process.exit(2);
@@ -70,8 +77,34 @@ async function desempenho(api, ini, fim) {
   return { ok: true, ms: r.ms, dias, campos: brutos[0] ? Object.keys(brutos[0]) : [], formato: Array.isArray(r.resposta) ? "array" : Object.keys(r.resposta || {}) };
 }
 
+const CAMPOS_REPASSE = ["Recarga de Ads no repasse", "Afiliados (AMS)", "Proteção de frete", "Frete real", "Frete pago pelo comprador", "Subsídio de frete Shopee", "Frete reverso", "Repasse usado"];
+
+async function repasseSalvo() {
+  const versoes = await repo.ultimaVersaoPorCompetencia(pool, { clienteContaId: contaId, limite: 13 });
+  const out = [];
+  for (const v of versoes) {
+    const c = await repo.lerCalculo(pool, { id: v.id, clienteContaId: contaId });
+    const lida = c && (await repo.lerExtracao(pool, { id: c.extracaoId, clienteContaId: contaId, competencia: c.competencia }));
+    if (!lida) { out.push({ competencia: v.competencia, calculoId: v.id, erro: "extração não encontrada" }); continue; }
+    const { resultado } = reproduzirCalculoSalvo(c, lida.snapshot);
+    const conc = (resultado.orderRows || []).filter((p) => p["Classificação"] === "Concluída");
+    const campos = {};
+    for (const k of CAMPOS_REPASSE) {
+      const vals = conc.map((p) => p[k]).filter((x) => x !== null && x !== undefined && Number.isFinite(Number(x)));
+      campos[k] = { pedidosComCampo: vals.length, pedidosNaoZero: vals.filter((x) => Number(x) !== 0).length, soma: r2(vals.reduce((a, x) => a + Number(x), 0)) };
+    }
+    out.push({ competencia: v.competencia, calculoId: v.id, metodologia: c.versaoCalculo, concluidas: conc.length, campos });
+  }
+  return out;
+}
+
 async function main() {
+  if (soSalvo) {
+    console.log(JSON.stringify({ conta: contaId, repasseSalvo: await repasseSalvo() }, null, 2));
+    return;
+  }
   const saida = { conta: contaId, executadoEm: new Date().toISOString(), permissao: {}, meses: [], confiabilidade: null, carteira: null };
+  saida.repasseSalvo = await repasseSalvo();
   const apis = { marketing: apiDo("marketing"), erp: apiDo("erp") };
 
   for (const app of ["marketing", "erp"]) {

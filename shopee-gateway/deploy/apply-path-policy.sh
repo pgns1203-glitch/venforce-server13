@@ -21,7 +21,14 @@ POLICY="v2"
 MODULES="shop,order,payment,logistics,product,returns,shop_flash_sale"
 POST_MODULES="shop_flash_sale"
 DENIED=""
-EXTRA_PATHS=()  # escrita por path individual: acrescentar aqui (ou via SHOPEE_ALLOWED_PATHS)
+# Paths individuais (lista exata). O módulo `ads` NÃO entra em MODULES: só as
+# duas leituras usadas pelo Financeiro Shopee (saldo = sonda de permissão;
+# desempenho diário = investimento por dia). Nenhum create/edit/update de
+# campanha é liberado; os dois são funções get_* (sem efeito na Shopee).
+EXTRA_PATHS=(
+  /api/v2/ads/get_total_balance
+  /api/v2/ads/get_all_cpc_ads_daily_performance
+)
 
 health_ok() {
   for _ in $(seq 1 15); do

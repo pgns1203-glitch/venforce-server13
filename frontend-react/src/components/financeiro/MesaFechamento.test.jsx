@@ -1576,6 +1576,32 @@ describe("Mesa · origem API Shopee", () => {
     expect(within(screen.getByTestId("regras-shopee-api")).getByText("1000076")).toBeInTheDocument();
   });
 
+  it("alterna para vendas válidas usando a extração gravada e salva a visão exibida", async () => {
+    const usuario = userEvent.setup();
+    const inicial = respostaShopeeApi();
+    const vendasValidas = { ...inicial.summary.shopee.concluidas, receitaAntesCupons: 50000, receitaAposCupons: 50000, lc: 7200 };
+    shopeeApi.processar.mockResolvedValueOnce(inicial).mockResolvedValueOnce(respostaShopeeApi({
+      resultadoSha256: "c".repeat(64),
+      summary: {
+        ...inicial.summary, versaoCalculo: "shopee-api-calculo/2.1", visaoFinanceira: "vendas_validas", finalResult: 7000,
+        shopee: { ...inicial.summary.shopee, vendasValidas, despesasPendentes: [] },
+      },
+    }));
+    shopeeApi.salvar.mockResolvedValue({ entrega: { id: 77, publicado: false } });
+    const drawer = await escolherApiShopee(usuario);
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await usuario.selectOptions(await screen.findByLabelText("Visão financeira"), "vendas_validas");
+    await screen.findByRole("heading", { name: "Da receita ao resultado · vendas válidas" });
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({
+      origem: "salva", extracaoId: 501, ajustes: { visaoFinanceira: "vendas_validas" },
+    });
+    await usuario.click(within(painel()).getByRole("button", { name: /Salvar nova versão/ }));
+    await waitFor(() => expect(shopeeApi.salvar).toHaveBeenCalledWith(expect.objectContaining({
+      extracaoId: 501, resultadoSha256: "c".repeat(64), ajustes: expect.objectContaining({ visaoFinanceira: "vendas_validas" }),
+    }), expect.anything()));
+  });
+
   it("salvar manda a extração + a impressão do resultado e os ajustes processados; o servidor confere", async () => {
     shopeeApi.salvar.mockResolvedValue({ ok: true, calculo: { id: 9 }, entrega: { id: 77, periodo: "2026-08", publicado: false } });
     const usuario = userEvent.setup();

@@ -27,6 +27,7 @@ function corpoAjustes(ajustes = {}) {
     ads: campo(ajustes.ads),
     affiliates: campo(ajustes.affiliates),
     fullCost: campo(ajustes.fullCost),
+    ...(ajustes.visaoFinanceira ? { visaoFinanceira: ajustes.visaoFinanceira } : {}),
   };
 }
 
@@ -62,7 +63,7 @@ export function processarFechamentoShopeeApi({ clienteSlug, clienteContaId, peri
 // Rascunho legado (planilha) salvo: 409 SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO
 // até `confirmarSubstituicaoLegado`.
 export function salvarFechamentoShopeeApi(
-  { clienteSlug, clienteContaId, periodo, ajustes = {}, extracaoId, resultadoSha256, substituir = false, confirmarSubstituicaoLegado = false },
+  { clienteSlug, clienteContaId, periodo, ajustes = {}, extracaoId, resultadoSha256, calculoOrigemId, substituir = false, confirmarSubstituicaoLegado = false },
   { signal } = {}
 ) {
   return chamar(`${base(clienteSlug)}/salvar`, {
@@ -73,6 +74,7 @@ export function salvarFechamentoShopeeApi(
       periodo,
       extracaoId,
       resultadoSha256,
+      ...(calculoOrigemId ? { calculoOrigemId } : {}),
       ...corpoAjustes(ajustes),
       ...(substituir ? { substituir: true } : {}),
       ...(confirmarSubstituicaoLegado ? { confirmarSubstituicaoLegado: true } : {}),
@@ -110,8 +112,9 @@ export function compararVersoesShopeeApi({ clienteSlug, clienteContaId, periodo,
 }
 
 // Fechamento salvo: mesmo resultado (base congelada). Excel: baixarPlanilhaShopeeApi.
-export function obterCalculoShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId }, { signal } = {}) {
+export function obterCalculoShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, visaoFinanceira }, { signal } = {}) {
   const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo) });
+  if (visaoFinanceira) query.set("visaoFinanceira", visaoFinanceira);
   return chamar(`${base(clienteSlug)}/calculos/${encodeURIComponent(calculoId)}?${query}`, { signal });
 }
 
@@ -159,9 +162,11 @@ async function chamarArquivo(caminho, { metodo = "GET", corpo, signal } = {}) {
 //   • resultado processado → recalcula da MESMA extração gravada com os ajustes
 //     enviados e confere a impressão: se a base mudou desde o processamento, o
 //     servidor recusa (409 RESULTADO_DIVERGENTE) em vez de entregar outra planilha.
-export function baixarPlanilhaShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId = null, extracaoId = null, ajustes = {}, resultadoSha256 = null }, { signal } = {}) {
+export function baixarPlanilhaShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId = null, visaoFinanceira, extracaoId = null, ajustes = {}, resultadoSha256 = null }, { signal } = {}) {
   if (calculoId) {
     const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo), formato: "xlsx" });
+    if (visaoFinanceira) query.set("visaoFinanceira", visaoFinanceira);
+    if (resultadoSha256) query.set("resultadoSha256Esperado", resultadoSha256);
     return chamarArquivo(`${base(clienteSlug)}/calculos/${encodeURIComponent(calculoId)}?${query}`, { signal });
   }
   return chamarArquivo(`${base(clienteSlug)}?formato=xlsx`, {

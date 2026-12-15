@@ -44,6 +44,11 @@ const VERSAO_CALCULO = "shopee-api-calculo/2.1";
 const METODOLOGIA_2_0 = "shopee-api-calculo/2.0";
 const METODOLOGIAS_SUPORTADAS = Object.freeze([METODOLOGIA_2_0, VERSAO_CALCULO]);
 
+const VISAO_VALIDAS = "vendas_validas";
+const STATUS_VALIDOS_EM_ANDAMENTO = new Set([
+  "READY_TO_SHIP", "PROCESSED", "RETRY_SHIP", "INVOICE_PENDING", "SHIPPED", "TO_CONFIRM_RECEIVE",
+]);
+
 const CLASSES = Object.freeze({
   CONCLUIDA: "concluida",
   EM_ANDAMENTO: "emAndamento",
@@ -237,7 +242,8 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
     e.code = "METODOLOGIA_NAO_SUPORTADA";
     throw e;
   }
-  const v20 = metodologia === METODOLOGIA_2_0;
+  const projetado = ajustes.visaoFinanceira === VISAO_VALIDAS;
+  const v20 = !projetado && metodologia === METODOLOGIA_2_0;
   // 2.0 (só para reabrir versões salvas nela): taxa Venforce descontada.
   const venforceInformado = v20 ? ajusteInformado(ajustes.venforce) : null;
   const adsInformado = ajusteInformado(ajustes.ads);
@@ -259,7 +265,14 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
   const concluidas = novoResultado();
   const andamento = novoResultado();
   const evid = { comissao: 0, servico: 0, transacao: 0, frete: 0, afiliados: 0, recargaAds: 0 };
+  if (projetado) {
+    for (const k of Object.keys(evid)) evid[k] = null;
+    evid.processamento = null;
+  }
   const composicao = {};
+  let pedidosSemReceita = 0;
+  let linhasComFinanceiroCompleto = 0;
+  let devolucoesParciais = 0;
   let amsNoPeriodo = 0; // AMS de concluídas + em andamento (guarda de afiliados).
 
   const liberacoesInfo = snapshot.liberacoes || { disponivel: false, liberacoes: {} };
@@ -310,19 +323,39 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
     const grossConhecido = linhas.length > 0 && linhas.every((l) => l.grossRevenue !== null);
     const orderGross = grossConhecido ? round2(linhas.reduce((s, l) => s + l.grossRevenue, 0)) : null;
     const orderCupom = round2(linhas.reduce((s, l) => s + (l.cupomVendedor || 0), 0));
-    const classe = classificarPedido({
+    let classe = classificarPedido({
       status: statusRaw,
       pago,
       precoPedido: comp ? comp.precoDescontadoPedido : null,
       escrowLiquido,
       devolucoes: devolucoes.length,
     });
-    const noResultado = classe === CLASSES.CONCLUIDA || classe === CLASSES.EM_ANDAMENTO;
-    const alvo = classe === CLASSES.CONCLUIDA ? concluidas : classe === CLASSES.EM_ANDAMENTO ? andamento : null;
+    const precoDescontado = comp?.precoDescontadoPedido ?? orderGross;
+    const reembolso = Math.abs(comp?.devolucaoVendedor ?? 0);
+    const integral = (devolucoes.length > 0 || reembolso > TOLERANCIA) && (
+      (precoDescontado !== null && precoDescontado <= TOLERANCIA) ||
+      (precoDescontado > TOLERANCIA && reembolso >= precoDescontado - TOLERANCIA) ||
+      (devolucoes.length > 0 && escrowLiquido !== null && Math.abs(escrowLiquido) <= TOLERANCIA)
+    );
+    if (projetado && integral && [CLASSES.CONCLUIDA, CLASSES.EM_ANDAMENTO].includes(classe)) classe = CLASSES.DEVOLUCAO_INTEGRAL;
+    const emAndamentoElegivel = classe === CLASSES.EM_ANDAMENTO && (!projetado || (
+      pago && STATUS_VALIDOS_EM_ANDAMENTO.has(String(statusRaw || "").toUpperCase())
+    ));
+    const noResultado = classe === CLASSES.CONCLUIDA || emAndamentoElegivel;
+    const alvo = classe === CLASSES.CONCLUIDA ? concluidas : emAndamentoElegivel ? andamento : null;
+    const devolucao = classe === CLASSES.DEVOLUCAO_EM_ANDAMENTO ? "Em andamento"
+      : classe === CLASSES.DEVOLUCAO_INTEGRAL ? "Integral"
+      : reembolso > TOLERANCIA ? "Parcial" : devolucoes.length ? "Sinalizada pela Shopee" : null;
+    if (projetado && noResultado && devolucao === "Parcial") devolucoesParciais += 1;
+    const criterio = projetado && classe === CLASSES.EM_ANDAMENTO
+      ? emAndamentoElegivel ? "Incluída na projeção: pedido pago em preparação, envio ou confirmação"
+        : "Fora da projeção: falta pagamento confirmado ou status elegível"
+      : CRITERIO_CLASSE[classe];
+    const escopo = projetado ? { "Incluído na visão": noResultado ? "Sim" : "Não" } : {};
 
     if (orderGross === null) {
       pendencia(pendencias, oi ? "RECEITA_BRUTA_AUSENTE" : "ESCROW_AUSENTE", noResultado ? "bloqueante" : "atencao",
-        `Pedido ${orderSn} (${statusRaw}) sem ${oi ? "discounted_price em algum item" : "escrow detail"}: faturamento, repasse, CMV e LC não calculados (não viram zero).`,
+        `Pedido ${orderSn} (${statusRaw}) sem ${oi ? "discounted_price em algum item" : "escrow detail"}: ${projetado ? "receita, CMV e LC não apurados" : "faturamento, repasse, CMV e LC não calculados (não viram zero)"}.`,
         { pedido: orderSn });
       // O pedido conta; o valor fica desconhecido (pendência acima), nunca zero.
       brutoComercial.pedidos += 1;
@@ -335,13 +368,15 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
     }
 
     const regras = oi ? regrasDeCobranca(oi) : [];
-    for (const r of regras) ruleRows.push({ "ID do pedido": orderSn, Classificação: ROTULO_CLASSE[classe], Tipo: r.tipo, Regra: r.regra, Nome: r.nome, Valor: r.valor });
+    for (const r of regras) ruleRows.push({ "ID do pedido": orderSn, Classificação: ROTULO_CLASSE[classe], ...escopo, Tipo: r.tipo, Regra: r.regra, Nome: r.nome, Valor: r.valor });
 
     const lib = liberacoes[orderSn] || null;
     const linhaPedido = {
       "ID do pedido": orderSn,
       Classificação: ROTULO_CLASSE[classe],
-      Critério: CRITERIO_CLASSE[classe],
+      Critério: criterio,
+      ...escopo,
+      ...(projetado ? { "Situação da devolução": devolucao } : {}),
       "Status Shopee": statusRaw,
       "Criado em": det && det.create_time ? new Date(Number(det.create_time) * 1000).toISOString() : null,
       "Pago em": pago ? new Date(Number(det.pay_time) * 1000).toISOString() : null,
@@ -395,7 +430,9 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         "ID do pedido": orderSn,
         "Status Shopee": statusRaw,
         Classificação: ROTULO_CLASSE[classe],
-        Critério: CRITERIO_CLASSE[classe],
+        Critério: criterio,
+        ...escopo,
+        ...(projetado ? { "Situação da devolução": devolucao } : {}),
         "Faturamento bruto": orderGross,
         "Escrow (após ajustes)": escrowLiquido,
         Devoluções: devolucoes.join(", "),
@@ -406,29 +443,33 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       }
       continue;
     }
-    if (orderGross === null || !comp) {
+    if (!projetado && (orderGross === null || !comp)) {
       // Venda sem financeiro: conta como repasse AUSENTE (nunca zero).
       alvo.pedidosSemRepasse += 1;
       continue;
     }
 
-    alvo.pedidos += 1;
-    alvo.receitaAntesCupons = round2(alvo.receitaAntesCupons + orderGross);
-    alvo.cupons = round2(alvo.cupons + orderCupom);
-    alvo.receitaAposCupons = round2(alvo.receitaAntesCupons - alvo.cupons);
+    if (orderGross !== null) {
+      alvo.pedidos += 1;
+      alvo.receitaAntesCupons = round2(alvo.receitaAntesCupons + orderGross);
+      alvo.cupons = round2(alvo.cupons + orderCupom);
+      alvo.receitaAposCupons = round2(alvo.receitaAntesCupons - alvo.cupons);
+    } else pedidosSemReceita += 1;
 
-    if (comp.precoDescontadoPedido !== null && Math.abs(comp.precoDescontadoPedido - orderGross) > TOLERANCIA) {
+    if (comp && orderGross !== null && comp.precoDescontadoPedido !== null && Math.abs(comp.precoDescontadoPedido - orderGross) > TOLERANCIA) {
       pendencia(pendencias, "RECEITA_BRUTA_DIVERGENTE", "atencao",
         `Pedido ${orderSn}: soma dos itens (${orderGross.toFixed(2)}) ≠ order_discounted_price (${comp.precoDescontadoPedido.toFixed(2)}).`,
         { pedido: orderSn, valor: round2(comp.precoDescontadoPedido - orderGross) });
     }
-    if (comp.escrow !== null && comp.escrowAposAjustes !== null && comp.ajustes !== null &&
+    if (comp && comp.escrow !== null && comp.escrowAposAjustes !== null && comp.ajustes !== null &&
         Math.abs(round2(comp.escrow + comp.ajustes) - comp.escrowAposAjustes) > TOLERANCIA) {
       pendencia(pendencias, "AJUSTES_INCONSISTENTES", "atencao", `Pedido ${orderSn}: escrow + ajustes ≠ escrow_amount_after_adjustment.`, { pedido: orderSn });
     }
-    if (devolucoes.length > 0) {
+    if (projetado ? devolucao === "Parcial" : devolucoes.length > 0) {
       pendencia(pendencias, "DEVOLUCAO_PARCIAL", "atencao",
-        `Pedido ${orderSn} tem devolução (${devolucoes.join(", ")}) com repasse positivo: o repasse já desconta o reembolso; o CMV considera todas as unidades (conferir retorno ao estoque).`,
+        projetado
+          ? `Pedido ${orderSn} com reembolso parcial informado: o CMV considera todas as unidades (conferir retorno ao estoque).`
+          : `Pedido ${orderSn} tem devolução (${devolucoes.join(", ")}) com repasse positivo: o repasse já desconta o reembolso; o CMV considera todas as unidades (conferir retorno ao estoque).`,
         { pedido: orderSn });
     }
 
@@ -455,7 +496,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       netEvidence = "previsto";
     } else {
       netEvidence = "ausente";
-      pendencia(pendencias, "ESCROW_SEM_VALOR", "bloqueante", `Pedido ${orderSn}: escrow sem escrow_amount.`, { pedido: orderSn });
+      if (comp || !projetado) pendencia(pendencias, "ESCROW_SEM_VALOR", "bloqueante", `Pedido ${orderSn}: escrow sem escrow_amount.`, { pedido: orderSn });
     }
     linhaPedido["Situação do repasse"] = netEvidence;
     linhaPedido["Repasse usado"] = orderNet;
@@ -470,15 +511,17 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       }
     } else alvo.pedidosSemRepasse += 1;
 
-    if (classe === CLASSES.CONCLUIDA) {
-      for (const k of ["comissao", "servico", "transacao", "afiliados", "recargaAds"]) {
-        if (comp[k] !== null) evid[k] = round2(evid[k] + Math.abs(comp[k]));
+    if (comp && (projetado || classe === CLASSES.CONCLUIDA)) {
+      for (const k of Object.keys(evid)) {
+        const v = k === "frete" ? comp.freteReal : comp[k];
+        if (v !== null) evid[k] = round2((evid[k] ?? 0) + (k === "frete" ? v : Math.abs(v)));
       }
-      if (comp.freteReal !== null) evid.frete = round2(evid.frete + comp.freteReal);
       for (const [campo, v] of Object.entries(comp)) if (typeof v === "number") composicao[campo] = round2((composicao[campo] || 0) + v);
     }
 
-    if (comp.afiliados !== null) amsNoPeriodo = round2(amsNoPeriodo + Math.abs(comp.afiliados));
+    if (comp && comp.afiliados !== null) amsNoPeriodo = round2(amsNoPeriodo + Math.abs(comp.afiliados));
+
+    if (orderGross === null) continue;
 
     const netByLine = orderNet === null
       ? linhas.map(() => null)
@@ -501,13 +544,20 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       if (costRow && costRow.cost > 0 && !line.quantity) {
         pendencia(pendencias, "QUANTIDADE_AUSENTE", "bloqueante", `Pedido ${orderSn}, item ${line.itemId}: sem quantity_purchased; CMV não calculado.`, { pedido: orderSn });
       }
-      const aliquota = costRow && costRow.taxPercent > 0 ? costRow.taxPercent : 0;
-      const tax = round2(lineGross * (aliquota / 100));
-      const calculavel = cmv !== null && lineNet !== null;
+      const impostoAusente = projetado && cmv !== null && (
+        !Number.isFinite(costRow.taxPercent) || costRow.taxPercent < 0 || costRow.taxPercentKnown === false
+      );
+      if (impostoAusente) {
+        pendencia(pendencias, "ALIQUOTA_AUSENTE", "bloqueante", `Pedido ${orderSn}, item ${line.itemId}: sem alíquota na base de custos.`, { pedido: orderSn });
+      }
+      const aliquota = projetado && (cmv === null || impostoAusente) ? null : costRow && costRow.taxPercent > 0 ? costRow.taxPercent : 0;
+      const tax = aliquota === null ? null : round2(lineGross * (aliquota / 100));
+      const calculavel = cmv !== null && lineNet !== null && tax !== null;
       const lc = calculavel ? round2(lineNet - cmv - tax) : null;
       const mc = lc === null ? null : safeRatio(lc, lineApos);
 
       if (calculavel) {
+        linhasComFinanceiroCompleto += 1;
         alvo.receitaComCusto = round2(alvo.receitaComCusto + lineApos);
         alvo.receitaComCustoAntesCupons = round2(alvo.receitaComCustoAntesCupons + lineGross);
         alvo.repasseComCusto = round2(alvo.repasseComCusto + lineNet);
@@ -536,6 +586,8 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         Marketplace: "Shopee",
         "ID do pedido": orderSn,
         Classificação: ROTULO_CLASSE[classe],
+        ...escopo,
+        ...(projetado ? { "Situação da devolução": devolucao } : {}),
         Produto: line.product,
         Variação: line.variationName,
         "ID do item": line.itemId,
@@ -554,7 +606,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         "Match de custo": costRow !== costMatch.costRow ? "simulado" : costMatch.source,
         LC: lc,
         MC: mc === null ? null : round2(mc * 100),
-        "Cobertura de custo": cmv !== null ? "com custo" : "sem custo",
+        "Cobertura de custo": projetado && impostoAusente ? "sem alíquota" : cmv !== null ? "com custo" : "sem custo",
         "Status Shopee": statusRaw,
       });
     });
@@ -570,6 +622,21 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
 
   const rConcluidas = fecharResultado(concluidas);
   const rAndamento = fecharResultado(andamento);
+  const r = projetado ? fecharResultado(Object.fromEntries(
+    Object.keys(concluidas).map((k) => [k, round2(concluidas[k] + andamento[k])])
+  )) : rConcluidas;
+  if (projetado) {
+    if (r.pedidos === 0 && pedidosSemReceita > 0) {
+      for (const k of ["receitaAntesCupons", "cupons", "receitaAposCupons", "receitaSemCusto"]) r[k] = null;
+    }
+    r.pedidos += pedidosSemReceita;
+    r.pedidosSemReceita = pedidosSemReceita;
+    r.devolucoesParciais = devolucoesParciais;
+    if (r.pedidosSemRepasse > 0 && r.pedidosLiquidados + r.pedidosPrevistos === 0) r.repasse = null;
+    if (r.pedidos > 0 && linhasComFinanceiroCompleto === 0) {
+      for (const k of ["repasseComCusto", "cmv", "imposto", "lc"]) r[k] = null;
+    }
+  }
 
   // Afiliados: a comissão AMS já está no escrow. Somar o campo manual seria
   // contagem dupla quando há AMS no período.
@@ -581,19 +648,19 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
   }
   if (adsInformado !== null && adsInformado > 0 && evid.recargaAds > 0) {
     pendencia(pendencias, "ADS_RECARGA_NO_REPASSE", "atencao",
-      `O repasse das concluídas já desconta ${evid.recargaAds.toFixed(2)} de recarga de Ads. Confirme que o Ads informado (${adsInformado.toFixed(2)}) não inclui essa recarga.`);
+      `O repasse das ${projetado ? "vendas válidas" : "concluídas"} já desconta ${evid.recargaAds.toFixed(2)} de recarga de Ads. Confirme que o Ads informado (${adsInformado.toFixed(2)}) não inclui essa recarga.`);
   }
 
   if (unmatchedCostsMap.size > 0) {
     pendencia(pendencias, "CUSTO_AUSENTE", "atencao",
-      `${unmatchedIds.size} produto(s) sem custo na base: receita preservada; LC e MC cobrem só a receita com custo (${rConcluidas.coberturaCustosPercent ?? 0}% das concluídas).`,
+      `${unmatchedIds.size} produto(s) sem custo na base: receita preservada; LC e MC cobrem só a receita com custo (${r.coberturaCustosPercent ?? 0}% ${projetado ? "das vendas válidas" : "das concluídas"}).`,
       { itens: Array.from(unmatchedCostsMap.values()).slice(0, 200) });
   }
-  if (rConcluidas.coberturaCustos === FAIXA_COBERTURA.NAO_REPRESENTATIVA) {
+  if (r.coberturaCustos === FAIXA_COBERTURA.NAO_REPRESENTATIVA) {
     pendencia(pendencias, "COBERTURA_NAO_REPRESENTATIVA", "bloqueante",
-      `Só ${rConcluidas.coberturaCustosPercent}% da receita concluída tem custo: o LC/MC não representa a operação do mês.`);
-  } else if (rConcluidas.coberturaCustos === FAIXA_COBERTURA.PARCIAL) {
-    pendencia(pendencias, "COBERTURA_PARCIAL", "atencao", `${rConcluidas.coberturaCustosPercent}% da receita concluída tem custo: LC/MC parcial.`);
+      `Só ${r.coberturaCustosPercent}% da receita ${projetado ? "das vendas válidas" : "concluída"} tem custo: o LC/MC não representa a operação do mês.`);
+  } else if (r.coberturaCustos === FAIXA_COBERTURA.PARCIAL) {
+    pendencia(pendencias, "COBERTURA_PARCIAL", "atencao", `${r.coberturaCustosPercent}% da receita ${projetado ? "das vendas válidas" : "concluída"} tem custo: LC/MC parcial.`);
   }
 
   // Despesas complementares (Ads, FULL, afiliados) são opcionais: vazio ou
@@ -616,41 +683,46 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
   const ads = adsInformado ?? 0;
   const venforce = v20 ? venforceInformado ?? 0 : 0;
   const fullCost = fullInformado ?? 0;
-  const finalResult = despesasPendentes.length > 0 ? null : round2(rConcluidas.lc - ads - venforce - affiliates - fullCost);
+  const finalResult = despesasPendentes.length > 0 || r.lc === null ? null : round2(r.lc - ads - venforce - affiliates - fullCost);
 
   const evidLiquido = {
     liquidado: { count: concluidas.pedidosLiquidados + andamento.pedidosLiquidados, valor: round2(concluidas.repasseLiquidado + andamento.repasseLiquidado) },
     previsto: { count: concluidas.pedidosPrevistos + andamento.pedidosPrevistos, valor: round2(concluidas.repassePrevisto + andamento.repassePrevisto) },
-    ausente: { count: concluidas.pedidosSemRepasse + andamento.pedidosSemRepasse, valor: 0 },
+    ausente: { count: concluidas.pedidosSemRepasse + andamento.pedidosSemRepasse, valor: projetado ? null : 0 },
   };
   let netRevenueConfidence = null;
   if (evidLiquido.ausente.count > 0) netRevenueConfidence = "nao_conciliada";
   else if (evidLiquido.previsto.count > 0) netRevenueConfidence = "prevista";
   else if (evidLiquido.liquidado.count > 0) netRevenueConfidence = "comprovada";
 
-  if (concluidas.pedidosPrevistos > 0) {
+  if (projetado && pedidosSemReceita > 0) executiveNotes.push(`${pedidosSemReceita} pedido(s) elegível(is) sem receita apurada. A cobertura usa a receita conhecida.`);
+  if (projetado && r.pedidosPrevistos > 0) executiveNotes.push(`${r.pedidosPrevistos} venda(s) com repasse previsto.`);
+  if (!projetado && concluidas.pedidosPrevistos > 0) {
     executiveNotes.push(`${concluidas.pedidosPrevistos} venda(s) concluída(s) com repasse ainda PREVISTO (escrow calculado pela Shopee, não liberado).`);
   }
-  if (andamento.pedidos > 0) {
+  if (!projetado && andamento.pedidos > 0) {
     executiveNotes.push(`${andamento.pedidos} venda(s) em andamento (R$ ${andamento.receitaAposCupons.toFixed(2)}): resultado previsto à parte, fora do LC principal.`);
   }
   executiveNotes.push("Taxas, cupons, rebates, frete, afiliados (AMS) e recarga de Ads já estão dentro do repasse da Shopee; aparecem só como evidência e não são deduzidos de novo.");
-  if (rConcluidas.coberturaCustos !== FAIXA_COBERTURA.UTILIZAVEL) {
+  if (r.coberturaCustos !== FAIXA_COBERTURA.UTILIZAVEL) {
     executiveNotes.push(
-      `Fechamento ${rConcluidas.coberturaCustos === FAIXA_COBERTURA.PARCIAL ? "parcial" : "NÃO representativo"}: LC e MC cobrem só ${rConcluidas.coberturaCustosPercent ?? 0}% da receita concluída.`
+      `Fechamento ${r.coberturaCustos === FAIXA_COBERTURA.PARCIAL ? "parcial" : "NÃO representativo"}: LC e MC cobrem só ${r.coberturaCustosPercent ?? 0}% da receita ${projetado ? "das vendas válidas" : "concluída"}.`
     );
   }
 
   // Produtos e variações (só concluídas; LC das linhas com custo).
   const produtosMap = new Map();
   for (const r of detailedRows) {
-    if (r.Classificação !== ROTULO_CLASSE.concluida) continue;
+    if (!projetado && r.Classificação !== ROTULO_CLASSE.concluida) continue;
     const k = `${r["ID do item"]}|${r["ID do model"]}`;
     const a = produtosMap.get(k) || {
       "ID do item": r["ID do item"], "ID do model": r["ID do model"], Produto: r.Produto, Variação: r.Variação, SKU: r.SKU,
       Quantidade: 0, "Receita bruta": 0, "Receita após cupons": 0, "Receita líquida": 0, CMV: 0, Imposto: 0, LC: 0, "Receita com custo": 0, "Linhas sem LC": 0,
     };
-    a.Quantidade += r.Quantidade || 0;
+    if (projetado && !produtosMap.has(k)) {
+      for (const campo of ["Quantidade", "Receita líquida", "CMV", "Imposto", "LC"]) a[campo] = null;
+    }
+    if (r.Quantidade !== null) a.Quantidade = (a.Quantidade ?? 0) + (r.Quantidade || 0);
     a["Receita bruta"] = round2(a["Receita bruta"] + r["Receita bruta"]);
     a["Receita após cupons"] = round2(a["Receita após cupons"] + r["Receita após cupons"]);
     if (r["Receita líquida"] !== null) a["Receita líquida"] = round2(a["Receita líquida"] + r["Receita líquida"]);
@@ -668,11 +740,14 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
     .sort((x, y) => y["Receita após cupons"] - x["Receita após cupons"]);
   const bloqueantes = pendencias.filter((x) => x.severidade === "bloqueante").length;
   const cont = (k) => porClasse[k].pedidos;
+  const taxas = [evid.comissao, evid.servico, evid.transacao];
+  if (projetado) taxas.push(evid.processamento);
 
   return {
     summary: {
       calculationMode: "real_financial_api",
       versaoCalculo: metodologia,
+      ...(projetado ? { visaoFinanceira: VISAO_VALIDAS } : {}),
       versaoSnapshot: snapshot.versao || null,
       app: snapshot.app || null,
       periodo: snapshot.periodo || null,
@@ -694,37 +769,37 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         emAndamento: rAndamento,
         despesasPendentes,
         evidenciasNoRepasse: { ...evid },
-        composicaoConcluidas: composicao,
+        ...(projetado ? { vendasValidas: r, composicaoVendasValidas: composicao } : { composicaoConcluidas: composicao }),
         rotulosClasse: ROTULO_CLASSE,
       },
 
       // Campos compartilhados com o fechamento por planilha. Receita = concluídas
       // após cupons; MC sobre a receita com custo (após cupons).
-      grossRevenueTotal: rConcluidas.receitaAposCupons,
-      paidRevenueTotal: rConcluidas.repasse,
-      repassePrevistoTotal: rConcluidas.repassePrevisto,
-      repasseLiquidadoTotal: rConcluidas.repasseLiquidado,
-      revenueWithCost: rConcluidas.receitaComCusto,
-      revenueWithoutCost: rConcluidas.receitaSemCusto,
-      calculatedCoveragePercent: rConcluidas.coberturaCustosPercent,
-      coberturaCustos: rConcluidas.coberturaCustos,
+      grossRevenueTotal: r.receitaAposCupons,
+      paidRevenueTotal: r.repasse,
+      repassePrevistoTotal: r.repassePrevisto,
+      repasseLiquidadoTotal: r.repasseLiquidado,
+      revenueWithCost: r.receitaComCusto,
+      revenueWithoutCost: r.receitaSemCusto,
+      calculatedCoveragePercent: r.coberturaCustosPercent,
+      coberturaCustos: r.coberturaCustos,
       financialConfidence:
-        rConcluidas.receitaComCusto <= 0 ? "insuficiente" : rConcluidas.receitaSemCusto > 0 ? "parcial" : "confiavel",
-      costConfidence: rConcluidas.coberturaCustos,
+        r.receitaComCusto <= 0 ? "insuficiente" : r.receitaSemCusto > 0 ? "parcial" : "confiavel",
+      costConfidence: r.coberturaCustos,
       netRevenueConfidence,
       netRevenueEvidence: evidLiquido,
-      contributionProfitTotal: rConcluidas.lc,
-      averageContributionMargin: legacyRatio(rConcluidas.lc, rConcluidas.receitaComCusto),
-      contributionMarginCalculated: rConcluidas.mc,
+      contributionProfitTotal: r.lc,
+      averageContributionMargin: projetado ? r.mc : legacyRatio(r.lc, r.receitaComCusto),
+      contributionMarginCalculated: r.mc,
       finalResult,
-      finalMarginCalculated: finalResult === null ? null : safeRatio(finalResult, rConcluidas.receitaComCusto),
-      tacos: adsInformado === null ? null : computeTacos(ads, rConcluidas.receitaAposCupons),
-      tacox: adsInformado === null ? null : computeTacox(ads, venforce, affiliates, rConcluidas.receitaAposCupons),
-      cmvTotal: round2(-rConcluidas.cmv),
-      taxValueTotal: round2(-rConcluidas.imposto),
-      marketplaceFeesTotal: round2(-(evid.comissao + evid.servico + evid.transacao)),
-      shippingActualTotal: round2(-evid.frete),
-      amsCommissionTotal: round2(-evid.afiliados),
+      finalMarginCalculated: finalResult === null ? null : safeRatio(finalResult, r.receitaComCusto),
+      tacos: adsInformado === null ? null : computeTacos(ads, r.receitaAposCupons),
+      tacox: adsInformado === null ? null : computeTacox(ads, venforce, affiliates, r.receitaAposCupons),
+      cmvTotal: r.cmv === null ? null : round2(-r.cmv),
+      taxValueTotal: r.imposto === null ? null : round2(-r.imposto),
+      marketplaceFeesTotal: projetado && taxas.every((v) => v === null) ? null : round2(-taxas.reduce((total, v) => total + v, 0)),
+      shippingActualTotal: evid.frete === null ? null : round2(-evid.frete),
+      amsCommissionTotal: evid.afiliados === null ? null : round2(-evid.afiliados),
       adsTotal: adsInformado,
       ...(v20 ? { venforceTotal: venforceInformado } : {}),
       affiliatesTotal: affiliates,
@@ -751,12 +826,13 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
     pendencias,
     unmatchedIds: Array.from(unmatchedIds),
     unmatchedCosts: Array.from(unmatchedCostsMap.values()),
-    ignoredRevenue: rConcluidas.receitaSemCusto,
+    ignoredRevenue: r.receitaSemCusto,
   };
 }
 
 module.exports = {
   VERSAO_CALCULO,
+  VISAO_VALIDAS,
   METODOLOGIAS_SUPORTADAS,
   CLASSES,
   ROTULO_CLASSE,

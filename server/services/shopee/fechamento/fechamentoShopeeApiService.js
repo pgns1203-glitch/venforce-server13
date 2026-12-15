@@ -17,7 +17,7 @@ const { readLiveConfig } = require("../shopeeLiveConfig");
 const { createShopeeShopApi, ShopeeApiError, CODES } = require("./shopeeShopApi");
 const { criarTokenProvider, lerGrantLive } = require("./shopeeShopToken");
 const { extrairFechamentoShopee } = require("./extracaoFinanceiraShopee");
-const { calcularFechamentoShopeeApi } = require("./calculoFinanceiroShopee");
+const { calcularFechamentoShopeeApi, VISAO_VALIDAS } = require("./calculoFinanceiroShopee");
 const { gerarExcelBuffer } = require("./exportarExcelShopee");
 const repo = require("./fechamentoShopeeApiRepository");
 const { criarEntrega } = require("../../entregasClienteService");
@@ -47,6 +47,13 @@ const STATUS_POR_CODIGO_API = Object.freeze({
   [CODES.UPSTREAM_5XX]: 502,
 });
 
+function validarVisao(visao) {
+  if (visao != null && !["concluidas", VISAO_VALIDAS].includes(visao)) {
+    throw criarErro(400, "Visão financeira inválida.", "VISAO_FINANCEIRA_INVALIDA");
+  }
+  return visao;
+}
+
 function parseAjustes(body) {
   const out = {};
   // Taxa Venforce retirada dos fechamentos: não é lida nem gravada.
@@ -62,6 +69,7 @@ function parseAjustes(body) {
     if (!parsed.valid) throw criarErro(400, `${label}: formato monetário inválido ou ambíguo.`, "AJUSTE_INVALIDO");
     out[campo] = parsed.value;
   }
+  if (validarVisao(body?.visaoFinanceira) === VISAO_VALIDAS) out.visaoFinanceira = VISAO_VALIDAS;
   return out;
 }
 
@@ -175,8 +183,9 @@ function calcular(snap, custos, ajustes, metodologia) {
   return resultado;
 }
 
-function nomeExcel(ctx) {
-  return `fechamento-shopee-api-${ctx.conta.id}-${ctx.competencia}.xlsx`;
+function nomeExcel(ctx, resultado) {
+  const sufixo = resultado.summary.visaoFinanceira === VISAO_VALIDAS ? "-vendas-validas" : "";
+  return `fechamento-shopee-api-${ctx.conta.id}-${ctx.competencia}${sufixo}.xlsx`;
 }
 
 function excelBase64(resultado, ctx, snap) {
@@ -318,7 +327,7 @@ async function gerarFechamentoShopeeApi(
     costsBase: custos.base,
     ...resultado,
     resultadoSha256: sha,
-    excelFileName: nomeExcel(ctx),
+    excelFileName: nomeExcel(ctx, resultado),
     excelBase64: comExcel ? excelBase64(resultado, ctx, snap) : null,
   };
   if (incluirSnapshot) out.snapshot = snap;
@@ -330,19 +339,20 @@ async function gerarFechamentoShopeeApi(
 function cardsShopee(summary) {
   const s = summary || {};
   const sh = s.shopee || {};
+  const projetado = s.visaoFinanceira === VISAO_VALIDAS;
   const card = (titulo, valor, subtitulo) => ({
     titulo, subtitulo,
     valor: valor === null || valor === undefined || !Number.isFinite(Number(valor)) ? null : Number(valor),
     disponivel: !(valor === null || valor === undefined || !Number.isFinite(Number(valor))),
   });
   return [
-    card("Resultado Final", s.finalResult, "LC menos Ads, Venforce, afiliados e FULL (pendente se algum não foi informado)."),
+    card(projetado ? "Resultado projetado" : "Resultado Final", s.finalResult, projetado ? "LC menos Ads, afiliados complementares e FULL." : "LC menos Ads, Venforce, afiliados e FULL (pendente se algum não foi informado)."),
     card("Faturamento bruto comercial", sh.faturamentoBrutoComercial && sh.faturamentoBrutoComercial.aposCupons, "Todos os pedidos do mês, após cupons do vendedor."),
     card("Faturamento pago", sh.faturamentoPago && sh.faturamentoPago.aposCupons, "Pedidos pagos, após cupons do vendedor."),
-    card("Receita concluída", s.grossRevenueTotal, "Vendas concluídas, após cupons — base do LC/MC."),
-    card("LC Total", s.contributionProfitTotal, "Só vendas concluídas."),
+    card(projetado ? "Receita das vendas válidas" : "Receita concluída", s.grossRevenueTotal, projetado ? "Vendas válidas após cupons." : "Vendas concluídas, após cupons — base do LC/MC."),
+    card("LC Total", s.contributionProfitTotal, projetado ? "Vendas válidas com custo, alíquota e repasse." : "Só vendas concluídas."),
     card("MC Calculada (%)", s.contributionMarginCalculated === null || s.contributionMarginCalculated === undefined ? null : Number(s.contributionMarginCalculated) * 100, "LC sobre a receita com custo."),
-    card("Cobertura da base (%)", s.calculatedCoveragePercent, "Receita concluída com custo identificado."),
+    card("Cobertura da base (%)", s.calculatedCoveragePercent, projetado ? "Receita apurada com custo, alíquota e repasse." : "Receita concluída com custo identificado."),
   ];
 }
 
@@ -353,7 +363,7 @@ function cardsShopee(summary) {
 async function salvarFechamentoShopeeApi(
   {
     clienteSlugRaw, clienteContaIdRaw, periodoRaw, extracaoIdRaw, ajustesRaw = {}, resultadoSha256Raw,
-    substituir = false, confirmarSubstituicaoLegado = false, restaurarCalculoIdRaw = null, userId = null,
+    substituir = false, confirmarSubstituicaoLegado = false, restaurarCalculoIdRaw = null, calculoOrigemIdRaw = null, userId = null,
   },
   depsOverride = {}
 ) {
@@ -366,7 +376,7 @@ async function salvarFechamentoShopeeApi(
   // Restaurar = tornar vigente uma versão JÁ gravada: mesma extração, base
   // CONGELADA e ajustes daquela versão — nenhum cálculo novo é gravado.
   const restaurando = restaurarCalculoIdRaw !== null && restaurarCalculoIdRaw !== undefined && String(restaurarCalculoIdRaw).trim() !== "";
-  let ajustes, extracao, snap, custos, calculoRestaurado = null;
+  let ajustes, extracao, snap, custos, metodologia, calculoRestaurado = null;
   if (restaurando) {
     const calculoId = idPositivo(restaurarCalculoIdRaw, "calculoId", "CALCULO_ID_INVALIDO");
     calculoRestaurado = await deps.repo.lerCalculo(deps.db, { id: calculoId, clienteContaId: ctx.conta.id });
@@ -378,13 +388,19 @@ async function salvarFechamentoShopeeApi(
     ({ meta: extracao, snapshot: snap } = lida);
     ajustes = calculoRestaurado.ajustes || {};
     custos = custosCongelados(calculoRestaurado);
+    metodologia = calculoRestaurado.versaoCalculo;
+  } else if (calculoOrigemIdRaw != null) {
+    const origem = await carregarCalculoComExtracao(ctx, calculoOrigemIdRaw, deps);
+    const dados = selecionarVisao(origem.calculo, origem.lida.snapshot, validarVisao(ajustesRaw.visaoFinanceira));
+    ({ custos, ajustes, metodologia } = dados);
+    ({ meta: extracao, snapshot: snap } = origem.lida);
   } else {
     idPositivo(extracaoIdRaw, "extracaoId", "EXTRACAO_ID_INVALIDO");
     ajustes = parseAjustes(ajustesRaw);
     ({ meta: extracao, snapshot: snap } = await carregarExtracaoSalva(ctx, extracaoIdRaw, deps));
     custos = await resolverCustos(ctx, deps);
   }
-  const resultado = calcular(snap, custos, ajustes, calculoRestaurado ? calculoRestaurado.versaoCalculo : undefined);
+  const resultado = calcular(snap, custos, ajustes, metodologia);
   const sha = repo.impressaoResultado(resultado);
   if (sha !== shaVisto || (calculoRestaurado && sha !== calculoRestaurado.resultadoSha256)) {
     throw criarErro(409, "O resultado mudou desde o processamento (base de custos ou ajustes diferentes). Processe de novo antes de salvar.", "RESULTADO_DIVERGENTE");
@@ -412,7 +428,9 @@ async function salvarFechamentoShopeeApi(
     resumo: {
       faturamentoBrutoComercial: s.shopee.faturamentoBrutoComercial,
       faturamentoPago: s.shopee.faturamentoPago,
-      receitaConcluida: s.grossRevenueTotal,
+      ...(s.visaoFinanceira
+        ? { visaoFinanceira: s.visaoFinanceira, receitaVendasValidas: s.grossRevenueTotal, receitaConcluida: s.shopee.concluidas.receitaAposCupons }
+        : { receitaConcluida: s.grossRevenueTotal }),
       lc: s.contributionProfitTotal,
       mc: s.contributionMarginCalculated,
       resultadoFinal: s.finalResult,
@@ -453,6 +471,7 @@ async function salvarFechamentoShopeeApi(
         extraidoEm: extracao.extraidoEm,
         extracaoIntegral: extracao.integral,
         resultadoSha256: sha,
+        ...(s.visaoFinanceira ? { visaoFinanceira: s.visaoFinanceira } : {}),
         ...(calculoRestaurado ? { restauradoDoCalculo: calculoRestaurado.id } : {}),
         // O que estava salvo antes desta gravação (rastro da substituição).
         ...(atual
@@ -508,23 +527,48 @@ function reproduzirCalculoSalvo(calculo, snapshot) {
 // GET de um cálculo salvo: recalcula da extração gravada com a base CONGELADA
 // e os ajustes gravados, e confere a impressão. Paridade garantida: o que a
 // tela mostra e o Excel baixado são o MESMO resultado que foi salvo.
-async function obterCalculoShopeeApi({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, calculoIdRaw, incluirExcel = false }, depsOverride = {}) {
-  const deps = { ...defaultDeps(), ...depsOverride };
-  const ctx = await resolverContexto({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
-  const calculoId = idPositivo(calculoIdRaw, "calculoId", "CALCULO_ID_INVALIDO");
-  const calculo = await deps.repo.lerCalculo(deps.db, { id: calculoId, clienteContaId: ctx.conta.id });
+async function carregarCalculoComExtracao(ctx, idRaw, deps) {
+  const id = idPositivo(idRaw, "calculoId", "CALCULO_ID_INVALIDO");
+  const calculo = await deps.repo.lerCalculo(deps.db, { id, clienteContaId: ctx.conta.id });
   if (!calculo || calculo.competencia !== ctx.competencia) {
     throw criarErro(404, "Cálculo salvo não encontrado para esta conta e competência.", "CALCULO_NAO_ENCONTRADO");
   }
   const lida = await deps.repo.lerExtracao(deps.db, { id: calculo.extracaoId, clienteContaId: ctx.conta.id, competencia: ctx.competencia });
   if (!lida) throw criarErro(404, "A extração deste cálculo não está mais gravada.", "SEM_EXTRACAO_SALVA");
-  const { custos, resultado, sha } = reproduzirCalculoSalvo(calculo, lida.snapshot);
+  return { calculo, lida };
+}
+
+function selecionarVisao(calculo, snapshot, visao) {
+  let ajustes = calculo.ajustes || {};
+  const outraVisao = visao != null && visao !== (ajustes.visaoFinanceira || "concluidas");
+  let metodologia = calculo.versaoCalculo;
+  let { custos, resultado, sha } = reproduzirCalculoSalvo(calculo, snapshot);
   if (sha !== calculo.resultadoSha256) {
     throw criarErro(
       409,
       `O motor atual (${resultado.summary.versaoCalculo}) não reproduz este fechamento salvo (${calculo.versaoCalculo}). Os números gravados na entrega continuam valendo; reprocesse para um cálculo novo.`,
       "CALCULO_NAO_REPRODUZIDO"
     );
+  }
+  if (outraVisao) {
+    ajustes = { ...ajustes };
+    delete ajustes.visaoFinanceira;
+    delete ajustes.venforce;
+    if (visao === VISAO_VALIDAS) ajustes.visaoFinanceira = VISAO_VALIDAS;
+    resultado = calcular(snapshot, custos, ajustes);
+    metodologia = resultado.summary.versaoCalculo;
+    sha = repo.impressaoResultado(resultado);
+  }
+  return { custos, resultado, sha, ajustes, metodologia, outraVisao };
+}
+
+async function obterCalculoShopeeApi({ clienteSlugRaw, clienteContaIdRaw, periodoRaw, calculoIdRaw, visaoFinanceiraRaw, incluirExcel = false, resultadoSha256EsperadoRaw }, depsOverride = {}) {
+  const deps = { ...defaultDeps(), ...depsOverride };
+  const ctx = await resolverContexto({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, deps);
+  const { calculo, lida } = await carregarCalculoComExtracao(ctx, calculoIdRaw, deps);
+  const { custos, resultado, sha, outraVisao } = selecionarVisao(calculo, lida.snapshot, validarVisao(visaoFinanceiraRaw));
+  if (resultadoSha256EsperadoRaw && sha !== resultadoSha256EsperadoRaw) {
+    throw criarErro(409, "O resultado mudou desde o processamento.", "RESULTADO_DIVERGENTE");
   }
   return {
     ok: true,
@@ -534,13 +578,15 @@ async function obterCalculoShopeeApi({ clienteSlugRaw, clienteContaIdRaw, period
     appUsado: APP,
     conta: ctx.conta,
     origem: "calculo_salvo",
-    calculo: { id: calculo.id, criadoEm: calculo.criadoEm, versaoCalculo: calculo.versaoCalculo, ajustes: calculo.ajustes },
+    ...(outraVisao
+      ? { calculoOrigemId: calculo.id }
+      : { calculo: { id: calculo.id, criadoEm: calculo.criadoEm, versaoCalculo: calculo.versaoCalculo, ajustes: calculo.ajustes } }),
     extracao: lida.meta,
     costsSource: custos.costMap ? "base" : null,
     costsBase: calculo.base,
     ...resultado,
     resultadoSha256: sha,
-    excelFileName: nomeExcel(ctx),
+    excelFileName: nomeExcel(ctx, resultado),
     excelBase64: incluirExcel ? excelBase64(resultado, ctx, lida.snapshot) : null,
   };
 }

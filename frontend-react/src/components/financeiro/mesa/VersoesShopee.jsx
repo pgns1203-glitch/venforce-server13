@@ -78,6 +78,7 @@ export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoN
 const TOTAIS = [
   ["faturamentoBrutoComercial", "Faturamento bruto comercial", brl],
   ["receitaConcluida", "Receita concluída", brl],
+  ["receitaVendasValidas", "Receita das vendas válidas", brl],
   ["lc", "Lucro de contribuição", brl],
   ["mc", "Margem de contribuição", fracao],
   ["resultadoFinal", "Resultado final", brl],
@@ -316,6 +317,7 @@ export function PainelVersoesShopee({
                 <div className="vf-fin-versoes__corpo">
                   <div>
                     <strong>{quem(v.criadoPor)}</strong> · {formatarDataHora(v.criadoEm)}
+                    {v.resumo?.visaoFinanceira && <span className="vf-status is-info"> Vendas válidas (projetado)</span>}
                     {v.vigente ? <span className="vf-status is-success"> vigente</span> : null}
                     {aberta ? <span className="vf-status is-info"> aberta</span> : null}
                   </div>

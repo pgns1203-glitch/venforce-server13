@@ -117,6 +117,7 @@ function resumoDe(resultado, parametros) {
   const adicionais = parametros.despesasAdicionais || 0;
   const resultadoFinal = s.finalResult === null || s.finalResult === undefined ? null : round2(s.finalResult - adicionais);
   return {
+    ...(s.visaoFinanceira ? { visaoFinanceira: s.visaoFinanceira } : {}),
     receita: s.grossRevenueTotal,
     receitaComCusto: s.revenueWithCost,
     receitaSemCusto: s.revenueWithoutCost,
@@ -134,7 +135,7 @@ function resumoDe(resultado, parametros) {
     margemFinal: resultadoFinal === null || !s.revenueWithCost ? null : round2((resultadoFinal / s.revenueWithCost) * 10000) / 10000,
     cobertura: s.calculatedCoveragePercent,
     statusResultado: s.statusResultado,
-    pedidos: s.ordersTotalCount,
+    pedidos: s.shopee?.vendasValidas?.pedidos ?? s.ordersTotalCount,
   };
 }
 
@@ -184,7 +185,10 @@ function simularCenario({ snapshot, calculo, parametros: parametrosRaw }) {
         taxPercent = aliqPadrao ?? 0;
         semBaseComPadrao += 1;
       }
-      return { ...(row || {}), cost: ind.custo, taxPercent };
+      return {
+        ...(row || {}), cost: ind.custo, taxPercent,
+        taxPercentKnown: ind.imposto !== undefined || parametros.aliquotaImposto !== undefined || (row ? row.taxPercentKnown : aliqPadrao !== null),
+      };
     }
     if (!row) return row;
     if (fator === null && parametros.aliquotaImposto === undefined) return row;
@@ -192,6 +196,7 @@ function simularCenario({ snapshot, calculo, parametros: parametrosRaw }) {
       ...row,
       cost: fator !== null && row.cost > 0 ? round2(row.cost * fator) : row.cost,
       taxPercent: parametros.aliquotaImposto !== undefined ? parametros.aliquotaImposto : row.taxPercent,
+      taxPercentKnown: parametros.aliquotaImposto !== undefined || row.taxPercentKnown,
     };
   };
 
@@ -219,6 +224,7 @@ function simularCenario({ snapshot, calculo, parametros: parametrosRaw }) {
   return {
     versaoSimulador: VERSAO_SIMULADOR,
     metodologia: VERSAO_CALCULO,
+    ...(resultado.summary.visaoFinanceira ? { visaoFinanceira: resultado.summary.visaoFinanceira } : {}),
     parametros,
     premissas,
     referencia: { resumo: resumoDe(referencia, {}), produtos: produtosDe(referencia) },

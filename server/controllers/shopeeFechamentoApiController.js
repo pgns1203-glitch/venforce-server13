@@ -102,6 +102,7 @@ async function salvar(req, res) {
       ajustesRaw: body,
       substituir: body.substituir === true,
       confirmarSubstituicaoLegado: body.confirmarSubstituicaoLegado === true,
+      calculoOrigemIdRaw: body.calculoOrigemId,
       restaurarCalculoIdRaw: body.restaurarCalculoId ?? null,
       userId: req.user && req.user.id,
     });
@@ -124,6 +125,8 @@ async function calculo(req, res) {
       clienteContaIdRaw: q.conta,
       periodoRaw: q.periodo,
       calculoIdRaw: req.params.calculoId,
+      visaoFinanceiraRaw: q.visaoFinanceira,
+      resultadoSha256EsperadoRaw: q.resultadoSha256Esperado,
       incluirExcel: formato === "xlsx" || q.excel === "1",
     });
     res.set("Cache-Control", "no-store");

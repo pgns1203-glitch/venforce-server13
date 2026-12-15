@@ -27,6 +27,7 @@ import {
   resumoEstados,
   valorDoPedido,
   ehMetodologia20,
+  visaoDoResumoShopee,
 } from "../../../utils/financeiro/composicaoShopee.js";
 
 const POR_PAGINA = 15;
@@ -83,7 +84,7 @@ function Estados({ chave, pedidos }) {
 
 function TabelaRegras({ tipoRegra, processamento, pedidos }) {
   const regras = useMemo(() => analisarRegras(tipoRegra, processamento?.ruleRows, pedidos), [tipoRegra, processamento, pedidos]);
-  if (!regras.length) return <p className="vf-field__hint">A Shopee não detalhou regras deste tipo nas vendas concluídas.</p>;
+  if (!regras.length) return <p className="vf-field__hint">A Shopee não detalhou regras deste tipo nos pedidos desta visão.</p>;
   return (
     <table className="vf-table vf-table--compact" data-testid="composicao-regras">
       <thead>
@@ -218,8 +219,7 @@ function TabelaProdutos({ chave, processamento }) {
 
 function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas }) {
   const s = processamento?.summary || {};
-  const c = s.shopee?.concluidas || {};
-  const k = s.shopee?.composicaoConcluidas || {};
+  const { resultado: c, composicao: k, vendas } = visaoDoResumoShopee(s);
   const def = COMPONENTES_SHOPEE[chave];
   const total = degrau?.valor ?? null;
   const comValor = pedidos.filter((p) => {
@@ -292,7 +292,7 @@ function ComposicaoDoComponente({ chave, degrau, processamento, pedidos, linhas 
       {chave === "comissao" && (
         <p className="vf-field__hint">A comissão vem da cobrança de cada pedido: quando varia no mesmo preço, nenhum percentual único a representa.</p>
       )}
-      {["freteReal", "freteComprador", "freteRebate", "freteReverso", "protecaoFrete"].includes(chave) && <DetalheFrete k={k} />}
+      {["freteReal", "freteComprador", "freteRebate", "freteReverso", "protecaoFrete"].includes(chave) && <DetalheFrete k={k} vendas={vendas} />}
       {(chave === "residuo" || chave === "repasse") && <ComponentesDoRepasse k={k} pedidos={pedidos} linhas={linhas} />}
       {["cmv", "imposto", "lc", "receitaAntes", "receitaApos"].includes(chave) && (
         <>
@@ -335,7 +335,7 @@ function ImpostoPorAliquota({ processamento }) {
 // saldo que fica para o vendedor. Proteção de frete e frete reverso são
 // cobranças à parte (não custo do transporte da venda). Só exibe o que o
 // escrow devolveu — nada é estimado aqui.
-export function DetalheFrete({ k }) {
+export function DetalheFrete({ k, vendas = "vendas concluídas" }) {
   const transporte = Math.abs(num(k.freteReal));
   const comprador = num(k.freteComprador);
   const subsidio = num(k.freteRebateShopee);
@@ -345,7 +345,7 @@ export function DetalheFrete({ k }) {
   const confere = conferencia !== null && Math.abs(conferencia - saldo) < 0.02;
   return (
     <>
-      <h4 className="vf-fin-composicao__secao">Frete das vendas concluídas</h4>
+      <h4 className="vf-fin-composicao__secao">Frete das {vendas}</h4>
       <table className="vf-table vf-table--compact" data-testid="composicao-frete">
         <tbody>
           <tr><th scope="row">Custo do transporte <span className="vf-field__hint">frete real cobrado pela transportadora</span></th><td className="vf-num">{moeda(vazio(k.freteReal) ? null : -transporte)}</td></tr>
@@ -510,7 +510,7 @@ function PedidosDoComponente({ chave, pedidos, linhas }) {
 function OrigemECobertura({ chave, processamento, salvoEm }) {
   const def = COMPONENTES_SHOPEE[chave];
   const s = processamento?.summary || {};
-  const c = s.shopee?.concluidas || {};
+  const { resultado: c, vendas, projetado } = visaoDoResumoShopee(s);
   const cob = s.cobertura || {};
   const ext = processamento?.extracao || null;
   const base = processamento?.costsBase || null;
@@ -536,8 +536,8 @@ function OrigemECobertura({ chave, processamento, salvoEm }) {
         {def.familia === "despesa" || def.familia === "final"
           ? vazio(s[def.resumo]) ? "Não informado — não descontado." : "Informado."
           : def.familia === "custo" || def.familia === "lc"
-            ? `${(c.coberturaCustosPercent ?? 0).toLocaleString("pt-BR")}% da receita concluída com custo${num(c.receitaSemCusto) > 0 ? ` · ${moeda(c.receitaSemCusto)} sem custo` : ""}`
-            : `${c.pedidosLiquidados ?? 0} de ${c.pedidos ?? 0} vendas concluídas com repasse liberado · ${c.pedidosPrevistos ?? 0} previstas · ${c.pedidosSemRepasse ?? 0} sem repasse · extração: ${cob.comEscrow ?? "—"} de ${cob.pedidosListados ?? "—"} pedidos com financeiro`}
+            ? `${(c.coberturaCustosPercent ?? 0).toLocaleString("pt-BR")}% da receita ${projetado ? "apurada das vendas válidas" : "concluída"} com custo${num(c.receitaSemCusto) > 0 ? ` · ${moeda(c.receitaSemCusto)} sem custo` : ""}`
+            : `${c.pedidosLiquidados ?? 0} de ${c.pedidos ?? 0} ${vendas} com repasse liberado · ${c.pedidosPrevistos ?? 0} previstas · ${c.pedidosSemRepasse ?? 0} sem repasse · extração: ${cob.comEscrow ?? "—"} de ${cob.pedidosListados ?? "—"} pedidos com financeiro`}
       </dd>
       <dt>Pendências e divergências</dt>
       <dd>
@@ -559,6 +559,7 @@ function OrigemECobertura({ chave, processamento, salvoEm }) {
 }
 
 export function PainelComposicaoShopee({ chave, degrau, processamento, periodoLabel, salvoEm = null, onClose }) {
+  const { vendas, receita, projetado } = visaoDoResumoShopee(processamento?.summary);
   const def = COMPONENTES_SHOPEE[chave];
   const pedidos = useMemo(() => pedidosConcluidos(processamento?.orderRows), [processamento]);
   const linhas = useMemo(() => indexarLinhas(processamento?.detailedRows), [processamento]);
@@ -570,16 +571,17 @@ export function PainelComposicaoShopee({ chave, degrau, processamento, periodoLa
     ...(temPedidos ? [{ value: "pedidos", label: "Pedidos", panelId: "vf-fin-composicao-painel" }] : []),
     { value: "origem", label: "Origem e cobertura", panelId: "vf-fin-composicao-painel" },
   ];
+  const titulo = projetado && chave === "receitaAntes" ? receita : def.titulo;
   return (
     <VFDrawer
-      title={def.titulo}
-      subtitle={`${periodoLabel} · vendas concluídas${salvoEm ? ` · fechamento salvo em ${formatarDataHora(salvoEm)}` : ""}`}
+      title={titulo}
+      subtitle={`${periodoLabel} · ${vendas}${salvoEm ? ` · fechamento salvo em ${formatarDataHora(salvoEm)}` : ""}`}
       size="lg"
       className="vf-fin-composicao"
       onClose={onClose}
     >
       <div data-testid="painel-composicao-shopee" data-componente={chave}>
-        <VFTabs ariaLabel={`Seções de ${def.titulo}`} value={aba} onValueChange={(v) => setAba(String(v))} tabs={abas} className="vf-fin-composicao__abas" />
+        <VFTabs ariaLabel={`Seções de ${titulo}`} value={aba} onValueChange={(v) => setAba(String(v))} tabs={abas} className="vf-fin-composicao__abas" />
         <div id="vf-fin-composicao-painel" role="tabpanel" className="vf-fin-composicao__corpo">
           {aba === "composicao" && <ComposicaoDoComponente chave={chave} degrau={degrau} processamento={processamento} pedidos={pedidos} linhas={linhas} />}
           {aba === "pedidos" && temPedidos && <PedidosDoComponente chave={chave} pedidos={pedidos} linhas={linhas} />}

@@ -39,6 +39,15 @@ export function obterStatusFechamentoShopeeApi({ clienteSlug, clienteContaId, pe
   return chamar(`${base(clienteSlug)}/status?${query}`, { signal });
 }
 
+// Ads automático: investimento CONSUMIDO (histórico diário gravado no servidor +
+// coleta incremental). Só competência YYYY-MM. `atualizar` = ↻ (consulta a Shopee
+// de novo, respeitando o intervalo mínimo do servidor).
+export function obterAdsShopeeApi({ clienteSlug, clienteContaId, periodo, atualizar = false }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo) });
+  if (atualizar) query.set("atualizar", "1");
+  return chamar(`${base(clienteSlug)}/ads?${query}`, { signal });
+}
+
 // origem "salva" = extração já gravada (não consulta a Shopee);
 // origem "shopee" = nova extração (consulta a Shopee e grava).
 export function processarFechamentoShopeeApi({ clienteSlug, clienteContaId, periodo, ajustes = {}, origem = "shopee", extracaoId = null }, { signal } = {}) {

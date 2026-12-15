@@ -28,7 +28,7 @@ export function formatarValorCampo(valor) {
 export function origemDoAds(valorCampo, ads) {
   const atual = String(valorCampo ?? "").trim();
   if (!atual) return null;
-  if (ads?.status === "ok" && ads.valorCampo === atual) return "mercado_ads";
+  if (ads?.status === "ok" && ads.valorCampo === atual) return ads.origemApi || "mercado_ads";
   return "manual";
 }
 

@@ -183,3 +183,30 @@ export function consultarCustosShopeeApi({ clienteSlug, clienteContaId, periodo,
 export function aplicarCustosShopeeApi({ clienteSlug, clienteContaId, periodo, itens }, { signal } = {}) {
   return chamar(`${base(clienteSlug)}/custos/aplicar`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, itens } });
 }
+
+// ── Cenários (E3/E6) ─────────────────────────────────────────────────────────
+// Sempre sobre uma versão SALVA (calculoId). O servidor recalcula com o MESMO
+// motor, a extração e a base congeladas; nada grava na versão, na base ou na
+// Shopee. `parametros` vai esparso (só o que foi simulado).
+export function simularCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, parametros = {} }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/cenarios/simular`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros } });
+}
+
+export function salvarCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256 }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/cenarios`, { metodo: "POST", signal, corpo: { clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256 } });
+}
+
+export function listarCenariosShopeeApi({ clienteSlug, clienteContaId, periodo, arquivados = false }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo), ...(arquivados ? { arquivados: "1" } : {}) });
+  return chamar(`${base(clienteSlug)}/cenarios?${query}`, { signal });
+}
+
+export function abrirCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, cenarioId }, { signal } = {}) {
+  const query = new URLSearchParams({ conta: String(clienteContaId), periodo: String(periodo) });
+  return chamar(`${base(clienteSlug)}/cenarios/${encodeURIComponent(cenarioId)}?${query}`, { signal });
+}
+
+// { nome } ou { arquivado: true|false }
+export function atualizarCenarioShopeeApi({ clienteSlug, clienteContaId, periodo, cenarioId, ...mudancas }, { signal } = {}) {
+  return chamar(`${base(clienteSlug)}/cenarios/${encodeURIComponent(cenarioId)}`, { metodo: "PATCH", signal, corpo: { clienteContaId, periodo, ...mudancas } });
+}

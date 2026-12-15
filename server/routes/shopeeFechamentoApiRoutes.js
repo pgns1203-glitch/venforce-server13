@@ -51,6 +51,12 @@ function criarRouter({ env = process.env, autenticar = authMiddleware, carteira 
   // Custos na base oficial vinculada à Conta (mesma base do fechamento).
   router.post("/:cliente/shopee/fechamento-api/custos/consultar", express.json({ limit: "512kb" }), ...guardas, controller.consultarCustos);
   router.post("/:cliente/shopee/fechamento-api/custos/aplicar", express.json({ limit: "256kb" }), ...guardas, controller.aplicarCustos);
+  // Cenários (E3/E6): sobre uma versão salva; nada grava na versão, na base ou na Shopee.
+  router.post("/:cliente/shopee/fechamento-api/cenarios/simular", express.json({ limit: "512kb" }), ...guardas, controller.simularCenario);
+  router.get("/:cliente/shopee/fechamento-api/cenarios", ...guardas, controller.listarCenarios);
+  router.post("/:cliente/shopee/fechamento-api/cenarios", express.json({ limit: "512kb" }), ...guardas, controller.salvarCenario);
+  router.get("/:cliente/shopee/fechamento-api/cenarios/:cenarioId", ...guardas, controller.abrirCenario);
+  router.patch("/:cliente/shopee/fechamento-api/cenarios/:cenarioId", express.json({ limit: "16kb" }), ...guardas, controller.atualizarCenario);
   router.post("/:cliente/shopee/fechamento-api", express.json({ limit: "64kb" }), ...guardas, controller.gerar);
   return router;
 }

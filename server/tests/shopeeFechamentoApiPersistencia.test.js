@@ -303,19 +303,16 @@ async function testarVersoes() {
   eq("após restaurar, a v1 é a vigente", (await svc.listarVersoesShopeeApi(P, deps)).versoes.map((v) => v.vigente), [false, false, true]);
   await rejeita("restaurar versão inexistente → 404", () => svc.salvarFechamentoShopeeApi({ ...P, restaurarCalculoIdRaw: 99, resultadoSha256Raw: ab1.resultadoSha256, substituir: true }, deps), "CALCULO_NAO_ENCONTRADO");
 
-  // Rascunho LEGADO (planilha) sem link: substituir exige confirmação explícita
+  // Rascunho LEGADO (planilha) sem link: desde a E6 substituir não pede
+  // confirmação (o serviço de entregas guarda a versão anterior como revisão)
   const leg = montarDeps();
   leg.estado.entregas.push({ id: 900, cliente_conta_id: 7, periodo: "2026-11", tipo: "fechamento_mensal", status: "rascunho", publicado: false, payload_json: { metadados: { fonteVendas: "planilha" }, summary: { finalResult: 1 } } });
   const rl = await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee", ajustesRaw: AJ }, leg.deps);
   const bodyLeg = { ...P, extracaoIdRaw: rl.extracao.id, ajustesRaw: AJ, resultadoSha256Raw: rl.resultadoSha256 };
   const dup = await svc.salvarFechamentoShopeeApi(bodyLeg, leg.deps).catch((e) => e);
   eq("duplicidade com legado avisa que é legado", [dup.code, dup.payload.legado, dup.payload.entregaId], ["ENTREGA_JA_EXISTE", true, 900]);
-  const calculosAntes = leg.deps.repo.calculos.length;
-  const semConf = await svc.salvarFechamentoShopeeApi({ ...bodyLeg, substituir: true }, leg.deps).catch((e) => e);
-  eq("substituir legado sem confirmação → 409 e nada é gravado", [semConf.code, semConf.statusCode, semConf.payload.entregaId, leg.estado.entregas[0].payload_json.metadados.fonteVendas], ["SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO", 409, 900, "planilha"]);
-  eq("recusa do legado não gravou cálculo novo", leg.deps.repo.calculos.length, calculosAntes);
-  await svc.salvarFechamentoShopeeApi({ ...bodyLeg, substituir: true, confirmarSubstituicaoLegado: true }, leg.deps);
-  eq("com confirmação substitui e registra o legado", [leg.estado.entregas[0].payload_json.metadados.fonteVendas, leg.estado.entregas[0].payload_json.metadados.shopeeApi.substituiu.legado], ["api-shopee", true]);
+  await svc.salvarFechamentoShopeeApi({ ...bodyLeg, substituir: true }, leg.deps);
+  eq("substituir legado sem confirmação: substitui e registra que era legado", [leg.estado.entregas[0].payload_json.metadados.fonteVendas, leg.estado.entregas[0].payload_json.metadados.shopeeApi.substituiu.legado, leg.estado.entregas[0].payload_json.metadados.shopeeApi.substituiu.entregaId], ["api-shopee", true, 900]);
 }
 
 function chamar(server, metodo, url, user) {
@@ -333,7 +330,8 @@ function chamar(server, metodo, url, user) {
 
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
-  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk };
+  const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk,
+    simularCenario: respostaOk, salvarCenario: respostaOk, listarCenarios: respostaOk, abrirCenario: respostaOk, atualizarCenario: respostaOk };
   const autenticar = (req, res, next) => {
     const raw = req.headers["x-user"];
     if (!raw) return res.status(401).json({ ok: false });
@@ -359,6 +357,11 @@ async function testarRotas() {
     ["GET", "/financeiro/cli/shopee/fechamento-api/versoes/comparar?conta=7&periodo=2026-11&de=1&para=2"],
     ["POST", "/financeiro/cli/shopee/fechamento-api/custos/consultar"],
     ["POST", "/financeiro/cli/shopee/fechamento-api/custos/aplicar"],
+    ["POST", "/financeiro/cli/shopee/fechamento-api/cenarios/simular"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/cenarios?conta=7&periodo=2026-11"],
+    ["POST", "/financeiro/cli/shopee/fechamento-api/cenarios"],
+    ["GET", "/financeiro/cli/shopee/fechamento-api/cenarios/1?conta=7&periodo=2026-11"],
+    ["PATCH", "/financeiro/cli/shopee/fechamento-api/cenarios/1"],
   ];
 
   const desligado = await montar({});
@@ -417,10 +420,13 @@ async function testarRotas() {
   const layer = real.stack.find((l) => l.route && l.route.path === "/:cliente/shopee/fechamento-api/salvar");
   const nomes = layer.route.stack.map((s) => s.name);
   eq("rota real: ordem das guardas", nomes, ["jsonParser", "authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", "salvar"]);
-  for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/custos/consultar", "consultarCustos"], ["/:cliente/shopee/fechamento-api/custos/aplicar", "aplicarCustos"]]) {
+  for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/custos/consultar", "consultarCustos"], ["/:cliente/shopee/fechamento-api/custos/aplicar", "aplicarCustos"], ["/:cliente/shopee/fechamento-api/cenarios/simular", "simularCenario"]]) {
     const l = real.stack.find((x) => x.route && x.route.path === rota);
     eq(`rota real ${handler}: só POST, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["post"], ["jsonParser", "authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);
   }
+  const lc = real.stack.filter((x) => x.route && x.route.path === "/:cliente/shopee/fechamento-api/cenarios/:cenarioId");
+  eq("rota real cenários/:id: GET e PATCH com as mesmas guardas", lc.map((l) => [Object.keys(l.route.methods)[0], l.route.stack.map((x) => x.name).filter((n) => n !== "jsonParser")]),
+    [["get", ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", "abrirCenario"]], ["patch", ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", "atualizarCenario"]]]);
   for (const [rota, handler] of [["/:cliente/shopee/fechamento-api/versoes", "versoes"], ["/:cliente/shopee/fechamento-api/versoes/comparar", "compararVersoes"]]) {
     const l = real.stack.find((x) => x.route && x.route.path === rota);
     eq(`rota real ${handler}: só GET, mesmas guardas`, [Object.keys(l.route.methods), l.route.stack.map((x) => x.name)], [["get"], ["authMiddleware", "acessoFechamentoShopeeApi", "requireAutomacoesAccess", "carteiraClienteGuard", handler]]);

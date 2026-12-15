@@ -580,3 +580,23 @@
 }
 .vf-fin-custos .vf-fin-composicao__produto { display: block; max-width: 300px; }
 .vf-fin-custos .vf-fin-versoes__meta { display: block; }
+
+/* Simulador de cenários Shopee (E3) */
+.vf-fin-simulador__campos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--vf-sp-3, 12px);
+  margin: var(--vf-sp-3, 12px) 0;
+}
+.vf-fin-simulador__campos .vf-field { display: flex; flex-direction: column; gap: 4px; }
+.vf-fin-simulador__inline { display: flex; gap: var(--vf-sp-2, 8px); align-items: center; flex-wrap: wrap; }
+.vf-fin-simulador__inline .vf-input { width: 90px; }
+.vf-fin-simulador__salvar { display: flex; gap: var(--vf-sp-2, 8px); align-items: center; flex-wrap: wrap; margin: var(--vf-sp-3, 12px) 0; }
+.vf-fin-simulador__salvar .vf-input { flex: 1; min-width: 220px; }
+.vf-fin-simulador__premissas { margin: var(--vf-sp-2, 8px) 0; padding-left: 18px; color: var(--vf-text-secondary, #666); font-size: 0.8125rem; }
+.vf-fin-simulador section.is-desatualizado table { opacity: 0.6; }
+.vf-fin-simulador tr.is-destaque th,
+.vf-fin-simulador tr.is-destaque td { font-weight: 600; }
+.vf-fin-simulador tr.is-arquivado { opacity: 0.65; }
+.vf-fin-simulador td.is-positivo { color: var(--vf-success, #1a7f37); }
+.vf-fin-simulador td.is-negativo { color: var(--vf-danger, #c62828); }

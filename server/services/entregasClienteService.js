@@ -293,6 +293,7 @@ async function criarEntrega({ userId, body }) {
       return atualizarEntrega({
         idRaw: existente.id,
         body: { ...body, substituir: undefined },
+        userId,
       });
     }
   }
@@ -469,7 +470,7 @@ async function buscarEntregaPorId({ idRaw }) {
   return { ok: true, entrega: r.rows[0] };
 }
 
-async function atualizarEntrega({ idRaw, body }) {
+async function atualizarEntrega({ idRaw, body, userId = null }) {
   const id = parseInt(idRaw, 10);
   if (!Number.isFinite(id) || id <= 0) {
     throw criarErroHttp(400, { ok: false, erro: "id inválido." });
@@ -489,6 +490,9 @@ async function atualizarEntrega({ idRaw, body }) {
   // aceito. status e expires_at sao operacionais e seguem editaveis.
   const comLink = !!atual.rows[0].token_publico;
   const camposHistoricosAlterados = [];
+  // E6: o conteúdo de um rascunho só é substituído DEPOIS de copiado para
+  // entregas_cliente_revisoes (mesmo comando SQL, abaixo).
+  let substituiConteudo = false;
 
   if (Object.prototype.hasOwnProperty.call(body || {}, "tipo")) {
     const tipo = validarTipo(body.tipo);
@@ -521,9 +525,11 @@ async function atualizarEntrega({ idRaw, body }) {
       throw criarErroHttp(400, { ok: false, erro: "payload_json inválido." });
     }
     // JSON round-trip: o que o cliente mandou, como o banco (jsonb) devolveria.
-    if (comLink && !isDeepStrictEqual(JSON.parse(JSON.stringify(payload)), atual.rows[0].payload_json)) {
+    const mudouConteudo = !isDeepStrictEqual(JSON.parse(JSON.stringify(payload)), atual.rows[0].payload_json);
+    if (comLink && mudouConteudo) {
       camposHistoricosAlterados.push("payload_json");
     }
+    substituiConteudo = mudouConteudo;
     params.push(payload);
     patches.push(`payload_json = $${params.length}`);
   }
@@ -627,12 +633,99 @@ async function atualizarEntrega({ idRaw, body }) {
   patches.push(`updated_at = NOW()`);
 
   params.push(id);
-  const r = await pool.query(
-    `UPDATE entregas_cliente SET ${patches.join(", ")} WHERE id = $${params.length} RETURNING *`,
-    params
-  );
+  const update = `UPDATE entregas_cliente SET ${patches.join(", ")} WHERE id = $${params.length} RETURNING *`;
+  if (!substituiConteudo) {
+    const r = await pool.query(update, params);
+    return { ok: true, entrega: r.rows[0] };
+  }
 
+  // A linha ANTERIOR inteira vira revisão no MESMO comando que a substitui:
+  // os dois sub-comandos veem o mesmo snapshot (o SELECT lê o conteúdo
+  // antigo) e são atômicos — não existe substituição sem revisão.
+  params.push(userId == null ? null : Number(userId));
+  const idParam = `$${params.length - 1}`;
+  const sql = `WITH revisao AS (
+      INSERT INTO entregas_cliente_revisoes
+        (entrega_id, revisao, motivo, tipo, titulo, periodo, status, publicado, cliente_conta_id,
+         payload_json, entrega_atualizada_em, substituida_por)
+      SELECT e.id,
+             COALESCE((SELECT MAX(r.revisao) FROM entregas_cliente_revisoes r WHERE r.entrega_id = e.id), 0) + 1,
+             'substituicao', e.tipo, e.titulo, e.periodo, e.status, e.publicado, e.cliente_conta_id,
+             e.payload_json, e.updated_at, $${params.length}
+        FROM entregas_cliente e
+       WHERE e.id = ${idParam}
+      RETURNING id
+    )
+    ${update}`;
+  let r;
+  try {
+    r = await pool.query(sql, params);
+  } catch (err) {
+    // Tabela ainda não criada (boot falhou nessa etapa): cria e tenta uma vez.
+    if (err?.code !== "42P01") throw err;
+    await require("./schema/schemaEnsure").ensureFinanceiroCenariosRevisoesSchema();
+    r = await pool.query(sql, params);
+  }
   return { ok: true, entrega: r.rows[0] };
+}
+
+// Histórico de uma entrega: as versões substituídas, da mais nova para a mais
+// antiga. Sem o payload (pode ser grande) — `lerRevisaoEntrega` traz um.
+async function listarRevisoesEntrega({ idRaw }) {
+  const id = parseInt(idRaw, 10);
+  if (!Number.isFinite(id) || id <= 0) throw criarErroHttp(400, { ok: false, erro: "id inválido." });
+  const r = await pool.query(
+    `SELECT r.id, r.revisao, r.motivo, r.status, r.publicado, r.periodo, r.cliente_conta_id,
+            r.entrega_atualizada_em, r.criado_em, r.substituida_por, u.nome AS substituida_por_nome,
+            r.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas,
+            r.payload_json->'metadados'->>'versaoCalculo' AS versao_calculo,
+            r.payload_json->'metadados'->'shopeeApi'->>'calculoId' AS calculo_id
+       FROM entregas_cliente_revisoes r
+       LEFT JOIN users u ON u.id = r.substituida_por
+      WHERE r.entrega_id = $1
+      ORDER BY r.revisao DESC`,
+    [id]
+  ).catch((err) => {
+    if (err?.code === "42P01") return { rows: [] };
+    throw err;
+  });
+  return {
+    ok: true,
+    revisoes: r.rows.map((x) => ({
+      id: Number(x.id),
+      revisao: Number(x.revisao),
+      motivo: x.motivo,
+      status: x.status,
+      publicado: !!x.publicado,
+      periodo: x.periodo,
+      clienteContaId: x.cliente_conta_id == null ? null : Number(x.cliente_conta_id),
+      conteudoDe: x.entrega_atualizada_em,
+      substituidaEm: x.criado_em,
+      substituidaPor: x.substituida_por == null ? null : { id: Number(x.substituida_por), nome: x.substituida_por_nome || null },
+      fonteVendas: x.fonte_vendas || null,
+      versaoCalculo: x.versao_calculo || null,
+      calculoId: x.calculo_id != null && /^\d+$/.test(String(x.calculo_id)) ? Number(x.calculo_id) : null,
+    })),
+  };
+}
+
+async function lerRevisaoEntrega({ idRaw, revisaoRaw }) {
+  const id = parseInt(idRaw, 10);
+  const revisao = parseInt(revisaoRaw, 10);
+  if (!Number.isFinite(id) || id <= 0 || !Number.isFinite(revisao) || revisao <= 0) {
+    throw criarErroHttp(400, { ok: false, erro: "id ou revisão inválidos." });
+  }
+  const r = await pool.query(
+    `SELECT id, entrega_id, revisao, motivo, tipo, titulo, periodo, status, publicado, cliente_conta_id,
+            payload_json, entrega_atualizada_em, criado_em
+       FROM entregas_cliente_revisoes WHERE entrega_id = $1 AND revisao = $2`,
+    [id, revisao]
+  ).catch((err) => {
+    if (err?.code === "42P01") return { rows: [] };
+    throw err;
+  });
+  if (!r.rows.length) throw criarErroHttp(404, { ok: false, erro: "Revisão não encontrada." });
+  return { ok: true, revisao: r.rows[0] };
 }
 
 function publicacaoShopeeApiLiberada(env = process.env) {
@@ -742,6 +835,8 @@ module.exports = {
   listarEntregas,
   buscarEntregaPorId,
   atualizarEntrega,
+  listarRevisoesEntrega,
+  lerRevisaoEntrega,
   publicarEntrega,
   despublicarEntrega,
   excluirEntrega,

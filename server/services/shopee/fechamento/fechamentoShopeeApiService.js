@@ -390,19 +390,13 @@ async function salvarFechamentoShopeeApi(
     throw criarErro(409, "O resultado mudou desde o processamento (base de custos ou ajustes diferentes). Processe de novo antes de salvar.", "RESULTADO_DIVERGENTE");
   }
 
-  // Quem ocupa a competência hoje. Rascunho LEGADO (planilha) sem link é
-  // atualizado no lugar pelo serviço de entregas: o conteúdo antigo se perde.
-  // Só com confirmação explícita, até existir histórico para ele.
+  // Quem ocupa a competência hoje (rastro da substituição). Rascunho LEGADO
+  // (planilha) não precisa mais de confirmação: desde a E6 o serviço de
+  // entregas copia o conteúdo anterior para entregas_cliente_revisoes no
+  // mesmo comando que o substitui. `confirmarSubstituicaoLegado` é aceito e
+  // ignorado (telas antigas em cache).
+  void confirmarSubstituicaoLegado;
   const atual = await deps.repo.entregaDaCompetencia(deps.db, { clienteId: ctx.cliente.id, clienteContaId: ctx.conta.id, periodo: ctx.competencia });
-  if (substituir === true && atual && atual.legado && !atual.temToken && confirmarSubstituicaoLegado !== true) {
-    const err = criarErro(
-      409,
-      "O fechamento salvo desta competência é um rascunho legado (planilha) sem histórico: substituir apaga o conteúdo dele. Confirme a substituição para continuar.",
-      "SUBSTITUICAO_LEGADO_SEM_CONFIRMACAO"
-    );
-    err.payload = { ok: false, code: err.code, erro: err.message, entregaId: atual.id, publicado: atual.publicado, entregaAtual: atual };
-    throw err;
-  }
 
   const s = resultado.summary;
   const calculo = calculoRestaurado

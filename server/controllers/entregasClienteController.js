@@ -3,6 +3,8 @@ const {
   listarEntregas,
   buscarEntregaPorId,
   atualizarEntrega,
+  listarRevisoesEntrega,
+  lerRevisaoEntrega,
   publicarEntrega,
   despublicarEntrega,
   excluirEntrega,
@@ -120,8 +122,29 @@ async function atualizarEntregaController(req, res) {
     if (novoRef !== undefined && novoRef !== null && novoRef !== "") {
       await assertClienteNaCarteira(req.user || {}, novoRef);
     }
-    const resultado = await atualizarEntrega({ idRaw: req.params.id, body: req.body });
+    const resultado = await atualizarEntrega({ idRaw: req.params.id, body: req.body, userId: req.user?.id ?? null });
     return res.json({ ok: true, entrega: resultado.entrega });
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// E6: histórico das versões substituídas de um rascunho (mesma autorização da leitura).
+async function listarRevisoesEntregaController(req, res) {
+  try {
+    await autorizarPorEntrega(req, req.params.id);
+    const resultado = await listarRevisoesEntrega({ idRaw: req.params.id });
+    return res.json(resultado);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+async function lerRevisaoEntregaController(req, res) {
+  try {
+    await autorizarPorEntrega(req, req.params.id);
+    const resultado = await lerRevisaoEntrega({ idRaw: req.params.id, revisaoRaw: req.params.revisao });
+    return res.json(resultado);
   } catch (err) {
     return responderErro(res, err);
   }
@@ -172,6 +195,8 @@ module.exports = {
   listarEntregasController,
   buscarEntregaPorIdController,
   atualizarEntregaController,
+  listarRevisoesEntregaController,
+  lerRevisaoEntregaController,
   publicarEntregaController,
   despublicarEntregaController,
   excluirEntregaController,

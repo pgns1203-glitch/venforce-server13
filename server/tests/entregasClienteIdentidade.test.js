@@ -39,7 +39,15 @@ class MockDb {
     this.nextId = 1;
   }
   async query(sql, params = []) {
-    const q = String(sql).replace(/\s+/g, " ").trim();
+    let q = String(sql).replace(/\s+/g, " ").trim();
+    // E6: substituição do conteúdo copia a linha anterior para as revisões.
+    if (q.startsWith("WITH revisao AS ( INSERT INTO entregas_cliente_revisoes")) {
+      const anterior = this.entregas.find((e) => e.id === Number(params[params.length - 2]));
+      this.revisoes = this.revisoes || [];
+      if (anterior) this.revisoes.push({ entrega_id: anterior.id, payload_json: anterior.payload_json });
+      q = q.slice(q.indexOf(") UPDATE entregas_cliente SET") + 2);
+      params = params.slice(0, -1);
+    }
 
     if (q.startsWith("SELECT id, slug, nome FROM clientes WHERE id = $1")) {
       return { rows: this.clientes.filter((c) => c.id === Number(params[0])) };

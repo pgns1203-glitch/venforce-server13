@@ -56,6 +56,7 @@ import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mes
 import { baixarPlanilhaShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
 import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
 import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
+import { PainelSimuladorShopee } from "./mesa/SimuladorShopee.jsx";
 import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
@@ -122,10 +123,8 @@ export function MesaFechamento({
   onTrabalho,
 }) {
   const f = useFechamentoNativo({ clienteSlug, clienteNome, clienteId, clienteContaId, marketplace, periodo, onSalvo });
-  useEffect(() => setConfirmouLegado(false), [f.duplicidade]);
   const [drawer, setDrawer] = useState(null); // preparar | pendencias | detalhes | entrega
   const [confirmando, setConfirmando] = useState(null); // salvar_publicar | publicar
-  const [confirmouLegado, setConfirmouLegado] = useState(false);
   const [apresentacaoAlterada, setApresentacaoAlterada] = useState(false);
   const [pedidoProdutos, setPedidoProdutos] = useState(null);
   const [processadoEm, setProcessadoEm] = useState(null);
@@ -764,7 +763,7 @@ export function MesaFechamento({
         actions={
           restauro.estado === "legado" ? (
             <>
-              <VFButton variant="danger" size="sm" disabled={!restauro.confirmou} onClick={() => restaurarVersao({ confirmarLegado: true })}>
+              <VFButton variant="danger" size="sm" onClick={() => restaurarVersao({ confirmarLegado: true })}>
                 Substituir rascunho legado
               </VFButton>
               <VFButton variant="ghost" size="sm" onClick={() => setRestauro({ estado: "idle", erro: null, legado: null, confirmou: false })}>
@@ -785,11 +784,8 @@ export function MesaFechamento({
       >
         {restauro.estado === "legado" ? (
           <>
-            O fechamento salvo hoje é um rascunho legado (planilha){restauro.legado ? `, de ${rotuloEntregaAtual(restauro.legado)}` : ""}, sem histórico: torná-la vigente apaga esse rascunho.
-            <label className="vf-fin-versoes__confirma">
-              <input type="checkbox" checked={restauro.confirmou} onChange={(e) => setRestauro((r) => ({ ...r, confirmou: e.target.checked }))} /> Entendo que o rascunho legado será
-              substituído e não poderá ser recuperado.
-            </label>
+            O fechamento salvo hoje é um rascunho legado (planilha){restauro.legado ? `, de ${rotuloEntregaAtual(restauro.legado)}` : ""}. Torná-la vigente substitui esse
+            rascunho; o conteúdo dele fica guardado no histórico de revisões da entrega.
           </>
         ) : (
           <>
@@ -800,6 +796,9 @@ export function MesaFechamento({
         )}
       </VFBanner>
     ) : null;
+  // Simulador (E3): só sobre uma versão salva — a aberta, ou a recém-salva.
+  const calculoParaSimular = !p ? calculoAbertoId : f.estado === "salvo" ? calculoVigenteId : null;
+  const versaoSimulada = calculoParaSimular ? (versoesShopee.dados?.versoes || []).find((v) => v.id === calculoParaSimular) || null : null;
   // Custos na base oficial: a partir do resultado Shopee em tela (produtos vendidos).
   const custosDisponiveis = shopeeApi && !!pv?.detailedRows?.length && !!f.statusShopee.base?.vinculada;
   // (sem hook: este trecho vem depois de retornos antecipados da mesa)
@@ -815,6 +814,17 @@ export function MesaFechamento({
         {custosDisponiveis ? (
           <VFButton size="sm" variant="ghost" onClick={() => setDrawer("custos")}>
             Custos{semCustoShopee ? ` · ${semCustoShopee} sem custo` : ""}
+          </VFButton>
+        ) : null}
+        {pv ? (
+          <VFButton
+            size="sm"
+            variant="ghost"
+            disabled={!calculoParaSimular}
+            title={calculoParaSimular ? "Simular sobre esta versão (não altera o fechamento, a base nem a Shopee)" : "Salve o fechamento para simular sobre a versão"}
+            onClick={() => setDrawer("simular")}
+          >
+            Simular
           </VFButton>
         ) : null}
       </BarraVersaoShopee>
@@ -993,7 +1003,7 @@ export function MesaFechamento({
               title={`${periodoLabel} tem um rascunho legado (planilha) salvo para esta operação`}
               actions={
                 <>
-                  <VFButton variant="danger" size="sm" disabled={salvando || !confirmouLegado} onClick={f.substituirLegado}>
+                  <VFButton variant="danger" size="sm" disabled={salvando} onClick={f.substituirLegado}>
                     {salvando ? "Substituindo…" : "Substituir rascunho legado"}
                   </VFButton>
                   <VFButton variant="ghost" size="sm" onClick={f.resetar}>
@@ -1003,10 +1013,8 @@ export function MesaFechamento({
               }
             >
               {f.duplicidade.entregaAtual ? `Criado por ${rotuloEntregaAtual(f.duplicidade.entregaAtual)}. ` : ""}
-              Esse rascunho não tem histórico: salvar a nova versão substitui o conteúdo dele, que não poderá ser recuperado. As versões salvas pela API continuam no histórico.
-              <label className="vf-fin-versoes__confirma">
-                <input type="checkbox" checked={confirmouLegado} onChange={(e) => setConfirmouLegado(e.target.checked)} /> Entendo que o rascunho legado será substituído.
-              </label>
+              Salvar a nova versão substitui o conteúdo desse rascunho; o conteúdo atual fica guardado no histórico de revisões da entrega. As versões salvas pela API
+              continuam no histórico.
             </VFBanner>
           )}
           {f.duplicidade && !f.duplicidade.legado && (
@@ -1245,6 +1253,17 @@ export function MesaFechamento({
             setVersaoVista(null);
             f.reprocessarComBaseAtual();
           }}
+          onClose={fecharDrawer}
+        />
+      )}
+
+      {drawer === "simular" && calculoParaSimular && (
+        <PainelSimuladorShopee
+          clienteSlug={clienteSlug}
+          clienteContaId={clienteContaId}
+          periodo={periodo}
+          calculoId={calculoParaSimular}
+          versaoRotulo={versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null}
           onClose={fecharDrawer}
         />
       )}

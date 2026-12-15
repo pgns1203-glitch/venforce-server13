@@ -12,6 +12,7 @@ const {
 } = require("../services/shopee/fechamento/fechamentoShopeeApiService");
 const { consultarCustosShopee, aplicarCustosShopee } = require("../services/shopee/fechamento/custosFechamentoShopeeService");
 const { extrairIp, dadosUsuarioDeReq } = require("../services/activityLogService");
+const cenarios = require("../services/shopee/fechamento/cenariosShopeeService");
 
 function responderErro(res, err) {
   const status = Number.isFinite(Number(err && err.statusCode)) && Number(err.statusCode) >= 400 ? Number(err.statusCode) : 500;
@@ -197,4 +198,72 @@ async function aplicarCustos(req, res) {
   }
 }
 
-module.exports = { status, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos };
+// ── Cenários (E3/E6) ─────────────────────────────────────────────────────────
+// POST .../cenarios/simular { clienteContaId, periodo, calculoId, parametros } — não grava nada
+async function simularCenario(req, res) {
+  try {
+    const b = req.body || {};
+    const dados = await cenarios.simularCenarioShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: b.clienteContaId, periodoRaw: b.periodo, calculoIdRaw: b.calculoId, parametros: b.parametros });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// POST .../cenarios { clienteContaId, periodo, calculoId, parametros, nome, resultadoSha256 }
+async function salvarCenario(req, res) {
+  try {
+    const b = req.body || {};
+    const dados = await cenarios.salvarCenarioShopee({
+      clienteSlugRaw: req.params.cliente, clienteContaIdRaw: b.clienteContaId, periodoRaw: b.periodo, calculoIdRaw: b.calculoId,
+      parametros: b.parametros, nomeRaw: b.nome, resultadoSha256Raw: b.resultadoSha256, userId: req.user && req.user.id,
+    });
+    return res.status(201).json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET .../cenarios?conta=&periodo=[&arquivados=1]
+async function listarCenarios(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await cenarios.listarCenariosShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo, incluirArquivados: q.arquivados === "1" });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// GET .../cenarios/:cenarioId?conta=&periodo=
+async function abrirCenario(req, res) {
+  try {
+    const q = req.query || {};
+    const dados = await cenarios.abrirCenarioShopee({ clienteSlugRaw: req.params.cliente, clienteContaIdRaw: q.conta, periodoRaw: q.periodo, cenarioIdRaw: req.params.cenarioId });
+    res.set("Cache-Control", "no-store");
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+// PATCH .../cenarios/:cenarioId { clienteContaId, periodo, nome?, arquivado? }
+async function atualizarCenario(req, res) {
+  try {
+    const b = req.body || {};
+    const dados = await cenarios.atualizarCenarioShopee({
+      clienteSlugRaw: req.params.cliente, clienteContaIdRaw: b.clienteContaId, periodoRaw: b.periodo, cenarioIdRaw: req.params.cenarioId,
+      nomeRaw: b.nome, arquivado: b.arquivado, userId: req.user && req.user.id,
+    });
+    return res.json(dados);
+  } catch (err) {
+    return responderErro(res, err);
+  }
+}
+
+module.exports = {
+  status, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos,
+  simularCenario, salvarCenario, listarCenarios, abrirCenario, atualizarCenario,
+};

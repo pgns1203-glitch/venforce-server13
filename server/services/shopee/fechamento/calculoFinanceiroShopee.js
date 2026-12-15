@@ -227,7 +227,10 @@ function fecharResultado(r) {
   return { ...r, mc: safeRatio(r.lc, r.receitaComCusto), coberturaCustosPercent: cobertura, coberturaCustos: faixaCobertura(cobertura) };
 }
 
-function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodologia = VERSAO_CALCULO }) {
+// `custoDaLinha` (opcional, só o simulador de cenários): recebe a linha e a
+// linha de custo que a base resolveu e devolve a linha de custo a usar
+// ({ cost, taxPercent }) ou null. Ausente, o cálculo é exatamente o oficial.
+function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodologia = VERSAO_CALCULO, custoDaLinha = null }) {
   if (!snapshot || !Array.isArray(snapshot.pedidos)) throw new TypeError("snapshot inválido");
   if (!METODOLOGIAS_SUPORTADAS.includes(metodologia)) {
     const e = new Error(`Metodologia de cálculo não suportada: ${metodologia}.`);
@@ -492,7 +495,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       const lineApos = round2(lineGross - lineCupom);
       const lineNet = netByLine[i];
       const costMatch = resolveShopeeLineCost(costMap, line, null, null);
-      const costRow = costMatch.costRow;
+      const costRow = typeof custoDaLinha === "function" ? custoDaLinha(line, costMatch.costRow) : costMatch.costRow;
       let cmv = null;
       if (costRow && costRow.cost > 0 && line.quantity) cmv = round2(costRow.cost * line.quantity);
       if (costRow && costRow.cost > 0 && !line.quantity) {
@@ -548,7 +551,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         CMV: cmv,
         "Alíquota (%)": aliquota,
         Imposto: calculavel ? tax : null,
-        "Match de custo": costMatch.source,
+        "Match de custo": costRow !== costMatch.costRow ? "simulado" : costMatch.source,
         LC: lc,
         MC: mc === null ? null : round2(mc * 100),
         "Cobertura de custo": cmv !== null ? "com custo" : "sem custo",

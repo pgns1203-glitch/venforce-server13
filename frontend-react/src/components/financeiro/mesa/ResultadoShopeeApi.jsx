@@ -87,18 +87,23 @@ export function degrausShopee(summary) {
   mov("freteComprador", "(+) Frete comprador", num(k.freteComprador));
   mov("freteRebate", "(+) Subsídio frete", num(k.freteRebateShopee));
   mov("freteReal", "(−) Frete real", -Math.abs(num(k.freteReal)));
+  // Cobranças já dentro do repasse, em degrau próprio (antes caíam em "Outros").
+  mov("freteReverso", "(−) Frete reverso", -Math.abs(num(k.freteReverso)));
+  mov("protecaoFrete", "(−) Proteção de frete", -Math.abs(num(k.protecaoFrete)));
+  mov("afiliadosAms", "(−) Afiliados AMS (automático)", -Math.abs(num(k.afiliados)), "já no repasse");
+  mov("recargaAds", "(−) Recarga de Ads no repasse", -Math.abs(num(k.recargaAds)), "já no repasse");
   const mostrados = passos.filter((p) => p.tipo !== "total" && p.chave !== "cupons").reduce((a, p) => a + p.valor, 0);
   const repasse = c.repasse;
   if (!vazio(repasse) && !vazio(c.receitaAposCupons)) {
     const residuo = r2(Number(repasse) - Number(c.receitaAposCupons) - mostrados);
-    mov("residuo", "(±) Outros no repasse", residuo, "afiliados, recarga de Ads, reembolsos, ajustes — clique para ver os pedidos");
+    mov("residuo", "(±) Outros no repasse", residuo, "reembolsos, extravio, ajustes da Shopee — clique para ver os pedidos");
   }
   total("repasse", "Repasse Shopee", repasse, {
     soma: true,
     nota: `liquidado ${formatarValor(c.repasseLiquidado, "moeda")} · previsto ${formatarValor(c.repassePrevisto, "moeda")}`,
   });
   mov("cmv", "(−) CMV", -num(c.cmv));
-  mov("imposto", "(−) Impostos", -num(c.imposto));
+  mov("imposto", "(−) Impostos (estimados)", -num(c.imposto), "alíquota da base × receita");
   total("lc", "Lucro de contribuição", c.lc, { soma: true, nota: `MC ${mc2(c.mc)} sobre a receita com custo` });
   // Versão salva na metodologia 2.0: mostra como foi calculada (com taxa
   // Venforce; despesa vazia = pendente). Fechamentos novos: regra vigente.
@@ -106,7 +111,7 @@ export function degrausShopee(summary) {
   const desp = [
     ["ads", "(−) Ads", s.adsTotal],
     ...(v20 ? [["venforce", "(−) Taxa Venforce", s.venforceTotal]] : []),
-    ["afiliados", "(−) Afiliados", s.affiliatesTotal],
+    ["afiliados", "(−) Afiliados complementares", s.affiliatesTotal],
     ["full", "(−) FULL", s.fullCostTotal],
   ];
   for (const [chave, rotulo, v] of desp) {
@@ -545,7 +550,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
             <span className="vf-fin-mesa-destaque__rotulo">Resultado final · {periodoLabel}</span>
             <span className="vf-fin-mesa-destaque__valor">{formatarValor(s.finalResult, "moeda")}</span>
             <span className="vf-fin-mesa-destaque__apoio">
-              MC final <strong>{mc2(s.finalMarginCalculated)}</strong> · LC {formatarValor(c.lc, "moeda")} − Ads − Venforce − afiliados − FULL
+              MC final <strong>{mc2(s.finalMarginCalculated)}</strong> · LC {formatarValor(c.lc, "moeda")} − Ads{ehMetodologia20(s) ? " − Venforce" : ""} − afiliados complementares − FULL
             </span>
             <span className="vf-fin-mesa-destaque__origem">{origem}</span>
           </div>
@@ -624,14 +629,16 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
               <Linha rotulo="Subsídio de frete Shopee" valor={k.freteRebateShopee} nota="entra no repasse" />
               <Linha rotulo="Frete real (cobrado pela transportadora)" valor={vazio(k.freteReal) ? null : -Math.abs(Number(k.freteReal))} nota="sai do repasse" />
               <Linha
-                rotulo="Efeito do frete no repasse"
+                rotulo="Saldo do frete para o vendedor"
                 valor={vazio(k.freteReal) ? null : r2(num(k.freteComprador) + num(k.freteRebateShopee) - Math.abs(num(k.freteReal)))}
                 forte
                 nota={`comprador + subsídio − frete real. O campo final_shipping_fee da Shopee (${formatarValor(k.freteFinal, "moeda")}) é subsídio − frete real e não inclui o que o comprador pagou.`}
               />
-              <Linha rotulo="Afiliados (AMS)" valor={k.afiliados} nota="já no repasse — não lançar de novo em Afiliados" />
+              <Linha rotulo="Afiliados AMS (automático)" valor={k.afiliados} nota="já no repasse — não lançar de novo em Afiliados complementares" />
+              <Linha rotulo="Proteção de frete" valor={k.protecaoFrete} nota="seguro do envio, cobrado à parte — já no repasse" />
               <Linha rotulo="Recarga de Ads no repasse" valor={k.recargaAds} nota="já no repasse — não lançar de novo em Ads" />
-              <Linha rotulo="Reembolsos · compensações · frete reverso" valor={r2(num(k.devolucaoVendedor) + num(k.compensacaoExtravio) + num(k.freteReverso))} />
+              <Linha rotulo="Frete reverso" valor={k.freteReverso} nota="devoluções — já no repasse" />
+              <Linha rotulo="Reembolsos · compensações" valor={r2(num(k.devolucaoVendedor) + num(k.compensacaoExtravio))} />
               <Linha rotulo="Repasse liquidado" valor={c.repasseLiquidado} nota={`${c.pedidosLiquidados ?? 0} pedidos · payout liberado`} />
               <Linha rotulo="Repasse previsto" valor={c.repassePrevisto} nota={`${c.pedidosPrevistos ?? 0} pedidos · escrow ainda não liberado`} />
             </tbody>

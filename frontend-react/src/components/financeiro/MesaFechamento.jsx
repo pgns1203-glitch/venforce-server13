@@ -1241,8 +1241,8 @@ export function MesaFechamento({
               />
               {shopeeApi && (
                 <p className="vf-field__hint">
-                  Despesas opcionais: campo vazio ou zero não é descontado. Afiliados (AMS) e
-                  recarga de Ads já vêm descontados no repasse da Shopee: não repita aqui.
+                  Despesas opcionais: campo vazio ou zero não é descontado. Afiliados automáticos (AMS) e
+                  recarga de Ads já vêm descontados no repasse da Shopee: aqui entram só despesas complementares.
                 </p>
               )}
             </section>

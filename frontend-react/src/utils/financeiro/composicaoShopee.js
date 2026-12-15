@@ -7,6 +7,8 @@
 //
 // Estados do valor (vale para o painel inteiro):
 //   comprovado — o repasse do pedido já foi liberado (payout) / custo achado na base
+//   calculado  — estimativa do fechamento (imposto = receita × alíquota da base;
+//                LC, que carrega esse imposto). Nunca aparece como comprovado.
 //   previsto   — escrow ainda não liberado / custo parcial
 //   ausente    — sem escrow, sem custo ou despesa não informada (vazio não é zero)
 
@@ -39,21 +41,29 @@ export const COMPONENTES_SHOPEE = {
     origem: "escrow.order_income.shopee_shipping_rebate — entra no repasse." },
   freteReal: { titulo: "Frete real", familia: "repasse", campo: "Frete real", absoluto: true,
     origem: "escrow.order_income.actual_shipping_fee — o que a transportadora cobrou; sai do repasse." },
+  freteReverso: { titulo: "Frete reverso", familia: "repasse", campo: "Frete reverso", absoluto: true,
+    origem: "escrow.order_income.reverse_shipping_fee — frete de devolução cobrado do vendedor. Já está descontado no repasse." },
+  protecaoFrete: { titulo: "Proteção de frete", familia: "repasse", campo: "Proteção de frete", absoluto: true,
+    origem: "escrow.order_income.shipping_seller_protection_fee_amount — taxa da proteção (seguro) do envio. Não é custo de transporte: é cobrada à parte e já está descontada no repasse." },
+  afiliadosAms: { titulo: "Afiliados AMS (automático)", familia: "repasse", campo: "Afiliados (AMS)", absoluto: true,
+    origem: "escrow.order_income.order_ams_commission_fee — comissão do programa de afiliados da Shopee, cobrada automaticamente no pedido. Já está descontada no repasse: não lance de novo em Afiliados complementares." },
+  recargaAds: { titulo: "Recarga de Ads no repasse", familia: "repasse", campo: "Recarga de Ads no repasse", absoluto: true,
+    origem: "escrow.order_income.ads_escrow_top_up_fee_or_technical_support_fee — recarga de Ads (ou taxa de suporte) descontada do repasse do pedido. Já está no LC." },
   residuo: { titulo: "Outros valores do repasse", familia: "repasse", calculado: true,
     origem: "Repasse menos todos os componentes mostrados na cascata, pedido a pedido. Nunca é redistribuído: o que sobra aparece aqui, com os pedidos que o geram." },
   repasse: { titulo: "Repasse Shopee", familia: "repasse", campo: "Repasse usado",
     origem: "escrow_amount (após ajustes) de cada venda concluída. Comprovado quando o payout aparece nas liberações da Shopee (get_escrow_list); previsto enquanto não liberado." },
   cmv: { titulo: "CMV", familia: "custo", campo: "CMV", absoluto: true,
     origem: "Quantidade × custo unitário da base de custos vinculada (Item + Model; SKU só quando inequívoco). Custo ausente não vira zero." },
-  imposto: { titulo: "Impostos", familia: "custo", campo: "Imposto", absoluto: true,
-    origem: "Receita bruta da linha × alíquota cadastrada na base de custos para o SKU." },
+  imposto: { titulo: "Impostos (estimados)", familia: "custo", campo: "Imposto", absoluto: true,
+    origem: "Estimativa: receita bruta da linha × alíquota cadastrada na base de custos para o SKU. Não é o imposto apurado nem pago." },
   lc: { titulo: "Lucro de contribuição", familia: "lc", campo: "LC",
-    origem: "Repasse − CMV − impostos, linha a linha, só das vendas concluídas com custo." },
+    origem: "Repasse − CMV − impostos estimados, linha a linha, só das vendas concluídas com custo." },
   ads: { titulo: "Ads", familia: "despesa", resumo: "adsTotal", origem: "Valor informado pelo gestor em Ajustes do período (não vem da Shopee)." },
   // Só em versões salvas na metodologia 2.0 (antes de dez/2026), que descontavam a taxa.
   venforce: { titulo: "Taxa Venforce (metodologia 2.0)", familia: "despesa", resumo: "venforceTotal",
     origem: "Valor informado pelo gestor quando esta versão foi salva. A taxa Venforce foi retirada dos fechamentos novos." },
-  afiliados: { titulo: "Afiliados", familia: "despesa", resumo: "affiliatesTotal", origem: "Valor informado pelo gestor em Ajustes do período. Afiliados AMS já cobrados no repasse não devem ser lançados de novo." },
+  afiliados: { titulo: "Afiliados complementares (manual)", familia: "despesa", resumo: "affiliatesTotal", origem: "Despesa complementar informada pelo gestor em Ajustes do período (ex.: afiliados pagos por fora da Shopee). Os afiliados automáticos (AMS) já estão descontados no repasse e aparecem em degrau próprio." },
   full: { titulo: "FULL", familia: "despesa", resumo: "fullCostTotal", origem: "Valor informado pelo gestor em Ajustes do período." },
   final: { titulo: "Resultado final", familia: "final", resumo: "finalResult",
     origem: "Lucro de contribuição − Ads − afiliados − FULL. Despesas são opcionais: vazio ou zero não desconta." },
@@ -68,6 +78,7 @@ const PEND_GLOBAL = /^(EXTRACAO_|AVISO_|SNAPSHOT_AMOSTRA$)/;
 const PENDENCIAS_POR_COMPONENTE = {
   receitaAntes: PEND_RECEITA, cupons: PEND_RECEITA, receitaApos: PEND_RECEITA,
   repasse: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW"],
+  afiliadosAms: ["AFILIADOS_JA_NO_ESCROW"], recargaAds: ["ADS_RECARGA_NO_REPASSE"], freteReverso: PEND_REPASSE, protecaoFrete: PEND_REPASSE,
   residuo: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW", "AFILIADOS_JA_NO_ESCROW", "ADS_RECARGA_NO_REPASSE"],
   cmv: PEND_CUSTO, imposto: PEND_CUSTO, lc: [...PEND_CUSTO, ...PEND_REPASSE],
   ads: [...PEND_DESPESA, "ADS_RECARGA_NO_REPASSE"], venforce: PEND_DESPESA, full: PEND_DESPESA,
@@ -90,13 +101,15 @@ export function pedidosConcluidos(orderRows) {
 }
 
 // Resíduo do pedido: repasse − (receita após cupons − comissão − serviço −
-// transação − processamento + frete comprador + subsídio − frete real). É a
+// transação − processamento + frete comprador + subsídio − frete real −
+// frete reverso − proteção de frete − afiliados AMS − recarga de Ads). É a
 // mesma conta do degrau "(±) Outros no repasse", feita pedido a pedido.
 export function residuoDoPedido(p) {
   if (vazio(p["Repasse usado"])) return null;
   const explicado = num(p["Faturamento após cupons"]) - abs(p["Comissão bruta"]) - abs(p["Serviço bruto"])
     - abs(p["Taxa de transação"]) - abs(p["Taxa de processamento"])
-    + num(p["Frete pago pelo comprador"]) + num(p["Subsídio de frete Shopee"]) - abs(p["Frete real"]);
+    + num(p["Frete pago pelo comprador"]) + num(p["Subsídio de frete Shopee"]) - abs(p["Frete real"])
+    - abs(p["Frete reverso"]) - abs(p["Proteção de frete"]) - abs(p["Afiliados (AMS)"]) - abs(p["Recarga de Ads no repasse"]);
   return r2(num(p["Repasse usado"]) - explicado);
 }
 
@@ -118,26 +131,31 @@ export function estadoDoPedido(chave, p) {
   if (def.familia === "repasse") return repasse;
   const cobertura = String(p["Cobertura de custo"] || "");
   const custo = cobertura === "completa" ? "comprovado" : cobertura === "parcial" ? "previsto" : "ausente";
+  // Imposto é estimado (alíquota da base): nunca "comprovado".
+  if (chave === "imposto") return custo === "ausente" ? "ausente" : custo === "previsto" ? "previsto" : "calculado";
   if (def.familia === "custo") return custo;
-  // LC: precisa do custo e do repasse — vale o pior dos dois.
+  // LC: precisa do custo e do repasse — vale o pior dos dois. Carrega o
+  // imposto estimado, então o melhor estado é "calculado".
   if (custo === "ausente" || repasse === "ausente") return "ausente";
   if (custo === "previsto" || repasse === "previsto") return "previsto";
-  return "comprovado";
+  return "calculado";
 }
 
 export const ROTULO_ESTADO = {
   comprovado: { rotulo: "Comprovado", tom: "is-success" },
+  calculado: { rotulo: "Calculado", tom: "is-info" },
   previsto: { rotulo: "Previsto", tom: "is-warning" },
   ausente: { rotulo: "Ausente", tom: "is-danger" },
 };
 export const DESCRICAO_ESTADO = {
   repasse: { comprovado: "repasse liberado (payout)", previsto: "escrow ainda não liberado", ausente: "sem escrow" },
   custo: { comprovado: "custo na base", previsto: "custo em parte dos itens", ausente: "sem custo — não vira zero" },
-  lc: { comprovado: "repasse liberado e custo na base", previsto: "repasse previsto ou custo parcial", ausente: "sem repasse ou sem custo" },
+  imposto: { calculado: "receita × alíquota da base (estimativa, não é imposto apurado)", previsto: "alíquota em parte dos itens", ausente: "sem custo/alíquota na base" },
+  lc: { calculado: "repasse liberado e custo na base; imposto estimado pela alíquota", previsto: "repasse previsto ou custo parcial", ausente: "sem repasse ou sem custo" },
 };
 
 export function resumoEstados(chave, pedidos) {
-  const out = { comprovado: { pedidos: 0, valor: 0 }, previsto: { pedidos: 0, valor: 0 }, ausente: { pedidos: 0, valor: 0 } };
+  const out = { comprovado: { pedidos: 0, valor: 0 }, calculado: { pedidos: 0, valor: 0 }, previsto: { pedidos: 0, valor: 0 }, ausente: { pedidos: 0, valor: 0 } };
   for (const p of pedidos) {
     const e = estadoDoPedido(chave, p);
     const v = valorDoPedido(chave, p);

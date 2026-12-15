@@ -273,7 +273,11 @@ export function FechamentoAjustes({ marketplace, ajustes, onAjuste, ads, adsOrig
           ) : (
             <CampoMoeda rotulo="FULL" valor={ajustes.fullCost} onChange={(v) => onAjuste("fullCost", v)} />
           ))}
-        <CampoMoeda rotulo="Afiliados" valor={ajustes.affiliates} onChange={(v) => onAjuste("affiliates", v)} />
+        <CampoMoeda
+          rotulo={marketplace === "shopee" ? "Afiliados complementares" : "Afiliados"}
+          valor={ajustes.affiliates}
+          onChange={(v) => onAjuste("affiliates", v)}
+        />
         {ehMeli && (
           <>
             <CampoMoeda

@@ -69,15 +69,20 @@ describe("composição Shopee — só organiza o resultado do motor", () => {
     expect(valorDoPedido("inexistente", concl[0])).toBeNull();
   });
 
-  it("estados: comprovado (payout), previsto (escrow), ausente (sem custo/sem repasse)", () => {
+  it("estados: comprovado (payout), previsto (escrow), ausente (sem custo/sem repasse); LC e imposto nunca comprovados", () => {
     expect(estadoDoPedido("repasse", concl[0])).toBe("comprovado");
     expect(estadoDoPedido("repasse", concl[1])).toBe("previsto");
     expect(estadoDoPedido("cmv", concl[2])).toBe("ausente");
     expect(estadoDoPedido("lc", concl[1])).toBe("previsto");
     expect(estadoDoPedido("lc", concl[2])).toBe("ausente");
     const r = resumoEstados("lc", concl);
-    expect(r.comprovado).toEqual({ pedidos: 1, valor: 27.48 });
+    // LC carrega o imposto estimado pela alíquota: o melhor estado é "calculado".
+    expect(r.comprovado).toEqual({ pedidos: 0, valor: 0 });
+    expect(r.calculado).toEqual({ pedidos: 1, valor: 27.48 });
     expect(r.previsto).toEqual({ pedidos: 1, valor: 27.48 });
+    expect(estadoDoPedido("imposto", concl[0])).toBe("calculado");
+    expect(estadoDoPedido("imposto", concl[2])).toBe("ausente");
+    expect(estadoDoPedido("cmv", concl[0])).toBe("comprovado");
     expect(r.ausente.pedidos).toBe(1);
   });
 

@@ -180,7 +180,7 @@ export function PainelSimuladorShopee({ clienteSlug, clienteContaId, periodo, ca
     >
       <div data-testid="painel-simulador-shopee">
         <p className="vf-field__hint">
-          O servidor recalcula com o mesmo motor do fechamento, na metodologia vigente (sem taxa Venforce). Campo vazio = mantém o valor da versão
+          O servidor recalcula com o mesmo motor do fechamento, na metodologia vigente. Campo vazio = mantém o valor da versão
           (nunca vira zero). Para corrigir um custo de verdade, use <strong>Custos</strong> (base oficial).
         </p>
 

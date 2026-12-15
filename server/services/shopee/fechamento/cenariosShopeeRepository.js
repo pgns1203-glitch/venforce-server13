@@ -65,14 +65,15 @@ async function lerCenario(db, { id, clienteContaId }) {
   }
 }
 
-async function listarCenarios(db, { clienteContaId, competencia, incluirArquivados = false }) {
+async function listarCenarios(db, { clienteContaId, competencia, incluirArquivados = false, tipo = null }) {
   try {
     const r = await db.query(
       `${SELECT}
         WHERE c.cliente_conta_id = $1 AND c.competencia = $2 ${incluirArquivados ? "" : "AND c.arquivado_em IS NULL"}
+          AND ($3::text IS NULL OR c.tipo = $3)
         ORDER BY c.criado_em DESC, c.id DESC
         LIMIT 200`,
-      [clienteContaId, competencia]
+      [clienteContaId, competencia, tipo]
     );
     return r.rows.map(mapear);
   } catch (err) {

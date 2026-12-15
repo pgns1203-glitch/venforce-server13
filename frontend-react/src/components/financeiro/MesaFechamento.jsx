@@ -57,6 +57,7 @@ import { baixarPlanilhaShopeeApi, restaurarVersaoShopeeApi } from "../../service
 import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
 import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
 import { PainelSimuladorShopee } from "./mesa/SimuladorShopee.jsx";
+import { PainelPrecosShopee } from "./mesa/PrecosShopee.jsx";
 import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
@@ -827,6 +828,17 @@ export function MesaFechamento({
             Simular
           </VFButton>
         ) : null}
+        {pv ? (
+          <VFButton
+            size="sm"
+            variant="ghost"
+            disabled={!calculoParaSimular}
+            title={calculoParaSimular ? "Simular preços sobre esta versão (nenhum preço é alterado na Shopee)" : "Salve o fechamento para simular preços sobre a versão"}
+            onClick={() => setDrawer("precos")}
+          >
+            Preços
+          </VFButton>
+        ) : null}
       </BarraVersaoShopee>
     ) : null;
 
@@ -1259,6 +1271,17 @@ export function MesaFechamento({
 
       {drawer === "simular" && calculoParaSimular && (
         <PainelSimuladorShopee
+          clienteSlug={clienteSlug}
+          clienteContaId={clienteContaId}
+          periodo={periodo}
+          calculoId={calculoParaSimular}
+          versaoRotulo={versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null}
+          onClose={fecharDrawer}
+        />
+      )}
+
+      {drawer === "precos" && calculoParaSimular && (
+        <PainelPrecosShopee
           clienteSlug={clienteSlug}
           clienteContaId={clienteContaId}
           periodo={periodo}

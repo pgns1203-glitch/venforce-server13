@@ -69,7 +69,8 @@ function rodar(calculo, snapshot, parametros, tipo = "fechamento") {
       tipo,
       ...sim,
       metodologia: calculo.versaoCalculo,
-      resumo: sim.totais,
+      ...(resultado.summary.visaoFinanceira ? { visaoFinanceira: resultado.summary.visaoFinanceira } : {}),
+      resumo: resultado.summary.visaoFinanceira ? { ...sim.totais, visaoFinanceira: resultado.summary.visaoFinanceira } : sim.totais,
       versao: { calculoId: calculo.id, criadoEm: calculo.criadoEm, versaoCalculo: calculo.versaoCalculo, base: calculo.base, resultadoSha256: calculo.resultadoSha256 },
     };
   }

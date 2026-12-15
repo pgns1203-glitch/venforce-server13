@@ -20,7 +20,7 @@ import { formatarValor, tomDoValor } from "../shared/ValorFinanceiro.jsx";
 import { VFButton } from "../../ui/VFButton/index.js";
 import { formatarDataHora } from "../../../utils/dates.js";
 import { GRUPOS_PENDENCIA_SHOPEE, classificarPendenciasShopee } from "../../../utils/financeiro/pendenciasShopeeApi.js";
-import { COMPONENTES_SHOPEE, ehMetodologia20 } from "../../../utils/financeiro/composicaoShopee.js";
+import { COMPONENTES_SHOPEE, ehMetodologia20, linhaNaVisaoShopee, visaoDoResumoShopee } from "../../../utils/financeiro/composicaoShopee.js";
 import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
 
 const FAIXA = {
@@ -67,9 +67,7 @@ function Linha({ rotulo, valor, tipo = "moeda", nota = null, forte = false }) {
 // "Outros componentes do repasse" — nunca é escondido nem redistribuído.
 export function degrausShopee(summary) {
   const s = summary || {};
-  const x = s.shopee || {};
-  const c = x.concluidas || {};
-  const k = x.composicaoConcluidas || {};
+  const { resultado: c, composicao: k, receita, projetado } = visaoDoResumoShopee(s);
   const passos = [];
   const total = (chave, rotulo, valor, extra = {}) => passos.push({ chave, rotulo, valor, tipo: "total", ...extra });
   const mov = (chave, rotulo, valor, nota) => {
@@ -77,7 +75,7 @@ export function degrausShopee(summary) {
     passos.push({ chave, rotulo, valor: Number(valor), tipo: Number(valor) < 0 ? "saida" : "entrada", nota });
   };
 
-  total("receitaAntes", "Receita concluída", c.receitaAntesCupons);
+  total("receitaAntes", receita, c.receitaAntesCupons);
   mov("cupons", "(−) Cupons", -num(c.cupons));
   total("receitaApos", "Receita após cupons", c.receitaAposCupons, { soma: true });
   mov("comissao", "(−) Comissão", -num(k.comissaoBruta));
@@ -102,6 +100,9 @@ export function degrausShopee(summary) {
     soma: true,
     nota: `liquidado ${formatarValor(c.repasseLiquidado, "moeda")} · previsto ${formatarValor(c.repassePrevisto, "moeda")}`,
   });
+  if (projetado && c.receitaSemCusto > 0) {
+    total("repasseComCusto", "Repasse com custo, alíquota e financeiro", c.repasseComCusto, { soma: true });
+  }
   mov("cmv", "(−) CMV", -num(c.cmv));
   mov("imposto", "(−) Impostos (estimados)", -num(c.imposto), "alíquota da base × receita");
   total("lc", "Lucro de contribuição", c.lc, { soma: true, nota: `MC ${mc2(c.mc)} sobre a receita com custo` });
@@ -119,7 +120,7 @@ export function degrausShopee(summary) {
     if (!vazio(v)) mov(chave, rotulo, -Math.abs(Number(v)));
     else if (v20 && chave !== "afiliados") passos.push({ chave, rotulo, valor: null, tipo: "pendente", nota: "não informado" });
   }
-  total("final", "Resultado final", s.finalResult, {
+  total("final", projetado ? "Resultado projetado" : "Resultado final", s.finalResult, {
     soma: true,
     final: true,
     nota: v20 && vazio(s.finalResult) ? "pendente até Ads, Venforce e FULL (metodologia 2.0 desta versão)" : null,
@@ -145,12 +146,13 @@ export function degrausShopee(summary) {
 }
 
 function CascataShopee({ summary, onBaixarExcel, onAbrir = null }) {
+  const { resultado, vendas } = visaoDoResumoShopee(summary);
   const degraus = useMemo(() => degrausShopee(summary), [summary]);
   return (
     <section className="vf-card vf-fin-mesa-cascata" aria-labelledby="vf-shopee-api-cascata" data-testid="cascata-shopee-api">
       <header className="vf-fin-mesa-cascata__cabecalho">
         <div>
-          <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-cascata">Da receita ao resultado · vendas concluídas</h3>
+          <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-cascata">Da receita ao resultado · {vendas}</h3>
           <p className="vf-fin-mesa__descricao">
             Comissão, taxas e frete já estão dentro do repasse da Shopee — aparecem aqui para explicar o repasse, não são deduzidos de novo.
           </p>
@@ -204,14 +206,15 @@ function CascataShopee({ summary, onBaixarExcel, onAbrir = null }) {
       <p className="vf-field__hint" data-testid="legenda-cascata">
         {onAbrir ? "Clique em uma linha para ver a composição, os pedidos e a origem do valor. " : ""}
         Comissão e taxa de serviço brutas (antes dos incentivos da Shopee) · repasse liquidado{" "}
-        {formatarValor(summary?.shopee?.concluidas?.repasseLiquidado, "moeda")}, previsto {formatarValor(summary?.shopee?.concluidas?.repassePrevisto, "moeda")} ·
-        MC {mc2(summary?.shopee?.concluidas?.mc)} sobre a receita com custo. Despesas vazias não são descontadas.
+        {formatarValor(resultado.repasseLiquidado, "moeda")}, previsto {formatarValor(resultado.repassePrevisto, "moeda")} ·
+        MC {mc2(resultado.mc)} sobre a receita com custo. Despesas vazias não são descontadas.
       </p>
     </section>
   );
 }
 
 function DesempenhoComercial({ summary }) {
+  const { projetado, resultado } = visaoDoResumoShopee(summary);
   const x = summary?.shopee || {};
   const bc = x.faturamentoBrutoComercial || {};
   const bp = x.faturamentoPago || {};
@@ -226,7 +229,9 @@ function DesempenhoComercial({ summary }) {
       <header>
         <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-comercial">Desempenho comercial</h3>
         <p className="vf-fin-mesa__descricao">
-          Todo o volume gerado no mês (pela data do pedido), mesmo o que depois foi cancelado ou devolvido. Não é receita reconhecida: o LC usa só as vendas concluídas.
+          {projetado
+            ? "Volume comercial de todos os pedidos do mês. A projeção usa as vendas válidas."
+            : "Todo o volume gerado no mês (pela data do pedido), mesmo o que depois foi cancelado ou devolvido. Não é receita reconhecida: o LC usa só as vendas concluídas."}
         </p>
       </header>
       <table className="vf-table vf-table--compact">
@@ -277,9 +282,10 @@ function DesempenhoComercial({ summary }) {
         <span className="vf-fin-mesa__rotulo-grupo">Em andamento · resultado previsto</span>
         <span className="vf-fin-shopee-andamento__valor">{formatarValor(a.lc, "moeda")}</span>
         <span className="vf-field__hint">
-          {a.pedidos ?? 0} pedidos · receita {formatarValor(a.receitaAposCupons, "moeda")} · MC {mc2(a.mc)} · entra no LC quando concluir
+          {a.pedidos ?? 0} pedidos · receita {formatarValor(a.receitaAposCupons, "moeda")} · MC {mc2(a.mc)} · {projetado ? "incluído no LC projetado" : "entra no LC quando concluir"}
         </span>
       </div>
+      {projetado && <p className="vf-field__hint">{resultado.devolucoesParciais} devolução(ões) parcial(is) na projeção · {pc.devolucaoEmAndamento?.pedidos ?? 0} em andamento, fora da projeção</p>}
     </section>
   );
 }
@@ -297,16 +303,18 @@ function casaFiltro(linha, filtro) {
   const c = String(linha["Classificação"] || "");
   if (filtro === "todos") return true;
   if (filtro === "cancel") return /^Cancelada/i.test(c);
-  if (filtro === "devol") return /^Devolu/i.test(c);
+  if (filtro === "devol") return /^Devolu/i.test(c) || !!linha["Situação da devolução"];
+  if (filtro === "validas") return linhaNaVisaoShopee(linha);
   return c === filtro;
 }
 
-export function PedidosShopee({ pedidos }) {
-  const [filtro, setFiltro] = useState("todos");
+export function PedidosShopee({ pedidos, projetado = false }) {
+  const [filtro, setFiltro] = useState(projetado ? "validas" : "todos");
+  const filtros = useMemo(() => projetado ? [{ id: "validas", rotulo: "Vendas válidas" }, ...CLASSES_FILTRO] : CLASSES_FILTRO, [projetado]);
   const [busca, setBusca] = useState("");
   const [pagina, setPagina] = useState(0);
   const [aberto, setAberto] = useState(null);
-  const contagem = useMemo(() => Object.fromEntries(CLASSES_FILTRO.map((f) => [f.id, pedidos.filter((p) => casaFiltro(p, f.id)).length])), [pedidos]);
+  const contagem = useMemo(() => Object.fromEntries(filtros.map((f) => [f.id, pedidos.filter((p) => casaFiltro(p, f.id)).length])), [pedidos, filtros]);
   const filtrados = useMemo(() => {
     const q = busca.trim().toUpperCase();
     return pedidos.filter((p) => casaFiltro(p, filtro) && (!q || String(p["ID do pedido"] || "").toUpperCase().includes(q)));
@@ -328,7 +336,7 @@ export function PedidosShopee({ pedidos }) {
           onChange={(e) => mudar(setBusca)(e.target.value)}
         />
         <div className="vf-fin-mesa-filtros" role="group" aria-label="Filtrar pedidos por classe">
-          {CLASSES_FILTRO.map((f) => (
+          {filtros.map((f) => (
             <button key={f.id} type="button" className="vf-fin-mesa-filtros__item" aria-pressed={filtro === f.id} onClick={() => mudar(setFiltro)(f.id)}>
               {f.rotulo}
               <span className="vf-fin-mesa-filtros__contagem">{(contagem[f.id] ?? 0).toLocaleString("pt-BR")}</span>
@@ -362,7 +370,11 @@ export function PedidosShopee({ pedidos }) {
                     {id}
                   </button>
                 </td>
-                <td>{p["Classificação"]}</td>
+                <td>
+                  {p["Classificação"]}
+                  {p["Situação da devolução"] && <div className="vf-field__hint">Devolução: {p["Situação da devolução"].toLowerCase()}</div>}
+                  {p["Incluído na visão"] === "Não" && <div className="vf-field__hint">Fora da projeção</div>}
+                </td>
                 <td className="vf-mono">{p["Status Shopee"]}</td>
                 <td className="vf-num">{formatarValor(p["Faturamento após cupons"], "moeda")}</td>
                 <td className="vf-num" title={p["Situação do repasse"] || undefined}>{formatarValor(p["Repasse usado"], "moeda")}</td>
@@ -417,11 +429,11 @@ export function PedidosShopee({ pedidos }) {
   );
 }
 
-function RegrasDeCobranca({ regras }) {
+function RegrasDeCobranca({ regras, projetado }) {
   const linhas = useMemo(() => {
     const ag = new Map();
     for (const r of regras || []) {
-      const concl = r["Classificação"] === "Concluída";
+      const concl = linhaNaVisaoShopee(r);
       const chave = `${r.Tipo}|${r.Regra}`;
       const a = ag.get(chave) || { tipo: r.Tipo, regra: r.Regra, nome: r.Nome || "", pedidos: 0, valor: 0, pedidosOutros: 0, valorOutros: 0 };
       if (concl) { a.pedidos += 1; a.valor = r2(a.valor + num(r.Valor)); }
@@ -438,8 +450,8 @@ function RegrasDeCobranca({ regras }) {
           <tr>
             <th scope="col">Regra</th>
             <th scope="col">Tipo</th>
-            <th scope="col" className="vf-num">Concluídas</th>
-            <th scope="col" className="vf-num">Valor (concluídas)</th>
+            <th scope="col" className="vf-num">{projetado ? "Vendas válidas" : "Concluídas"}</th>
+            <th scope="col" className="vf-num">Valor ({projetado ? "válidas" : "concluídas"})</th>
             <th scope="col" className="vf-num">Demais pedidos</th>
             <th scope="col" className="vf-num">Valor (demais)</th>
           </tr>
@@ -467,7 +479,7 @@ function RegrasDeCobranca({ regras }) {
 export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, onBaixarExcel = null, onPendencias = null }) {
   const s = processamento?.summary || {};
   const x = s.shopee || {};
-  const c = x.concluidas || {};
+  const { resultado: c, composicao: k, vendas, receita, projetado } = visaoDoResumoShopee(s);
   const bc = x.faturamentoBrutoComercial || {};
   const bp = x.faturamentoPago || {};
   const faixa = FAIXA[s.coberturaCustos] || FAIXA.sem_receita;
@@ -477,7 +489,6 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
   const bloqueantes = pendencias.filter((p) => p.severidade === "bloqueante");
   const { grupos } = classificarPendenciasShopee(pendencias);
   const pendentes = x.despesasPendentes || [];
-  const k = x.composicaoConcluidas || {};
   const cob = s.cobertura || {};
   const ext = processamento?.extracao || null;
   const semVendas = (bc.pedidos ?? 0) === 0 && bloqueantes.length === 0;
@@ -501,7 +512,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
           <div className="vf-banner__content">
             <p className="vf-banner__title">
               {naoRepresentativa
-                ? `Margem NÃO representativa: só ${pct(s.calculatedCoveragePercent)} da receita concluída tem custo`
+                ? `Margem NÃO representativa: só ${pct(s.calculatedCoveragePercent)} da receita ${projetado ? "das vendas válidas" : "concluída"} tem custo`
                 : "Resultado provisório"}
             </p>
             <p className="vf-banner__description">
@@ -541,13 +552,13 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
             <span className="vf-fin-mesa-destaque__rotulo">Lucro de contribuição · {periodoLabel}</span>
             <span className="vf-fin-mesa-destaque__valor">{formatarValor(c.lc, "moeda")}</span>
             <span className="vf-fin-mesa-destaque__apoio">
-              MC <strong>{mc2(c.mc)}</strong> · vendas concluídas{naoRepresentativa ? " · parcial, não representativo" : ""}
+              MC <strong>{mc2(c.mc)}</strong> · {vendas}{naoRepresentativa ? " · parcial, não representativo" : ""}
             </span>
             <span className="vf-fin-mesa-destaque__origem">{origem}</span>
           </div>
         ) : (
           <div className={`vf-fin-mesa-destaque__resultado is-${tom}`} data-kpi="destaque-final">
-            <span className="vf-fin-mesa-destaque__rotulo">Resultado final · {periodoLabel}</span>
+            <span className="vf-fin-mesa-destaque__rotulo">{projetado ? "Resultado projetado" : "Resultado final"} · {periodoLabel}</span>
             <span className="vf-fin-mesa-destaque__valor">{formatarValor(s.finalResult, "moeda")}</span>
             <span className="vf-fin-mesa-destaque__apoio">
               MC final <strong>{mc2(s.finalMarginCalculated)}</strong> · LC {formatarValor(c.lc, "moeda")} − Ads{ehMetodologia20(s) ? " − Venforce" : ""} − afiliados complementares − FULL
@@ -558,23 +569,23 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         <div className="vf-fin-mesa-destaque__grade">
           <Kpi chave="brutoComercial" rotulo="Faturamento bruto comercial" valor={bc.aposCupons} apoio={`${bc.pedidos ?? 0} pedidos · após cupons`} />
           <Kpi chave="faturamentoPago" rotulo="Faturamento pago" valor={bp.aposCupons} apoio={`${bp.pedidos ?? 0} pedidos pagos · após cupons`} />
-          <Kpi chave="receitaConcluida" rotulo="Receita concluída" valor={c.receitaAposCupons} apoio={`${c.pedidos ?? 0} vendas concluídas`} />
+          <Kpi chave="receitaConcluida" rotulo={receita} valor={c.receitaAposCupons} apoio={`${c.pedidos ?? 0} ${vendas}`} />
           {finalPendente ? (
             <Kpi
               chave="finalResult"
               rotulo="Resultado final"
               texto="Pendente"
               tom="pendente"
-              apoio={`falta ${pendentes.join(", ") || "despesas"} (vazio não é zero)`}
+              apoio={projetado ? "Dados insuficientes para apurar o LC" : `falta ${pendentes.join(", ") || "despesas"} (vazio não é zero)`}
             />
           ) : (
-            <Kpi chave="lc" rotulo="Lucro de contribuição" valor={c.lc} apoio={naoRepresentativa ? "parcial — não representativo" : "só vendas concluídas"} />
+            <Kpi chave="lc" rotulo="Lucro de contribuição" valor={c.lc} apoio={naoRepresentativa ? "parcial — não representativo" : vendas} />
           )}
           <Kpi chave="mc" rotulo="Margem de contribuição" texto={mc2(c.mc)} apoio={`sobre ${formatarValor(c.receitaComCusto, "moeda")} com custo`} />
           <div className="vf-fin-mesa-kpi" data-kpi="cobertura">
             <span className="vf-fin-mesa-kpi__rotulo">Cobertura de custos</span>
             <span className="vf-fin-mesa-kpi__valor">{pct(c.coberturaCustosPercent)}</span>
-            <span className={`vf-status ${faixa.tom}`}>{faixa.rotulo}</span>
+            <span className={`vf-status ${faixa.tom}`}>{projetado && s.coberturaCustos === "sem_receita" ? "Sem receita apurada" : faixa.rotulo}</span>
             {num(c.receitaSemCusto) > 0 && <span className="vf-fin-mesa-kpi__apoio">{formatarValor(c.receitaSemCusto, "moeda")} sem custo</span>}
           </div>
         </div>
@@ -609,16 +620,16 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
 
         <details className="vf-fin-disclosure" data-testid="detalhe-pedidos">
           <summary>Pedidos ({pedidos.length.toLocaleString("pt-BR")}) — classe, repasse, custo e LC de cada um</summary>
-          <PedidosShopee pedidos={pedidos} />
+          <PedidosShopee pedidos={pedidos} projetado={projetado} />
         </details>
 
         <details className="vf-fin-disclosure">
           <summary>Regras de cobrança da Shopee</summary>
-          <RegrasDeCobranca regras={processamento?.ruleRows} />
+          <RegrasDeCobranca regras={processamento?.ruleRows} projetado={projetado} />
         </details>
 
         <details className="vf-fin-disclosure">
-          <summary>Evidências do repasse (vendas concluídas)</summary>
+          <summary>Evidências do repasse ({vendas})</summary>
           <table className="vf-table vf-table--compact">
             <tbody>
               <Linha rotulo="Comissão bruta / líquida" valor={k.comissaoBruta} nota={`líquida ${formatarValor(k.comissao, "moeda")} (após incentivos da Shopee)`} />

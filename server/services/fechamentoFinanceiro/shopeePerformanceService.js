@@ -775,18 +775,17 @@ function parseCostRowsDetailed(rows) {
     ]);
     const cost = toNumber(costFieldRaw);
 
-    let taxPercent = toNumber(
-      findField(row, [
-        "imposto",
-        "imposto percentual",
-        "percentual imposto",
-        "aliquota",
-        "alíquota",
-        "taxa imposto",
-        "tax percent",
-        "taxa",
-      ])
-    );
+    const taxFieldRaw = findField(row, [
+      "imposto",
+      "imposto percentual",
+      "percentual imposto",
+      "aliquota",
+      "alíquota",
+      "taxa imposto",
+      "tax percent",
+      "taxa",
+    ]);
+    let taxPercent = toNumber(taxFieldRaw);
 
     if (taxPercent > 0 && taxPercent <= 1) {
       taxPercent = taxPercent * 100;
@@ -822,6 +821,7 @@ function parseCostRowsDetailed(rows) {
       rawCost: String(costFieldRaw ?? "").trim(),
       costValid: isShopeeCostValueValid(costFieldRaw),
       taxPercent,
+      taxPercentKnown: /^\+?\s*\d+(?:[.,]\d+)?\s*%?$/.test(String(taxFieldRaw ?? "").trim()),
     };
     parsed.push(parsedRow);
 

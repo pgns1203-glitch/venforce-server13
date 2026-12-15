@@ -12,7 +12,23 @@
 //   previsto   — escrow ainda não liberado / custo parcial
 //   ausente    — sem escrow, sem custo ou despesa não informada (vazio não é zero)
 
-const CONCLUIDA = "Concluída";
+export function linhaNaVisaoShopee(linha) {
+  return linha["Incluído na visão"] === undefined
+    ? linha["Classificação"] === "Concluída"
+    : linha["Incluído na visão"] === "Sim";
+}
+
+export function visaoDoResumoShopee(summary) {
+  const x = summary?.shopee || {};
+  const projetado = summary?.visaoFinanceira === "vendas_validas";
+  return {
+    projetado,
+    vendas: projetado ? "vendas válidas" : "vendas concluídas",
+    receita: projetado ? "Receita das vendas válidas" : "Receita concluída",
+    resultado: (projetado ? x.vendasValidas : x.concluidas) || {},
+    composicao: (projetado ? x.composicaoVendasValidas : x.composicaoConcluidas) || {},
+  };
+}
 
 const vazio = (v) => v === null || v === undefined || v === "" || !Number.isFinite(Number(v));
 const num = (v) => (vazio(v) ? 0 : Number(v));
@@ -97,7 +113,7 @@ export function pendenciasDoComponente(chave, pendencias) {
 }
 
 export function pedidosConcluidos(orderRows) {
-  return (orderRows || []).filter((p) => p["Classificação"] === CONCLUIDA);
+  return (orderRows || []).filter((p) => linhaNaVisaoShopee(p));
 }
 
 // Resíduo do pedido: repasse − (receita após cupons − comissão − serviço −
@@ -214,7 +230,7 @@ export function analisarRegras(tipoRegra, ruleRows, pedidos) {
   const base = new Map(pedidos.map((p) => [p["ID do pedido"], num(p["Faturamento após cupons"])]));
   const ag = new Map();
   for (const r of ruleRows || []) {
-    if (r["Classificação"] !== CONCLUIDA || r.Tipo !== tipoRegra) continue;
+    if (!linhaNaVisaoShopee(r) || r.Tipo !== tipoRegra) continue;
     const k = String(r.Regra);
     if (!ag.has(k)) ag.set(k, { regra: r.Regra, nome: r.Nome || "", pedidos: 0, valor: 0, pontos: [] });
     const a = ag.get(k);
@@ -248,7 +264,7 @@ export function analisarRegras(tipoRegra, ruleRows, pedidos) {
 export function produtosConcluidos(detailedRows) {
   const m = new Map();
   for (const l of detailedRows || []) {
-    if (l["Classificação"] !== CONCLUIDA) continue;
+    if (!linhaNaVisaoShopee(l)) continue;
     const k = `${l["ID do item"] || ""}|${l["ID do model"] || ""}|${l.SKU || ""}`;
     if (!m.has(k)) m.set(k, {
       chave: k, item: l["ID do item"] || "", model: l["ID do model"] || "", sku: l.SKU || "", produto: l.Produto || "", variacao: l["Variação"] || "",
@@ -285,7 +301,7 @@ export function produtosConcluidos(detailedRows) {
 export function impostoPorAliquota(detailedRows) {
   const g = new Map();
   for (const l of detailedRows || []) {
-    if (l["Classificação"] !== CONCLUIDA || vazio(l.Imposto)) continue;
+    if (!linhaNaVisaoShopee(l) || vazio(l.Imposto)) continue;
     const a = vazio(l["Alíquota (%)"]) ? null : Number(l["Alíquota (%)"]);
     const k = a === null ? "—" : String(a);
     if (!g.has(k)) g.set(k, { aliquota: a, linhas: 0, base: 0, imposto: 0 });

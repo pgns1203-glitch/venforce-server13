@@ -328,6 +328,70 @@ function chamar(server, metodo, url, user) {
   });
 }
 
+async function testarVendasValidas() {
+  const { deps, estado } = montarDeps();
+  const extrair = deps.extrair;
+  deps.extrair = async (params) => {
+    const snap = await extrair(params);
+    const pedido = (id, status, extra = {}, item = 1) =>
+      ped(id, status, { order_income: { ...oi(70, [it(item, 100)]), ...extra } });
+    const semPagamento = pedido("SEM_PAGAMENTO", "SHIPPED");
+    delete semPagamento.detalhe.pay_time;
+    snap.pedidos.push(
+      pedido("PAGO", "READY_TO_SHIP"),
+      pedido("PARCIAL", "SHIPPED", { seller_return_refund: 20, order_ams_commission_fee: 2 }),
+      pedido("DEVOLVENDO", "TO_RETURN"),
+      pedido("DEVOLVIDO", "COMPLETED", { seller_return_refund: 100 }),
+      pedido("CANCELADO", "CANCELLED"),
+      pedido("NAO_PAGO", "UNPAID"),
+      pedido("SEM_CUSTO", "TO_CONFIRM_RECEIVE", {}, 999),
+      semPagamento
+    );
+    return snap;
+  };
+  const inicial = await svc.gerarFechamentoShopeeApi({ ...P, incluirExcel: false, ajustesRaw: { ads: 5, fullCost: 2, affiliates: 4 } }, deps);
+  const salvo = await svc.salvarFechamentoShopeeApi({
+    ...P, extracaoIdRaw: inicial.extracao.id, resultadoSha256Raw: inicial.resultadoSha256,
+    ajustesRaw: { ads: 5, fullCost: 2, affiliates: 4 },
+  }, deps);
+  estado.custo1 = 55;
+  const visaoFinanceira = "vendas_validas";
+  const outro = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: salvo.calculo.id, visaoFinanceiraRaw: visaoFinanceira, incluirExcel: true }, deps);
+  eq("a projeção seleciona pagamento e status, com devoluções discriminadas",
+    outro.orderRows.filter((r) => r["Incluído na visão"] === "Sim").map((r) => r["ID do pedido"]),
+    ["A", "B", "PAGO", "PARCIAL", "SEM_CUSTO"]);
+  eq("devolução parcial mantém o CMV das unidades", outro.orderRows.find((r) => r["ID do pedido"] === "PARCIAL").CMV, 40);
+  eq("custo ausente permanece nulo", outro.detailedRows.find((r) => r["ID do pedido"] === "SEM_CUSTO").LC, null);
+  eq("receita, CMV, imposto e LC usam os pedidos elegíveis e a base congelada",
+    [outro.summary.grossRevenueTotal, outro.summary.cmvTotal, outro.summary.taxValueTotal, outro.summary.contributionProfitTotal],
+    [450, -130, -35, 95]);
+  eq("payout e escrow exclusivos, despesas descontadas uma vez e AMS já no repasse",
+    [outro.summary.repasseLiquidadoTotal, outro.summary.repassePrevistoTotal, outro.summary.finalResult],
+    [80, 250, 88]);
+  const XLSX = require("xlsx");
+  const wb = XLSX.read(Buffer.from(outro.excelBase64, "base64"));
+  const linhas = XLSX.utils.sheet_to_json(wb.Sheets["01 Fechamento"], { header: 1 });
+  eq("Excel identifica e exporta o resultado da visão selecionada",
+    [linhas.find((r) => r[0] === "Visão financeira")[1], linhas.find((r) => r[0] === "RESULTADO FINAL")[1]],
+    ["Vendas válidas (projetado)", 88]);
+  const novo = await svc.salvarFechamentoShopeeApi({
+    ...P, calculoOrigemIdRaw: salvo.calculo.id, resultadoSha256Raw: outro.resultadoSha256,
+    ajustesRaw: { visaoFinanceira }, substituir: true,
+  }, deps);
+  const calc = await deps.repo.lerCalculo(deps.db, { id: novo.calculo.id, clienteContaId: 7 });
+  const { simularCenario } = require("../services/shopee/fechamento/simuladorFechamentoShopee");
+  const { snapshot } = await deps.repo.lerExtracao(deps.db, { id: calc.extracaoId, clienteContaId: 7, competencia: "2026-11" });
+  const sim = simularCenario({ snapshot, calculo: calc, parametros: { despesasAdicionais: 3 } });
+  eq("cenário herda a seleção e desconta a despesa simulada uma vez",
+    [sim.visaoFinanceira, sim.referencia.resumo.resultadoFinal, sim.cenario.resumo.resultadoFinal], [visaoFinanceira, 88, 85]);
+  const reaberto = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: novo.calculo.id }, deps);
+  const anterior = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: salvo.calculo.id }, deps);
+  eq("reabertura conserva a visão gravada e o hash histórico",
+    [reaberto.summary.visaoFinanceira, reaberto.resultadoSha256, anterior.resultadoSha256],
+    [visaoFinanceira, outro.resultadoSha256, inicial.resultadoSha256]);
+  eq("alternar, salvar, exportar e reabrir não chamam a Shopee", estado.extracoes, 1);
+}
+
 async function testarRotas() {
   const respostaOk = (req, res) => res.json({ ok: true, rota: req.path });
   const controller = { status: respostaOk, gerar: respostaOk, salvar: respostaOk, calculo: respostaOk, versoes: respostaOk, compararVersoes: respostaOk, consultarCustos: respostaOk, aplicarCustos: respostaOk,
@@ -438,6 +502,7 @@ async function testarRotas() {
 
 (async () => {
   await testarServico();
+  await testarVendasValidas();
   await testarRotas();
   console.log(`\n${checks} verificações ok`);
 })().catch((err) => {

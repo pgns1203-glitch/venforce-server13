@@ -101,7 +101,8 @@ const ehV20 = (s) => (s && s.versaoCalculo) === VERSAO_2_0;
 function fechamentoAoa(resultado, conta) {
   const s = resultado.summary || {};
   const x = s.shopee || {};
-  const c = x.concluidas || {};
+  const projetado = s.visaoFinanceira === "vendas_validas";
+  const c = (projetado ? x.vendasValidas : x.concluidas) || {};
   const a = x.emAndamento || {};
   const bc = x.faturamentoBrutoComercial || {};
   const bp = x.faturamentoPago || {};
@@ -110,6 +111,7 @@ function fechamentoAoa(resultado, conta) {
   const linhas = [["Fechamento Shopee via API"]];
   if (conta) linhas.push(["Conta", `${conta.cliente || ""} — ${conta.nome || ""} (#${conta.id})`]);
   if (s.periodo) linhas.push(["Competência comercial", `${s.periodo.de} a ${s.periodo.ate} (por data de criação do pedido)${s.periodo.parcial ? " — mês em curso, até ontem" : ""}`]);
+  if (projetado) linhas.push(["Visão financeira", "Vendas válidas (projetado)"]);
   linhas.push(["Extraído em", s.extraidoEm || null]);
   linhas.push(["Versão do cálculo", s.versaoCalculo || null]);
   linhas.push(["Status do resultado", s.statusResultado === "provisorio" ? "PROVISÓRIO (há pendência bloqueante)" : "Calculado (conciliação com a Renda oficial pendente)"]);
@@ -119,11 +121,16 @@ function fechamentoAoa(resultado, conta) {
   linhas.push(["Faturamento pago", bp.pedidos ?? null, bp.antesCupons ?? null, bp.aposCupons ?? null]);
   for (const [k, v] of Object.entries(x.porClasse || {})) linhas.push([`   ${rot[k] || k}`, v.pedidos, v.antesCupons, v.aposCupons]);
   linhas.push([]);
-  linhas.push(["2. Resultado das vendas concluídas", "Valor", "Observação"]);
-  linhas.push(["Receita concluída (após cupons)", c.receitaAposCupons ?? null, `${c.pedidos ?? 0} pedidos`]);
-  linhas.push(["Repasse total das concluídas", c.repasse ?? null, "liquidado + previsto, nunca somados no mesmo pedido"]);
+  linhas.push([projetado ? "2. Resultado das vendas válidas (projetado)" : "2. Resultado das vendas concluídas", "Valor", "Observação"]);
+  linhas.push([projetado ? "Receita das vendas válidas (após cupons)" : "Receita concluída (após cupons)", c.receitaAposCupons ?? null, `${c.pedidos ?? 0} pedidos`]);
+  linhas.push([projetado ? "Repasse total das vendas válidas" : "Repasse total das concluídas", c.repasse ?? null, "liquidado + previsto, nunca somados no mesmo pedido"]);
   linhas.push(["   Repasse LIQUIDADO (payout liberado)", c.repasseLiquidado ?? null, `${c.pedidosLiquidados ?? 0} pedidos`]);
   linhas.push(["   Repasse PREVISTO (escrow não liberado)", c.repassePrevisto ?? null, `${c.pedidosPrevistos ?? 0} pedidos`]);
+  if (projetado) {
+    linhas.push(["Pedidos elegíveis sem receita apurada", c.pedidosSemReceita]);
+    linhas.push(["Pedidos elegíveis sem repasse", c.pedidosSemRepasse]);
+    linhas.push(["Pedidos com devolução parcial incluídos", c.devolucoesParciais]);
+  }
   linhas.push(["Receita com custo (após cupons)", c.receitaComCusto ?? null, "Denominador da MC"]);
   linhas.push(["Receita sem custo (fora do LC)", c.receitaSemCusto ?? null, "Custo ausente nunca vira zero"]);
   linhas.push(["Repasse das linhas com custo", c.repasseComCusto ?? null]);
@@ -133,10 +140,13 @@ function fechamentoAoa(resultado, conta) {
   linhas.push(["MARGEM DE CONTRIBUIÇÃO (MC %)", pct(c.mc), "LC ÷ receita com custo"]);
   linhas.push(["Cobertura de custos (%)", c.coberturaCustosPercent ?? null, c.coberturaCustos || null]);
   linhas.push([]);
-  linhas.push(["3. Vendas em andamento (previsto, fora do LC)", "Valor"]);
+  linhas.push([projetado ? "3. Vendas pagas em andamento (dentro do LC projetado)" : "3. Vendas em andamento (previsto, fora do LC)", "Valor"]);
   linhas.push(["Pedidos", a.pedidos ?? 0]);
   linhas.push(["Receita prevista (após cupons)", a.receitaAposCupons ?? null]);
-  linhas.push(["Repasse previsto", a.repasse ?? null]);
+  if (projetado) {
+    linhas.push(["Repasse liquidado", a.repasseLiquidado ?? null]);
+    linhas.push(["Repasse previsto", a.repassePrevisto ?? null]);
+  } else linhas.push(["Repasse previsto", a.repasse ?? null]);
   linhas.push(["LC previsto", a.lc ?? null]);
   linhas.push(["MC prevista (%)", pct(a.mc)]);
   linhas.push([]);
@@ -150,12 +160,12 @@ function fechamentoAoa(resultado, conta) {
     linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "não informado (não descontado)"]);
   }
   linhas.push(["Afiliados manuais abatidos", s.affiliatesTotal ?? 0, s.affiliatesInformado > 0 && !s.affiliatesTotal ? "não abatido: AMS já no repasse" : null]);
-  linhas.push(["RESULTADO FINAL", s.finalResult ?? null, informado(s.finalResult) ? "LC − despesas" : `PENDENTE: falta ${(x.despesasPendentes || []).join(", ") || "—"}`]);
+  linhas.push(["RESULTADO FINAL", s.finalResult ?? null, informado(s.finalResult) ? "LC − despesas" : projetado ? "PENDENTE: faltam dados para apurar o LC" : `PENDENTE: falta ${(x.despesasPendentes || []).join(", ") || "—"}`]);
   linhas.push(["Margem final (%)", pct(s.finalMarginCalculated)]);
   linhas.push([]);
   linhas.push(["5. Já descontado no repasse (evidência; não deduzir de novo)", "Valor"]);
-  for (const [k, r] of [["comissao", "Comissão (líquida)"], ["servico", "Serviço (líquido)"], ["transacao", "Transação"], ["frete", "Frete real"], ["afiliados", "Afiliados (AMS)"], ["recargaAds", "Recarga de Ads"]]) {
-    linhas.push([r, ev[k] ?? 0]);
+  for (const [k, r] of [["comissao", "Comissão (líquida)"], ["servico", "Serviço (líquido)"], ["transacao", "Transação"], ...(projetado ? [["processamento", "Processamento"]] : []), ["frete", "Frete real"], ["afiliados", "Afiliados (AMS)"], ["recargaAds", "Recarga de Ads"]]) {
+    linhas.push([r, ev[k] ?? (projetado ? null : 0)]);
   }
   linhas.push([]);
   linhas.push(["6. Pendências", "Quantidade"]);
@@ -202,19 +212,21 @@ function montarWorkbook(resultado, { conta = null, snapshot = null } = {}) {
 
   abaAoa(wb, "01 Fechamento", fechamentoAoa(resultado, conta));
 
-  const comp = x.composicaoConcluidas || {};
+  const projetado = s.visaoFinanceira === "vendas_validas";
+  const elegiveis = new Set(pedidos.filter((p) => p["Incluído na visão"] === "Sim").map((p) => p["ID do pedido"]));
+  const comp = (projetado ? x.composicaoVendasValidas : x.composicaoConcluidas) || {};
   abaAoa(wb, "02 Composição", [
-    ["Composição financeira das vendas concluídas (soma do escrow, sinal original da API)", "Valor", "Tratamento"],
+    [projetado ? "Composição financeira das vendas válidas (soma do escrow, sinal original da API)" : "Composição financeira das vendas concluídas (soma do escrow, sinal original da API)", "Valor", "Tratamento"],
     ...ROTULO_COMPOSICAO.map(([k, r]) => [r, comp[k] ?? null, k === "escrow" || k === "escrowAposAjustes" ? "Base do repasse previsto" : "Já dentro do escrow: não deduzir de novo"]),
     [],
-    ["Repasse usado no LC (liquidado + previsto)", x.concluidas ? x.concluidas.repasse : null, "payout liberado quando existe; senão escrow"],
+    ["Repasse usado no LC (liquidado + previsto)", (projetado ? x.vendasValidas : x.concluidas)?.repasse ?? null, "payout liberado quando existe; senão escrow"],
   ]);
 
   aba(wb, "03 Todos os pedidos", pedidos, "Sem pedidos.");
   aba(wb, "04 Itens", resultado.detailedRows || [], "Sem itens no resultado.");
-  aba(wb, "05 Produtos", resultado.productRows || [], "Sem produtos concluídos.");
-  aba(wb, "06 Componentes da API", componentesApi(snapshot), "Snapshot não disponível neste Excel.");
-  aba(wb, "07 Regras de cobrança", resultado.ruleRows || [], "Nenhuma regra de cobrança informada pela API.");
+  aba(wb, "05 Produtos", resultado.productRows || [], projetado ? "Sem produtos na visão." : "Sem produtos concluídos.");
+  aba(wb, "06 Componentes da API", componentesApi(snapshot).filter((p) => !projetado || elegiveis.has(p["ID do pedido"])), "Snapshot não disponível neste Excel.");
+  aba(wb, "07 Regras de cobrança", (resultado.ruleRows || []).filter((p) => !projetado || elegiveis.has(p["ID do pedido"])), "Nenhuma regra de cobrança informada pela API.");
 
   const canc = new Set([rot.canceladaPaga, rot.canceladaNaoPaga, rot.naoPaga].filter(Boolean));
   aba(wb, "08 Cancelamentos", pedidos.filter((p) => canc.has(p.Classificação)).map((p) => ({
@@ -224,10 +236,11 @@ function montarWorkbook(resultado, { conta = null, snapshot = null } = {}) {
   })), "Sem cancelamentos.");
 
   const dev = new Set([rot.devolucaoIntegral, rot.devolucaoEmAndamento].filter(Boolean));
-  aba(wb, "09 Devoluções", pedidos.filter((p) => dev.has(p.Classificação) || p.Devoluções).map((p) => ({
+  aba(wb, "09 Devoluções", pedidos.filter((p) => dev.has(p.Classificação) || p.Devoluções || p["Situação da devolução"]).map((p) => ({
     "ID do pedido": p["ID do pedido"], Classificação: p.Classificação, Critério: p.Critério, "Status Shopee": p["Status Shopee"], Devoluções: p.Devoluções,
     "Faturamento bruto": p["Faturamento bruto"], "Reembolso ao comprador": p["Reembolso ao comprador"], Escrow: p.Escrow, "Payout liberado": p["Payout liberado"],
-    "Frete reverso": p["Frete reverso"], Situação: dev.has(p.Classificação) ? "Fora do LC" : "Devolução parcial: segue como venda com o repasse da Shopee",
+    "Frete reverso": p["Frete reverso"], ...(projetado ? { "Incluído na visão": p["Incluído na visão"] } : {}),
+    Situação: projetado ? p["Situação da devolução"] : dev.has(p.Classificação) ? "Fora do LC" : "Devolução parcial: segue como venda com o repasse da Shopee",
   })), "Sem devoluções.");
 
   aba(wb, "10 Repasses", pedidos.filter((p) => p["Situação do repasse"]).map((p) => ({
@@ -258,11 +271,18 @@ function montarWorkbook(resultado, { conta = null, snapshot = null } = {}) {
     ["Liberações consultadas até", cob.liberacoesConsultadasAte ?? null],
     ["Chamadas à API / falhas", cob.chamadasApi == null ? null : `${cob.chamadasApi} / ${cob.falhasApi}`],
     [],
-    ["Cobertura de custos das concluídas (%)", s.calculatedCoveragePercent ?? null],
+    [projetado ? "Cobertura das vendas válidas com receita apurada (%)" : "Cobertura de custos das concluídas (%)", s.calculatedCoveragePercent ?? null],
     ["Faixa", s.coberturaCustos || null],
   ]);
 
-  abaAoa(wb, "14 Metodologia", [["Item", "Regra"], ...(ehV20(resultado && resultado.summary) ? METODOLOGIA_2_0 : METODOLOGIA), ...Object.entries(rot).map(([k, r]) => [`Classe: ${r}`, k])]);
+  abaAoa(wb, "14 Metodologia", [["Item", "Regra"], ...(projetado ? [
+    ["População", "Concluídas e pedidos com pagamento confirmado em preparação, envio, transporte ou confirmação de recebimento."],
+    ["Exclusões", "Não pagos, cancelados, devoluções integrais e pedidos em devolução. A aba de devoluções identifica esses casos e as parciais."],
+    ["Devolução parcial", "Repasse informado pela Shopee e CMV de todas as unidades, sem reversão de estoque presumida."],
+    ["Repasse", "Por pedido, payout liquidado ou escrow previsto. Taxas e frete permanecem dentro do repasse."],
+    ["Cobertura", "LC e MC cobrem linhas com CMV, alíquota e repasse disponíveis. A cobertura usa a receita apurada."],
+    ["Resultado projetado", "LC menos Ads, FULL e demais despesas complementares. AMS já lançado no repasse não é deduzido novamente."],
+  ] : ehV20(s) ? METODOLOGIA_2_0 : METODOLOGIA), ...Object.entries(rot).map(([k, r]) => [`Classe: ${r}`, k])]);
   return wb;
 }
 

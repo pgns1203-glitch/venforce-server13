@@ -53,7 +53,7 @@ import { ResultadoTab } from "./ResultadoTab.jsx";
 import { ConciliacaoTab } from "./ConciliacaoTab.jsx";
 import { ResultadoDestaque } from "./mesa/ResultadoDestaque.jsx";
 import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mesa/ResultadoShopeeApi.jsx";
-import { baixarPlanilhaShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
+import { baixarPlanilhaShopeeApi, obterCalculoShopeeApi, processarFechamentoShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
 import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
 import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
 import { PainelSimuladorShopee } from "./mesa/SimuladorShopee.jsx";
@@ -202,6 +202,38 @@ export function MesaFechamento({
   }, [versaoVista, calculoVigenteId]);
   // O que a tela mostra como resultado Shopee via API: o processado agora ou o salvo.
   const pv = p || pSalvoShopee;
+  const visaoShopee = pv?.summary?.visaoFinanceira || "concluidas";
+  const [trocandoVisao, setTrocandoVisao] = useState(false);
+  const [erroVisao, setErroVisao] = useState(null);
+  const trocaVisaoRef = useRef(null);
+  useEffect(() => () => trocaVisaoRef.current?.abort(), [clienteSlug, clienteContaId, periodo, pv]);
+
+  async function trocarVisaoShopee(visaoFinanceira) {
+    if (trocandoVisao || !pv?.extracao?.id || visaoFinanceira === visaoShopee) return;
+    const controlador = new AbortController();
+    trocaVisaoRef.current = controlador;
+    setTrocandoVisao(true);
+    setErroVisao(null);
+    const calculoOrigemId = pv.calculoOrigemId ?? pv.calculo?.id;
+    const ajustesEnviados = { ...pv.ajustesEnviados, visaoFinanceira };
+    const contexto = { clienteSlug, clienteContaId, periodo };
+    try {
+      const resultado = calculoOrigemId
+        ? await obterCalculoShopeeApi({ ...contexto, calculoId: calculoOrigemId, visaoFinanceira }, { signal: controlador.signal })
+        : await processarFechamentoShopeeApi({
+          ...contexto, ajustes: ajustesEnviados, origem: "salva", extracaoId: pv.extracao.id,
+        }, { signal: controlador.signal });
+      if (controlador.signal.aborted) return;
+      f.adotarVisaoShopee({ ...resultado, ajustesEnviados, calculoOrigemId });
+    } catch (err) {
+      if (!controlador.signal.aborted) setErroVisao(err?.message || "Não foi possível alternar a visão.");
+    } finally {
+      if (trocaVisaoRef.current === controlador) {
+        trocaVisaoRef.current = null;
+        setTrocandoVisao(false);
+      }
+    }
+  }
   const [baixandoExcel, setBaixandoExcel] = useState(false);
   const [erroExcel, setErroExcel] = useState(null);
   // Resultado da API Shopee sem o Excel embutido: baixa sob demanda.
@@ -248,7 +280,7 @@ export function MesaFechamento({
     [versaoVista, pSalvoShopee, clienteSlug, clienteContaId, periodo, onSalvo, recarregarVersoes]
   );
 
-  const summary = p?.summary || (salvoSemProcessar ? salvo.summary : null);
+  const summary = pv?.summary || (salvoSemProcessar ? salvo.summary : null);
   // A leitura (GET /financeiro) tem um fechamento gravado da competência —
   // inclusive o legado, do cliente, sem operação registrada.
   const temLeituraSalva = !p && !!resultadoSalvo?.disponivel && !!resultadoSalvo.dados && resultadoSalvo.dados.status !== "nao_gerado";
@@ -317,7 +349,7 @@ export function MesaFechamento({
 
   // ── Ações ───────────────────────────────────────────────────────────
   async function baixarPlanilha() {
-    const fonte = p || pSalvoShopee;
+    const fonte = pv;
     const nome = fonte?.excelFileName || nomeDaPlanilhaProcessada({ marketplace: f.marketplace, periodo });
     if (fonte?.excelBase64) {
       baixarBlob(base64ParaBlob(fonte.excelBase64, TIPO_XLSX), nome);
@@ -333,7 +365,8 @@ export function MesaFechamento({
         clienteSlug,
         clienteContaId,
         periodo,
-        calculoId: fonte.calculo?.id ?? null,
+        calculoId: fonte.calculoOrigemId ?? fonte.calculo?.id ?? null,
+        visaoFinanceira: fonte.calculoOrigemId ? visaoShopee : undefined,
         extracaoId: fonte.extracao?.id ?? null,
         ajustes: fonte.ajustesEnviados || {},
         resultadoSha256: fonte.resultadoSha256 ?? null,
@@ -798,8 +831,12 @@ export function MesaFechamento({
       </VFBanner>
     ) : null;
   // Simulador (E3): só sobre uma versão salva — a aberta, ou a recém-salva.
-  const calculoParaSimular = !p ? calculoAbertoId : f.estado === "salvo" ? calculoVigenteId : null;
+  const calculoParaSimular = !p ? calculoAbertoId : f.estado === "salvo" ? (p.calculo?.id ?? calculoVigenteId) : null;
   const versaoSimulada = calculoParaSimular ? (versoesShopee.dados?.versoes || []).find((v) => v.id === calculoParaSimular) || null : null;
+  const rotuloVersaoSimulada = [
+    versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null,
+    visaoShopee === "vendas_validas" ? "Vendas válidas (projetado)" : null,
+  ].filter(Boolean).join(" · ");
   // Custos na base oficial: a partir do resultado Shopee em tela (produtos vendidos).
   const custosDisponiveis = shopeeApi && !!pv?.detailedRows?.length && !!f.statusShopee.base?.vinculada;
   // (sem hook: este trecho vem depois de retornos antecipados da mesa)
@@ -812,6 +849,15 @@ export function MesaFechamento({
         processadoNaoSalvo={!!p && f.estado !== "salvo"}
         onAbrirVersoes={() => setDrawer("versoes")}
       >
+        {pv?.extracao?.id && (
+          <div>
+            <select className="vf-select" aria-label="Visão financeira" value={visaoShopee}
+              disabled={trocandoVisao || processando || salvando} onChange={(e) => trocarVisaoShopee(e.target.value)}>
+              <option value="concluidas">Concluídas</option>
+              <option value="vendas_validas">Vendas válidas (projetado)</option>
+            </select>
+          </div>
+        )}
         {custosDisponiveis ? (
           <VFButton size="sm" variant="ghost" onClick={() => setDrawer("custos")}>
             Custos{semCustoShopee ? ` · ${semCustoShopee} sem custo` : ""}
@@ -847,7 +893,10 @@ export function MesaFechamento({
     conteudo = (
       <>
         {bannerVersaoAnterior}
+        {trocandoVisao && <p className="vf-field__hint" role="status">Carregando visão financeira…</p>}
+        {erroVisao && <p className="vf-status is-danger" role="alert">{erroVisao}</p>}
         <ResultadoShopeeApi
+          key={visaoShopee}
           processamento={pv}
           periodoLabel={periodoLabel}
           salvoEm={!p ? pSalvoShopee?.calculo?.criadoEm || entrega?.created_at || null : null}
@@ -1275,7 +1324,7 @@ export function MesaFechamento({
           clienteContaId={clienteContaId}
           periodo={periodo}
           calculoId={calculoParaSimular}
-          versaoRotulo={versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null}
+          versaoRotulo={rotuloVersaoSimulada || null}
           onClose={fecharDrawer}
         />
       )}
@@ -1286,7 +1335,7 @@ export function MesaFechamento({
           clienteContaId={clienteContaId}
           periodo={periodo}
           calculoId={calculoParaSimular}
-          versaoRotulo={versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null}
+          versaoRotulo={rotuloVersaoSimulada || null}
           onClose={fecharDrawer}
         />
       )}

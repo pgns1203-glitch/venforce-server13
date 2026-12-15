@@ -452,8 +452,9 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     // API Shopee: um processamento por vez (o backend também recusa com 409).
     if (modoShopeeApi && abortRef.current && estadoRef.current === "processando") return;
     const extracaoUsada = origemShopee === "salva" ? ultimaExtracaoShopee?.id ?? null : null;
+    const visaoFinanceira = processamento?.summary?.visaoFinanceira;
     const chaveShopee = modoShopeeApi
-      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemShopee, extracaoUsada, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""])
+      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemShopee, extracaoUsada, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? "", visaoFinanceira])
       : null;
     // "Refazer"/"Reprocessar" pede dados novos; o resto reaproveita a sessão.
     const forcar = opcoes?.forcar === true || custosDaBaseAtual;
@@ -480,7 +481,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
       if (modoShopeeApi) {
         // Os ajustes ENVIADOS ficam com o resultado: salvar manda exatamente
         // estes (o servidor recalcula e confere a impressão).
-        const ajustesEnviados = { ...ajustes };
+        const ajustesEnviados = { ...ajustes, ...(visaoFinanceira ? { visaoFinanceira } : {}) };
         resposta = await processarFechamentoShopeeApi(
           { clienteSlug, clienteContaId, periodo, ajustes: ajustesEnviados, origem: origemShopee, extracaoId: extracaoUsada },
           { signal: controlador.signal }
@@ -492,7 +493,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
           if (origemShopee === "shopee") {
             if (resposta?.extracao?.id) {
               cacheShopeeRef.current.set(
-                JSON.stringify([clienteSlug, clienteContaId, periodo, "salva", resposta.extracao.id, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? ""]),
+                JSON.stringify([clienteSlug, clienteContaId, periodo, "salva", resposta.extracao.id, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? "", visaoFinanceira]),
                 completo
               );
             }
@@ -575,7 +576,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
       setErro(normalizarErro(err));
       setEstado("form");
     }
-  }, [validacao, arquivos, mkt, clienteSlug, clienteId, clienteContaId, periodo, ajustes, modoApi, modoShopeeApi, fonteVendas, custosOrigemApi, temBaseApi, salvaBaseAoProcessar, nomeBase, base, statusApi, origemShopee, ultimaExtracaoShopee, statusShopee.recarregar]);
+  }, [validacao, arquivos, mkt, clienteSlug, clienteId, clienteContaId, periodo, ajustes, modoApi, modoShopeeApi, fonteVendas, custosOrigemApi, temBaseApi, salvaBaseAoProcessar, nomeBase, base, statusApi, origemShopee, ultimaExtracaoShopee, statusShopee.recarregar, processamento?.summary?.visaoFinanceira]);
 
   // Voltar aos arquivos/ajustes SEM perder o que foi escolhido (trocar a
   // planilha de custos, corrigir um ajuste). O resultado processado deixa de
@@ -590,6 +591,16 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     setEntregaSalva(null);
     setEstado("form");
   }, []);
+
+  const adotarVisaoShopee = useCallback((resultado) => {
+    setFonteShopee("api");
+    contextoDoProcessamentoRef.current = { clienteSlug, clienteContaId, periodo, marketplace: "shopee", fonteVendas: "api" };
+    setErro(null);
+    setDuplicidade(null);
+    setEntregaSalva(null);
+    setProcessamento(resultado);
+    setEstado("preview");
+  }, [clienteSlug, clienteContaId, periodo]);
 
   const salvar = useCallback(
     async ({ substituir = false, confirmarLegado = false } = {}) => {
@@ -621,6 +632,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
               periodo,
               ajustes: processamento.ajustesEnviados || ajustes,
               extracaoId: processamento.extracao.id,
+              calculoOrigemId: processamento.calculoOrigemId,
               resultadoSha256: processamento.resultadoSha256,
               substituir,
               confirmarSubstituicaoLegado: confirmarLegado,
@@ -629,6 +641,9 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
           );
           if (controladorShopee.signal.aborted) return;
           const entrega = r?.entrega || null;
+          if (r?.calculo?.id) {
+            setProcessamento({ ...processamento, calculo: r.calculo, calculoOrigemId: undefined });
+          }
           setEntregaSalva(entrega);
           setDuplicidade(null);
           setEstado("salvo");
@@ -835,6 +850,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     origemShopee,
     ultimaExtracaoShopee,
     definirOrigemShopee: setOrigemShopeeEscolhida,
+    adotarVisaoShopee,
     definirFonte,
     fonteTrocaPendente,
     confirmarTrocaFonte,

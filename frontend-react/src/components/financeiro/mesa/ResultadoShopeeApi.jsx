@@ -20,7 +20,7 @@ import { formatarValor, tomDoValor } from "../shared/ValorFinanceiro.jsx";
 import { VFButton } from "../../ui/VFButton/index.js";
 import { formatarDataHora } from "../../../utils/dates.js";
 import { GRUPOS_PENDENCIA_SHOPEE, classificarPendenciasShopee } from "../../../utils/financeiro/pendenciasShopeeApi.js";
-import { COMPONENTES_SHOPEE } from "../../../utils/financeiro/composicaoShopee.js";
+import { COMPONENTES_SHOPEE, ehMetodologia20 } from "../../../utils/financeiro/composicaoShopee.js";
 import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
 
 const FAIXA = {
@@ -100,16 +100,25 @@ export function degrausShopee(summary) {
   mov("cmv", "(−) CMV", -num(c.cmv));
   mov("imposto", "(−) Impostos", -num(c.imposto));
   total("lc", "Lucro de contribuição", c.lc, { soma: true, nota: `MC ${mc2(c.mc)} sobre a receita com custo` });
+  // Versão salva na metodologia 2.0: mostra como foi calculada (com taxa
+  // Venforce; despesa vazia = pendente). Fechamentos novos: regra vigente.
+  const v20 = ehMetodologia20(s);
   const desp = [
     ["ads", "(−) Ads", s.adsTotal],
+    ...(v20 ? [["venforce", "(−) Taxa Venforce", s.venforceTotal]] : []),
     ["afiliados", "(−) Afiliados", s.affiliatesTotal],
     ["full", "(−) FULL", s.fullCostTotal],
   ];
   for (const [chave, rotulo, v] of desp) {
     // Despesa opcional: vazio não desconta e não deixa o resultado pendente.
     if (!vazio(v)) mov(chave, rotulo, -Math.abs(Number(v)));
+    else if (v20 && chave !== "afiliados") passos.push({ chave, rotulo, valor: null, tipo: "pendente", nota: "não informado" });
   }
-  total("final", "Resultado final", s.finalResult, { soma: true, final: true, nota: null });
+  total("final", "Resultado final", s.finalResult, {
+    soma: true,
+    final: true,
+    nota: v20 && vazio(s.finalResult) ? "pendente até Ads, Venforce e FULL (metodologia 2.0 desta versão)" : null,
+  });
 
   // Barras: escala pela maior receita; saídas/entradas partem do total corrente.
   const escala = Math.max(num(c.receitaAntesCupons), num(c.receitaAposCupons), num(repasse), 1);
@@ -495,6 +504,17 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
                 ? "O LC e a MC abaixo cobrem apenas as vendas com custo cadastrado e não representam a operação do mês. Corrija os custos na base e recalcule. "
                 : ""}
               {bloqueantes.length > 0 ? `${bloqueantes.length} pendência(s) bloqueante(s): ${bloqueantes[0].mensagem}` : ""}
+            </p>
+          </div>
+        </div>
+      )}
+      {ehMetodologia20(s) && (
+        <div className="vf-banner is-info" role="status" data-testid="aviso-metodologia-20">
+          <div className="vf-banner__content">
+            <p className="vf-banner__title">Versão calculada na metodologia 2.0</p>
+            <p className="vf-banner__description">
+              Reaberta exatamente como foi salva: a taxa Venforce era descontada e despesa vazia deixava o resultado final pendente. Fechamentos novos
+              usam a metodologia vigente — para aplicá-la a este mês, use Recalcular com a base atual (sem consultar a Shopee).
             </p>
           </div>
         </div>

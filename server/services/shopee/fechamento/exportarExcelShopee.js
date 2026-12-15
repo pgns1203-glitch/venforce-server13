@@ -90,6 +90,14 @@ function pct(v) {
 
 const informado = (v) => v !== null && v !== undefined;
 
+// Versões salvas na metodologia 2.0 (antes de dez/2026) exportam com as
+// regras da época: taxa Venforce descontada e despesa não informada pendente.
+const VERSAO_2_0 = "shopee-api-calculo/2.0";
+const METODOLOGIA_2_0 = METODOLOGIA.map(([item, regra]) => (item === "Resultado final"
+  ? [item, "LC das concluídas − Ads − taxa Venforce − FULL (− afiliados manuais quando não há AMS no repasse). Só aparece com Ads, Venforce e FULL informados; despesa não informada fica pendente. (Metodologia 2.0, da época desta versão.)"]
+  : [item, regra]));
+const ehV20 = (s) => (s && s.versaoCalculo) === VERSAO_2_0;
+
 function fechamentoAoa(resultado, conta) {
   const s = resultado.summary || {};
   const x = s.shopee || {};
@@ -133,8 +141,14 @@ function fechamentoAoa(resultado, conta) {
   linhas.push(["MC prevista (%)", pct(a.mc)]);
   linhas.push([]);
   linhas.push(["4. Despesas e resultado final", "Valor", "Situação"]);
-  linhas.push(["Ads", s.adsTotal ?? null, informado(s.adsTotal) ? "informado" : "não informado (não descontado)"]);
-  linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "não informado (não descontado)"]);
+  if (ehV20(s)) {
+    linhas.push(["Ads", s.adsTotal ?? null, informado(s.adsTotal) ? "informado" : "PENDENTE (não informado)"]);
+    linhas.push(["Taxa Venforce", s.venforceTotal ?? null, informado(s.venforceTotal) ? "informado" : "PENDENTE (não informado)"]);
+    linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "PENDENTE (não informado)"]);
+  } else {
+    linhas.push(["Ads", s.adsTotal ?? null, informado(s.adsTotal) ? "informado" : "não informado (não descontado)"]);
+    linhas.push(["FULL", s.fullCostTotal ?? null, informado(s.fullCostTotal) ? "informado" : "não informado (não descontado)"]);
+  }
   linhas.push(["Afiliados manuais abatidos", s.affiliatesTotal ?? 0, s.affiliatesInformado > 0 && !s.affiliatesTotal ? "não abatido: AMS já no repasse" : null]);
   linhas.push(["RESULTADO FINAL", s.finalResult ?? null, informado(s.finalResult) ? "LC − despesas" : `PENDENTE: falta ${(x.despesasPendentes || []).join(", ") || "—"}`]);
   linhas.push(["Margem final (%)", pct(s.finalMarginCalculated)]);
@@ -248,7 +262,7 @@ function montarWorkbook(resultado, { conta = null, snapshot = null } = {}) {
     ["Faixa", s.coberturaCustos || null],
   ]);
 
-  abaAoa(wb, "14 Metodologia", [["Item", "Regra"], ...METODOLOGIA, ...Object.entries(rot).map(([k, r]) => [`Classe: ${r}`, k])]);
+  abaAoa(wb, "14 Metodologia", [["Item", "Regra"], ...(ehV20(resultado && resultado.summary) ? METODOLOGIA_2_0 : METODOLOGIA), ...Object.entries(rot).map(([k, r]) => [`Classe: ${r}`, k])]);
   return wb;
 }
 
@@ -256,4 +270,4 @@ function gerarExcelBuffer(resultado, opts = {}) {
   return XLSX.write(montarWorkbook(resultado, opts), { type: "buffer", bookType: "xlsx" });
 }
 
-module.exports = { montarWorkbook, gerarExcelBuffer, METODOLOGIA };
+module.exports = { montarWorkbook, gerarExcelBuffer, METODOLOGIA, METODOLOGIA_2_0 };

@@ -612,7 +612,7 @@ describe("Mesa · ADS do Mercado Ads (modelo B)", () => {
     expect(screen.queryByText("Manual")).not.toBeInTheDocument();
   });
 
-  it("trocar a competência mantém o ADS digitado à mão", async () => {
+  it("ADS digitado à mão fica na competência em que foi digitado: não vai para outro mês e volta ao retornar", async () => {
     redeComAds((opcoes) =>
       opcoes.params?.periodo === "2026-08" ? ADS_OK : { ok: true, disponivel: false, codigo: "ML_ADS_API_ERROR", motivo: "x" }
     );
@@ -626,7 +626,28 @@ describe("Mesa · ADS do Mercado Ads (modelo B)", () => {
     await waitFor(() => expect(chamadasAds().some(([, o]) => o.params?.periodo === "2026-09")).toBe(true));
     await abrirPreparo(usuario);
     expect((await screen.findAllByText(/O Mercado Livre não respondeu agora/)).length).toBeGreaterThan(0);
-    expect(campoAds()).toHaveValue("100,00");
+    expect(campoAds()).toHaveValue("");
+    rerender(<MesaFechamento {...props} periodo="2026-08" />);
+    await abrirPreparo(usuario);
+    await waitFor(() => expect(campoAds()).toHaveValue("100,00"));
+  });
+
+  it("valores digitados à mão não passam de um cliente/conta para outro", async () => {
+    redeComAds({ ok: true, disponivel: false, codigo: "ML_ADS_API_ERROR", motivo: "x" });
+    const usuario = userEvent.setup();
+    const { rerender } = await renderPlanilha(<MesaFechamento {...props} />);
+    await abrirPreparo(usuario);
+    await usuario.clear(campoAds());
+    await usuario.type(campoAds(), "77,00");
+    await usuario.type(screen.getByLabelText(/^FULL/), "33,00");
+    rerender(<MesaFechamento {...props} clienteContaId={99} />);
+    await abrirPreparo(usuario);
+    expect(campoAds()).toHaveValue("");
+    expect(screen.getByLabelText(/^FULL/)).toHaveValue("");
+    rerender(<MesaFechamento {...props} />);
+    await abrirPreparo(usuario);
+    await waitFor(() => expect(campoAds()).toHaveValue("77,00"));
+    expect(screen.getByLabelText(/^FULL/)).toHaveValue("33,00");
   });
 
   it("Shopee: ADS segue manual e nem consulta o Mercado Ads", async () => {

@@ -50,6 +50,9 @@ export const COMPONENTES_SHOPEE = {
   lc: { titulo: "Lucro de contribuição", familia: "lc", campo: "LC",
     origem: "Repasse − CMV − impostos, linha a linha, só das vendas concluídas com custo." },
   ads: { titulo: "Ads", familia: "despesa", resumo: "adsTotal", origem: "Valor informado pelo gestor em Ajustes do período (não vem da Shopee)." },
+  // Só em versões salvas na metodologia 2.0 (antes de dez/2026), que descontavam a taxa.
+  venforce: { titulo: "Taxa Venforce (metodologia 2.0)", familia: "despesa", resumo: "venforceTotal",
+    origem: "Valor informado pelo gestor quando esta versão foi salva. A taxa Venforce foi retirada dos fechamentos novos." },
   afiliados: { titulo: "Afiliados", familia: "despesa", resumo: "affiliatesTotal", origem: "Valor informado pelo gestor em Ajustes do período. Afiliados AMS já cobrados no repasse não devem ser lançados de novo." },
   full: { titulo: "FULL", familia: "despesa", resumo: "fullCostTotal", origem: "Valor informado pelo gestor em Ajustes do período." },
   final: { titulo: "Resultado final", familia: "final", resumo: "finalResult",
@@ -67,7 +70,7 @@ const PENDENCIAS_POR_COMPONENTE = {
   repasse: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW"],
   residuo: [...PEND_REPASSE, "DEVOLUCAO_PARCIAL", "DEVOLUCAO_COM_ESCROW", "AFILIADOS_JA_NO_ESCROW", "ADS_RECARGA_NO_REPASSE"],
   cmv: PEND_CUSTO, imposto: PEND_CUSTO, lc: [...PEND_CUSTO, ...PEND_REPASSE],
-  ads: [...PEND_DESPESA, "ADS_RECARGA_NO_REPASSE"], full: PEND_DESPESA,
+  ads: [...PEND_DESPESA, "ADS_RECARGA_NO_REPASSE"], venforce: PEND_DESPESA, full: PEND_DESPESA,
   afiliados: [...PEND_DESPESA, "AFILIADOS_JA_NO_ESCROW"], final: PEND_DESPESA,
 };
 
@@ -295,3 +298,8 @@ export function pedidosDoComponente(chave, pedidos, linhasPorPedido, { estado = 
   }
   return lista.sort((a, b) => Math.abs(num(b.valor)) - Math.abs(num(a.valor)));
 }
+
+// Versão salva na metodologia 2.0: taxa Venforce descontada e despesa vazia
+// deixava o resultado final pendente. Reaberta como foi calculada.
+export const METODOLOGIA_SHOPEE_2_0 = "shopee-api-calculo/2.0";
+export const ehMetodologia20 = (summary) => (summary && summary.versaoCalculo) === METODOLOGIA_SHOPEE_2_0;

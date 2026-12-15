@@ -46,6 +46,7 @@ import { useFullMercadoLivre, origemDoFull } from "./useFullMercadoLivre.js";
 import { useStatusFechamentoApi } from "./useStatusFechamentoApi.js";
 import { useSyncCentral } from "./useSyncCentral.js";
 
+const mesmosAjustes = (a, b) => Object.keys({ ...a, ...b }).every((k) => (a[k] ?? "") === (b[k] ?? ""));
 const AJUSTES_INICIAIS = { ads: "", affiliates: "", fullCost: "", additionalCosts: "" };
 const ARQUIVOS_INICIAIS = { sales: null, costs: null, ordersAll: null };
 const SALVAMENTO_INICIAL = { estado: "inativo", mensagem: null, base: null };
@@ -116,6 +117,13 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   estadoRef.current = estado;
   const [arquivos, setArquivos] = useState(ARQUIVOS_INICIAIS);
   const [ajustes, setAjustes] = useState(AJUSTES_INICIAIS);
+  // Valores digitados à mão pertencem a UM contexto (cliente × conta ×
+  // competência × marketplace): trocar o contexto guarda os dele e traz os do
+  // novo (ou vazio). Nada digitado para um mês vai parar em outro.
+  const ajustesAtuaisRef = useRef(ajustes);
+  ajustesAtuaisRef.current = ajustes;
+  const ajustesPorContextoRef = useRef(new Map());
+  const contextoAjustesRef = useRef(null);
   const [usarUploadDeCustos, setUsarUploadDeCustos] = useState(false);
   const [processamento, setProcessamento] = useState(null);
   const [erro, setErro] = useState(null);
@@ -262,19 +270,23 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     setNomeBaseNova(null);
     setSalvamentoBase(SALVAMENTO_INICIAL);
     setBaseSalva(null);
-    // ADS/FULL que a API preencheu são da conta+mês anterior: limpa, para
-    // não serem descontados (como "Manual") se a consulta nova falhar ou se
-    // o marketplace não tiver API. O que a pessoa digitou fica.
+    // ADS/FULL que a API preencheu são da conta+mês anterior: não são
+    // guardados como digitados (a API preenche de novo ao voltar). O que a
+    // pessoa digitou fica guardado NAQUELE contexto; o novo começa com os
+    // seus próprios valores (ou vazio) — nunca herda os do anterior.
     const adsAnterior = ultimoAdsDaApiRef.current;
     const fullAnterior = ultimoFullDaApiRef.current;
     ultimoAdsDaApiRef.current = null;
     ultimoFullDaApiRef.current = null;
-    setAjustes((a) => {
-      const limpar = (v, daApi) => (daApi !== null && String(v ?? "").trim() === daApi ? "" : v);
-      const ads = limpar(a.ads, adsAnterior);
-      const fullCost = limpar(a.fullCost, fullAnterior);
-      return ads === a.ads && fullCost === a.fullCost ? a : { ...a, ads, fullCost };
-    });
+    const limpar = (v, daApi) => (daApi !== null && String(v ?? "").trim() === daApi ? "" : v);
+    const atuais = ajustesAtuaisRef.current;
+    const digitados = { ...atuais, ads: limpar(atuais.ads, adsAnterior), fullCost: limpar(atuais.fullCost, fullAnterior) };
+    const chaveContexto = JSON.stringify([clienteSlug ?? null, clienteContaId ?? null, periodo ?? null, mkt ?? null]);
+    const anterior = contextoAjustesRef.current;
+    if (anterior !== null && anterior !== chaveContexto) ajustesPorContextoRef.current.set(anterior, digitados);
+    contextoAjustesRef.current = chaveContexto;
+    const proximos = anterior === chaveContexto ? digitados : ajustesPorContextoRef.current.get(chaveContexto) || AJUSTES_INICIAIS;
+    setAjustes((a) => (mesmosAjustes(a, proximos) ? a : proximos));
   }, [clienteSlug, clienteContaId, periodo, mkt]);
 
   const competencia = processamento?.competencia || null;

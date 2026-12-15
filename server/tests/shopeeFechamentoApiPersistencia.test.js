@@ -185,9 +185,52 @@ async function testarServico() {
   eq("extração não gravada é declarada", [r5.extracao, r5.avisoPersistencia && r5.avisoPersistencia.code], [null, "EXTRACAO_NAO_GRAVADA"]);
 
   await testarVersoes();
+  await testarMetodologiaHistorica();
 
   // Allowlist: "*" exato libera todas; lista explícita; vazio = nenhuma
   eq("allowlist: \"*\" libera; lista explícita sim; vazio não", [svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "*" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "147, 7" }), svc.contaLiberada(7, { SHOPEE_FECHAMENTO_API_CONTAS: "" })], [true, true, false]);
+}
+
+// P0 (hotfix #501): versões salvas na metodologia 2.0 reabrem, restauram e
+// exportam EXATAMENTE como foram calculadas; fechamento novo usa a 2.1.
+async function testarMetodologiaHistorica() {
+  const { calcularFechamentoShopeeApi } = require("../services/shopee/fechamento/calculoFinanceiroShopee");
+  const { buildShopeeCostMap } = require("../services/fechamentoFinanceiro/shopeePerformanceService");
+  const XLSX = require("xlsx");
+  const { deps, estado } = montarDeps();
+  await svc.gerarFechamentoShopeeApi({ ...P, origem: "shopee" }, deps); // extração 1
+  const { base, costRows } = await deps.buildCostRowsFromBase();
+  const snap = snapshotDe(7);
+  const gravar20 = async (ajustes) => {
+    const r = calcularFechamentoShopeeApi({ snapshot: snap, costMap: buildShopeeCostMap(costRows), ajustes, metodologia: "shopee-api-calculo/2.0" });
+    const sha = impressaoResultado(r);
+    const c = await deps.repo.gravarCalculo({}, { extracaoId: 1, clienteContaId: 7, competencia: "2026-11", versaoCalculo: "shopee-api-calculo/2.0", base, costRows, ajustes, resumo: {}, resultadoSha256: sha, criadoPor: 6 });
+    return { c, sha, r };
+  };
+  const pend = await gravar20({ ads: 10, venforce: 5, fullCost: null, affiliates: 0 });
+  const comp = await gravar20({ ads: 10, venforce: 5, fullCost: 0, affiliates: 0 });
+
+  const a = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: pend.c.id, incluirExcel: true }, deps);
+  eq("versão 2.0 reabre com a impressão gravada", a.resultadoSha256, pend.sha);
+  eq("versão 2.0: metodologia, Venforce e resultado pendente da época", [a.summary.versaoCalculo, a.summary.venforceTotal, a.summary.finalResult], ["shopee-api-calculo/2.0", 5, null]);
+  ok("versão 2.0: pendências de despesas da época", a.pendencias.some((p) => p.codigo === "DESPESAS_NAO_INFORMADAS"));
+  const b = await svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: comp.c.id }, deps);
+  eq("versão 2.0 completa: resultado = LC − Ads − Venforce − FULL", b.summary.finalResult, Math.round((b.summary.contributionProfitTotal - 10 - 5) * 100) / 100);
+
+  const wb = XLSX.read(Buffer.from(a.excelBase64, "base64"), { type: "buffer" });
+  const textoXlsx = wb.SheetNames.map((n) => JSON.stringify(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1 }))).join("\n");
+  ok("Excel da versão 2.0 traz a taxa Venforce e a regra da época", /Taxa Venforce/.test(textoXlsx) && /Metodologia 2\.0/.test(textoXlsx) && /shopee-api-calculo\/2\.0/.test(textoXlsx));
+
+  const antes = deps.repo.calculos.length;
+  const rest = await svc.salvarFechamentoShopeeApi({ ...P, restaurarCalculoIdRaw: comp.c.id, resultadoSha256Raw: comp.sha, userId: 6 }, deps);
+  eq("restaurar versão 2.0: mesmo cálculo, nada recalculado na metodologia nova", [rest.calculo.id, deps.repo.calculos.length], [comp.c.id, antes]);
+  eq("restaurar não chamou a Shopee", estado.extracoes, 1);
+
+  const novo = await svc.gerarFechamentoShopeeApi({ ...P, origem: "salva", ajustesRaw: { ads: "10", venforce: "5" } }, deps);
+  eq("fechamento novo: metodologia vigente, sem Venforce, resultado sem pendência", [novo.summary.versaoCalculo, "venforceTotal" in novo.summary, novo.summary.finalResult === null], ["shopee-api-calculo/2.1", false, false]);
+
+  deps.repo.calculos.find((c) => c.id === comp.c.id).versaoCalculo = "shopee-api-calculo/9.9";
+  await rejeita("metodologia desconhecida → 409 claro (nunca número diferente)", () => svc.obterCalculoShopeeApi({ ...P, calculoIdRaw: comp.c.id }, deps), "METODOLOGIA_NAO_SUPORTADA");
 }
 
 // E2: versões, comparação, restauração e trava do rascunho legado.

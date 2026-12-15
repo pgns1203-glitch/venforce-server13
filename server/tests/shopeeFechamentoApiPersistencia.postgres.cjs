@@ -159,7 +159,7 @@ async function main() {
     ok("payload_json sem snapshot cru nem base", !/order_income|escrow_amount|"costRows"/.test(JSON.stringify(linha.payload_json)));
     const calc = await pool.query("SELECT extracao_id, base_id, octet_length(custos_gz) > 0 AS tem_custos, ajustes_json, resumo_json FROM shopee_fechamento_calculos WHERE id = $1", [s1.calculo.id]);
     eq("cálculo: extração, base e custos congelados", [Number(calc.rows[0].extracao_id), calc.rows[0].base_id, calc.rows[0].tem_custos], [proc.extracao.id, 3, true]);
-    eq("cálculo: ajustes gravados", calc.rows[0].ajustes_json, { ads: 12.5, venforce: 0, affiliates: null, fullCost: 0 });
+    eq("cálculo: ajustes gravados (taxa Venforce não é mais gravada)", calc.rows[0].ajustes_json, { ads: 12.5, affiliates: null, fullCost: 0 });
 
     await rejeita("salvar de novo → 409 ENTREGA_JA_EXISTE com entregaId", () => svc.salvarFechamentoShopeeApi({ ...P, extracaoIdRaw: proc.extracao.id, ajustesRaw: ajustes, resultadoSha256Raw: proc.resultadoSha256 }, deps),
       (e) => e.statusCode === 409 && e.code === "ENTREGA_JA_EXISTE" && e.payload.entregaId === s1.entrega.id);

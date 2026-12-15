@@ -152,8 +152,16 @@ function custosCongelados(calculo) {
 
 // Motor puro + a pendência de base ausente. Única porta de cálculo: processar,
 // salvar e reabrir passam por aqui (o Portal e o Excel nunca recalculam).
-function calcular(snap, custos, ajustes) {
-  const resultado = calcularFechamentoShopeeApi({ snapshot: snap, costMap: custos.costMap, ajustes });
+// `metodologia`: só para reabrir/restaurar uma versão salva — reproduz a
+// metodologia em que ela foi calculada. Sem ela, a vigente (fechamento novo).
+function calcular(snap, custos, ajustes, metodologia) {
+  let resultado;
+  try {
+    resultado = calcularFechamentoShopeeApi({ snapshot: snap, costMap: custos.costMap, ajustes, ...(metodologia ? { metodologia } : {}) });
+  } catch (err) {
+    if (err && err.code === "METODOLOGIA_NAO_SUPORTADA") throw criarErro(409, `Esta versão foi calculada com uma metodologia que o motor não reproduz (${metodologia}).`, err.code);
+    throw err;
+  }
   if (!custos.costMap) {
     resultado.pendencias.unshift({
       codigo: "BASE_NAO_RESOLVIDA",
@@ -376,7 +384,7 @@ async function salvarFechamentoShopeeApi(
     ({ meta: extracao, snapshot: snap } = await carregarExtracaoSalva(ctx, extracaoIdRaw, deps));
     custos = await resolverCustos(ctx, deps);
   }
-  const resultado = calcular(snap, custos, ajustes);
+  const resultado = calcular(snap, custos, ajustes, calculoRestaurado ? calculoRestaurado.versaoCalculo : undefined);
   const sha = repo.impressaoResultado(resultado);
   if (sha !== shaVisto || (calculoRestaurado && sha !== calculoRestaurado.resultadoSha256)) {
     throw criarErro(409, "O resultado mudou desde o processamento (base de custos ou ajustes diferentes). Processe de novo antes de salvar.", "RESULTADO_DIVERGENTE");
@@ -494,6 +502,15 @@ async function salvarFechamentoShopeeApi(
   };
 }
 
+// Um cálculo salvo recalculado da extração gravada, com a base CONGELADA, os
+// ajustes gravados e a metodologia em que foi calculado. Usado ao reabrir e
+// pela verificação de produção (scripts/shopeeVerificarVersoesSalvas.js).
+function reproduzirCalculoSalvo(calculo, snapshot) {
+  const custos = custosCongelados(calculo);
+  const resultado = calcular(snapshot, custos, calculo.ajustes, calculo.versaoCalculo);
+  return { custos, resultado, sha: repo.impressaoResultado(resultado) };
+}
+
 // GET de um cálculo salvo: recalcula da extração gravada com a base CONGELADA
 // e os ajustes gravados, e confere a impressão. Paridade garantida: o que a
 // tela mostra e o Excel baixado são o MESMO resultado que foi salvo.
@@ -507,9 +524,7 @@ async function obterCalculoShopeeApi({ clienteSlugRaw, clienteContaIdRaw, period
   }
   const lida = await deps.repo.lerExtracao(deps.db, { id: calculo.extracaoId, clienteContaId: ctx.conta.id, competencia: ctx.competencia });
   if (!lida) throw criarErro(404, "A extração deste cálculo não está mais gravada.", "SEM_EXTRACAO_SALVA");
-  const custos = custosCongelados(calculo);
-  const resultado = calcular(lida.snapshot, custos, calculo.ajustes);
-  const sha = repo.impressaoResultado(resultado);
+  const { custos, resultado, sha } = reproduzirCalculoSalvo(calculo, lida.snapshot);
   if (sha !== calculo.resultadoSha256) {
     throw criarErro(
       409,
@@ -726,5 +741,6 @@ module.exports = {
   resolverContexto,
   contaLiberada,
   cardsShopee,
+  reproduzirCalculoSalvo,
   APP,
 };

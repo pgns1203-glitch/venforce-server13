@@ -160,6 +160,17 @@ describe("E1 · cascata Shopee interativa", () => {
     expect(formula).toHaveTextContent("= R$ 55,96");
   });
 
+  it("versão salva na metodologia 2.0 reabre como foi calculada: Venforce descontada, despesa vazia pendente, aviso", async () => {
+    const usuario = userEvent.setup();
+    render(<ResultadoShopeeApi processamento={processamento()} periodoLabel="Novembro/2026" />);
+    expect(screen.getByTestId("aviso-metodologia-20")).toHaveTextContent("Versão calculada na metodologia 2.0");
+    expect(cascata().querySelector('[data-degrau="venforce"]')).toHaveTextContent("R$ 250,00");
+    expect(cascata().querySelector('[data-degrau="ads"]')).toHaveTextContent("Pendente");
+    expect(cascata().querySelector('[data-degrau="final"] [title]').getAttribute("title")).toMatch(/pendente até Ads, Venforce e FULL/);
+    await abrir(usuario, "Resultado final");
+    expect(within(painel()).getByTestId("composicao-formula")).toHaveTextContent("Venforce R$ 250,00");
+  });
+
   it("linha da cascata inteira abre o painel (clique fora do rótulo)", async () => {
     const usuario = userEvent.setup();
     render(<ResultadoShopeeApi processamento={processamento()} periodoLabel="Novembro/2026" />);

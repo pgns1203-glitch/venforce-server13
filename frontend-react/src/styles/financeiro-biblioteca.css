@@ -1,0 +1,63 @@
+/* Biblioteca Financeira (Financeiro V3). Só classes vf-fin-bib-*; tokens --vf-* do DS. */
+.vf-fin-bib { display: flex; flex-direction: column; gap: var(--vf-sp-3); container-type: inline-size; container-name: fin-bib; }
+.vf-fin-bib__cabecalho { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--vf-sp-3); }
+.vf-fin-bib__titulo { margin: 0; font-size: var(--vf-fs-lg); color: var(--vf-text); }
+.vf-fin-bib-apoio { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+.vf-fin-bib__cabecalho > div:first-child p { margin: 2px 0 0; }
+.vf-fin-bib__ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: var(--vf-sp-2); }
+.vf-fin-bib__busca { width: 280px; max-width: 100%; }
+
+.vf-fin-bib-trilha { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--vf-fs-sm); color: var(--vf-text-secondary); }
+.vf-fin-bib-trilha__item { display: inline-flex; align-items: center; gap: 6px; }
+.vf-fin-bib-trilha strong { color: var(--vf-text); }
+.vf-fin-bib-trilha__link, .vf-fin-bib-lista-nome { appearance: none; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; color: var(--vf-primary); cursor: pointer; }
+.vf-fin-bib-trilha__link:hover, .vf-fin-bib-lista-nome:hover { text-decoration: underline; }
+.vf-fin-bib-trilha__link:focus-visible, .vf-fin-bib-lista-nome:focus-visible, .vf-fin-bib-pasta:focus-visible { outline: 2px solid var(--vf-primary); outline-offset: 2px; border-radius: var(--vf-radius-sm); }
+
+.vf-fin-bib-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--vf-sp-2); padding: 10px 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius-sm); background: var(--vf-surface-2); }
+.vf-fin-bib-form .vf-field { display: flex; flex-direction: column; gap: 4px; min-width: 260px; flex: 1; }
+.vf-fin-bib-pasta-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--vf-sp-2); }
+.vf-fin-bib-pasta-acoes > .vf-fin-bib-form { flex: 1; }
+
+.vf-fin-bib-secao { display: flex; flex-direction: column; gap: var(--vf-sp-2); }
+.vf-fin-bib-secao__titulo { margin: 0; font-size: var(--vf-fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--vf-text-secondary); font-weight: var(--vf-fw-semibold); }
+
+.vf-fin-bib-pastas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--vf-sp-2); }
+.vf-fin-bib-pasta { display: flex; align-items: center; gap: 10px; padding: 12px 14px; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.vf-fin-bib-pasta__icone { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: none; border-radius: var(--vf-radius-sm); background: var(--vf-primary-soft); color: var(--vf-primary); }
+.vf-fin-bib-pasta__texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.vf-fin-bib-pasta__texto strong { font-size: var(--vf-fs-sm); color: var(--vf-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-fin-bib-pasta__texto span { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+
+.vf-fin-bib-docs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--vf-sp-2); }
+.vf-fin-bib-doc { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 0; }
+.vf-fin-bib-doc__topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vf-fin-bib-tag { font-size: var(--vf-fs-xs); font-weight: var(--vf-fw-semibold); padding: 2px 8px; border-radius: 999px; background: var(--vf-primary-soft); color: var(--vf-primary); }
+.vf-fin-bib-tag.is-cenario { background: var(--vf-surface-2); color: var(--vf-text-secondary); border: 1px solid var(--vf-border); }
+.vf-fin-bib-doc__corpo { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.vf-fin-bib-doc__corpo:focus-visible { outline: 2px solid var(--vf-primary); outline-offset: 2px; border-radius: var(--vf-radius-sm); }
+.vf-fin-bib-doc__nome { font-size: var(--vf-fs-sm); color: var(--vf-text); }
+.vf-fin-bib-doc__conta { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+.vf-fin-bib-doc__rotulo { margin-top: 4px; font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+.vf-fin-bib-doc__valor { font-size: var(--vf-fs-lg); font-variant-numeric: tabular-nums; color: var(--vf-text); font-weight: var(--vf-fw-semibold); }
+.vf-fin-bib-doc__valor.is-negativo { color: var(--vf-danger); }
+.vf-fin-bib-doc__rodape { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--vf-border); }
+.vf-fin-bib-doc__rodape .vf-status { align-self: flex-start; }
+
+.vf-fin-bib-lista-nome { display: inline-flex; align-items: center; gap: 6px; font-weight: var(--vf-fw-semibold); text-align: left; }
+.vf-fin-bib .vf-table th[scope="row"] { text-align: left; }
+.vf-fin-bib-vazio { padding: var(--vf-sp-5) var(--vf-sp-3); }
+
+.vf-fin-bib-dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; margin: var(--vf-sp-3) 0; font-size: var(--vf-fs-sm); }
+.vf-fin-bib-dl > div { display: contents; }
+.vf-fin-bib-dl dt { color: var(--vf-text-secondary); }
+.vf-fin-bib-dl dd { margin: 0; color: var(--vf-text); }
+.vf-fin-bib-organizar { display: flex; flex-direction: column; gap: var(--vf-sp-2); padding: 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius-sm); background: var(--vf-surface-2); margin-bottom: var(--vf-sp-3); }
+.vf-fin-bib-organizar .vf-field { display: flex; flex-direction: column; gap: 4px; }
+.vf-fin-bib-organizar__acoes { display: flex; gap: var(--vf-sp-2); }
+.vf-fin-bib-detalhes__abrir { display: flex; justify-content: flex-end; }
+
+@container fin-bib (max-width: 640px) {
+  .vf-fin-bib__busca { width: 100%; }
+  .vf-fin-bib-dl { grid-template-columns: 1fr; }
+}

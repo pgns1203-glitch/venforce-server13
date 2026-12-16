@@ -500,6 +500,22 @@ async function ensureShopeeAdsDiarioSchema(db = pool) {
     aplicarMigrationSerializada(chave, shopeeAdsDiarioDdl(), SHOPEE_ADS_DIARIO_LOCK_KEY));
 }
 
+// Biblioteca Financeira: organização (pastas do cliente + onde cada documento
+// salvo está). Aditivo, 2 tabelas novas, só metadados. Garantida na primeira
+// utilização da Biblioteca.
+const FINANCEIRO_BIBLIOTECA_MIGRATION = "20261217_financeiro_biblioteca_organizacao.sql";
+const FINANCEIRO_BIBLIOTECA_LOCK_KEY = "vf:schema:financeiro_biblioteca";
+const financeiroBibliotecaEmCurso = new WeakMap();
+
+function financeiroBibliotecaDdl() {
+  return fs.readFileSync(path.join(migrationsDir, FINANCEIRO_BIBLIOTECA_MIGRATION), "utf8");
+}
+
+async function ensureFinanceiroBibliotecaSchema(db = pool) {
+  return singleFlight(financeiroBibliotecaEmCurso, db, (chave) =>
+    aplicarMigrationSerializada(chave, financeiroBibliotecaDdl(), FINANCEIRO_BIBLIOTECA_LOCK_KEY));
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // BLOCO 18 — GOVERNANÇA DE MIGRATIONS (inventário legível por máquina)
 // ───────────────────────────────────────────────────────────────────────────
@@ -820,6 +836,20 @@ const MIGRATIONS_INVENTARIO = [
     rollback: "DROP TABLE shopee_ads_coletas, shopee_ads_diario (nenhuma tabela existente é alterada)",
   },
   {
+    arquivo: FINANCEIRO_BIBLIOTECA_MIGRATION,
+    descricao:
+      "cria financeiro_biblioteca_pastas (pastas do cliente, aninháveis, sempre do mesmo cliente) e " +
+      "financeiro_biblioteca_itens (pasta/arquivamento de cada documento salvo: entrega de qualquer " +
+      "marketplace ou cenário) — só metadados de organização; aprovada em 16/12/2026",
+    tipo: "estrutural-aditiva",
+    auto: true,
+    runner: "schemaEnsure.ensureFinanceiroBibliotecaSchema",
+    idempotente: true,
+    risco: "baixo",
+    prerequisito: "nenhum. Aplicada na primeira utilização da Biblioteca, serializada por pg_advisory_xact_lock",
+    rollback: "DROP TABLE financeiro_biblioteca_itens, financeiro_biblioteca_pastas (nenhuma tabela existente é alterada)",
+  },
+  {
     arquivo: FINANCEIRO_CENARIOS_REVISOES_MIGRATION,
     descricao:
       "cria entregas_cliente_revisoes (cópia imutável da entrega ANTES de substituir o conteúdo, " +
@@ -879,6 +909,7 @@ module.exports = {
   ensureShopeeFechamentoApiSchema,
   ensureFinanceiroCenariosRevisoesSchema,
   ensureShopeeAdsDiarioSchema,
+  ensureFinanceiroBibliotecaSchema,
   ensureEntregasClienteSchema,
   ENTREGAS_CLIENTE_DDL,
   ensureAnunciosMargemProjetadaSnapshotSchema,

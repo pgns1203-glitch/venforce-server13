@@ -14,6 +14,8 @@ import { VFButton } from "../../ui/VFButton/index.js";
 import { VFBanner } from "../../ui/VFBanner/index.js";
 import { formatarValor } from "../shared/ValorFinanceiro.jsx";
 import { consultarCustosShopeeApi, aplicarCustosShopeeApi } from "../../../services/fechamentoShopeeApi.js";
+import { visaoDoResumoShopee } from "../../../utils/financeiro/composicaoShopee.js";
+import { ResumoNumeros } from "./MesaV3.jsx";
 import {
   linhasDeCusto,
   preencherEmMassa,
@@ -160,6 +162,25 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
   }, [confirmando]);
 
   const base = consulta.dados?.base;
+  // Impacto antes da tabela: o que falta custo e quanto da receita fica fora do LC.
+  const visao = processamento?.summary ? visaoDoResumoShopee(processamento.summary) : null;
+  const receitaSemCusto = Number(visao?.resultado?.receitaSemCusto);
+  const receitaVisao = Number(visao?.resultado?.receitaAposCupons);
+  const parciais = linhas.filter((l) => l.custoParcial).length;
+  const impacto = [
+    { id: "produtos", rotulo: "Produtos vendidos", valor: String(linhas.length) },
+    { id: "semCusto", rotulo: "Sem custo", valor: String(contagem.semCusto), apoio: "custo ausente não vira zero", tom: contagem.semCusto ? "perigo" : undefined },
+    parciais ? { id: "parciais", rotulo: "Custo parcial", valor: String(parciais), apoio: "parte das vendas sem custo", tom: "atencao" } : null,
+    Number.isFinite(receitaSemCusto)
+      ? {
+          id: "receitaSemCusto",
+          rotulo: "Receita sem custo",
+          valor: brl(receitaSemCusto),
+          apoio: receitaVisao > 0 ? `${((receitaSemCusto / receitaVisao) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% da receita · fora do LC neste fechamento` : "fora do LC neste fechamento",
+          tom: receitaSemCusto > 0 ? "atencao" : undefined,
+        }
+      : null,
+  ];
   const suspeitas = pendentes.filter((p) => p.variacao !== null && Math.abs(p.variacao) > LIMITE_VARIACAO_SUSPEITA);
 
   return (
@@ -179,6 +200,9 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
           Grava na <strong>base oficial</strong> (o mesmo cadastro da tela Bases, por Item + Model), com registro de quem alterou, do valor anterior e do
           horário. Só o custo muda; o imposto da base fica como está. As versões salvas mantêm os custos congelados.
         </p>
+
+        <ResumoNumeros itens={impacto} ariaLabel="Impacto dos custos no fechamento" testId="impacto-custos" />
+        <p className="vf-field__hint">Ordenado pelo que falta custo e, depois, pela receita do produto.</p>
 
         {consulta.erro ? (
           <VFBanner tone="danger" role="alert">
@@ -334,6 +358,7 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
                 </th>
                 <th scope="col">Produto · Item · Model · SKU</th>
                 <th scope="col" className="vf-num">Qtd</th>
+                <th scope="col" className="vf-num">Receita</th>
                 <th scope="col" className="vf-num">Custo na base</th>
                 <th scope="col" className="vf-num">Novo custo</th>
               </tr>
@@ -355,12 +380,14 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
                         {l.model ? ` · ${l.model}` : ""}
                         {l.skus.length ? ` · ${l.skus.join(", ")}` : ""}
                       </span>
+                      {l.custoParcial ? <span className="vf-status is-warning">custo parcial no fechamento</span> : null}
                       {conflito ? <span className="vf-status is-warning"> item com variações na base: use o Model</span> : null}
                       {!l.model && alvos.get(l.chave)?.model ? (
                         <span className="vf-fin-versoes__meta">venda sem Model · na base: Model {alvos.get(l.chave).model}</span>
                       ) : null}
                     </td>
                     <td className="vf-num">{l.quantidade}</td>
+                    <td className="vf-num">{brl(l.receitaAposCupons)}</td>
                     <td className="vf-num">
                       {(() => {
                         const emUso = custoEmUso(l, atual);

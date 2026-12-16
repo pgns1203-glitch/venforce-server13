@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { VFDrawer } from "../../ui/VFDrawer/index.js";
 import { VFButton } from "../../ui/VFButton/index.js";
+import { ResumoNumeros } from "./MesaV3.jsx";
 import { VFBanner } from "../../ui/VFBanner/index.js";
 import { formatarValor } from "../shared/ValorFinanceiro.jsx";
 import { formatarDataHora } from "../../../utils/dates.js";
@@ -112,11 +113,45 @@ function TabelaLimitada({ itens, testid, cabecalho, linha, vazio }) {
   );
 }
 
+function textoDiferenca(dif, fmt) {
+  if (dif === null || dif === undefined || dif === 0) return "—";
+  if (fmt === brl) return brl(dif);
+  if (fmt === fracao) return `${dif > 0 ? "+" : ""}${(dif * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} p.p.`;
+  if (fmt === pct) return `${dif > 0 ? "+" : ""}${dif.toLocaleString("pt-BR")} p.p.`;
+  return (dif > 0 ? "+" : "") + dif.toLocaleString("pt-BR");
+}
+
+// A diferença de fração (MC) vem arredondada a 2 casas do servidor (0,0006 vira
+// 0): para não dizer "sem mudança" quando 13,61% → 13,55%, usa depois − antes.
+function diferencaExibida(t, fmt) {
+  const a = t?.antes === null || t?.antes === undefined ? NaN : Number(t.antes);
+  const d = t?.depois === null || t?.depois === undefined ? NaN : Number(t.depois);
+  if (fmt === fracao && Number.isFinite(a) && Number.isFinite(d)) return d - a;
+  return t?.diferenca;
+}
+
+// Os três números que decidem a leitura da comparação, antes da tabela.
+function resumoDaComparacao(totais) {
+  return [
+    ["resultadoFinal", "Resultado final", brl, true],
+    ["lc", "Lucro de contribuição", brl, false],
+    ["mc", "Margem de contribuição", fracao, false],
+  ]
+    .filter(([k]) => totais[k])
+    .map(([k, rotulo, fmt, destaque]) => {
+      const t = totais[k];
+      const dif = diferencaExibida(t, fmt);
+      const valor = dif === null || dif === undefined ? "—" : dif === 0 ? "sem mudança" : `${fmt === brl && dif > 0 ? "+" : ""}${textoDiferenca(dif, fmt)}`;
+      return { id: k, rotulo, valor, apoio: `${fmt(t.antes)} → ${fmt(t.depois)}`, tom: dif > 0 ? "positivo" : dif < 0 ? "negativo" : undefined, destaque };
+    });
+}
+
 function Comparacao({ dados, rotuloA, rotuloB }) {
   const { totais = {}, vendas = {}, custos = {}, ajustes = {} } = dados;
   const ajustesMudados = Object.entries(ajustes);
   return (
     <div data-testid="comparacao-versoes">
+      <ResumoNumeros itens={resumoDaComparacao(totais)} ariaLabel={`Diferença de ${rotuloA} para ${rotuloB}`} testId="comparacao-resumo" />
       <div className="vf-table-wrap">
         <table className="vf-table vf-table--compact" data-testid="comparacao-totais">
           <thead>
@@ -130,13 +165,13 @@ function Comparacao({ dados, rotuloA, rotuloB }) {
           <tbody>
             {TOTAIS.filter(([k]) => totais[k]).map(([k, rotulo, fmt]) => {
               const t = totais[k];
-              const dif = t.diferenca;
+              const dif = diferencaExibida(t, fmt);
               return (
                 <tr key={k}>
                   <th scope="row">{rotulo}</th>
                   <td className="vf-num">{fmt(t.antes)}</td>
                   <td className="vf-num">{fmt(t.depois)}</td>
-                  <td className={`vf-num${dif < 0 ? " is-negativo" : ""}`}>{dif === null || dif === 0 ? "—" : fmt === brl ? brl(dif) : fmt === fracao ? `${dif > 0 ? "+" : ""}${(dif * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} p.p.` : fmt === pct ? `${dif > 0 ? "+" : ""}${dif.toLocaleString("pt-BR")} p.p.` : (dif > 0 ? "+" : "") + dif.toLocaleString("pt-BR")}</td>
+                  <td className={`vf-num${dif < 0 ? " is-negativo" : ""}`}>{textoDiferenca(dif, fmt)}</td>
                 </tr>
               );
             })}

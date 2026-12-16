@@ -1,0 +1,245 @@
+/* ============================================================================
+   Financeiro V3 · fechamento Shopee via API — mesa aprovada no piloto Figr.
+   Escopo: só a ilha do Financeiro (financeiro-main.jsx) e só classes vf-fin-sv3-*
+   ou regras sob .vf-fin-mesa--shopee-v3. Nenhum componente global é redefinido.
+   Só tokens oficiais (--vf-*): temas claro e escuro vêm deles.
+   ============================================================================ */
+
+/* ── Layout da mesa ───────────────────────────────────────────────────── */
+.vf-fin-mesa--shopee-v3 .vf-fin-mesa__topo { grid-template-columns: minmax(0, 1fr) 316px; align-items: start; }
+.vf-fin-mesa--shopee-v3 .vf-fin-mesa__principal { gap: var(--vf-sp-3); }
+
+/* Faixa de contexto: versão · visões · estado (fica à vista ao rolar) */
+.vf-fin-mesa--shopee-v3 .vf-fin-versao {
+  position: sticky;
+  top: 0;
+  z-index: var(--vf-z-sticky);
+  margin: 0;
+  padding: var(--vf-sp-2) var(--vf-sp-3);
+  gap: var(--vf-sp-3);
+  background: color-mix(in srgb, var(--vf-bg) 90%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--vf-border);
+  border-radius: var(--vf-radius);
+}
+.vf-fin-sv3-visoes { flex-wrap: wrap; }
+.vf-fin-sv3-visoes .vf-segmented__item { height: auto; min-height: calc(var(--vf-control-h-sm) - 4px); }
+.vf-fin-sv3-visoes__valor {
+  font-family: var(--vf-font-display);
+  font-weight: var(--vf-fw-bold);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--vf-fs-xs);
+  color: var(--vf-text-secondary);
+}
+.vf-fin-sv3-visoes .is-active .vf-fin-sv3-visoes__valor { color: var(--vf-text); }
+
+/* ── Faixa de etapas ──────────────────────────────────────────────────── */
+.vf-fin-sv3-etapas {
+  display: flex;
+  align-items: center;
+  gap: var(--vf-sp-3);
+  padding: var(--vf-sp-2) var(--vf-sp-3);
+  background: var(--vf-surface);
+  border: 1px solid var(--vf-border);
+  border-radius: var(--vf-radius);
+}
+.vf-fin-sv3-etapas__progresso { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); white-space: nowrap; }
+.vf-fin-sv3-etapas__lista { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px var(--vf-sp-3); flex: 1; min-width: 0; }
+.vf-fin-sv3-etapa { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--vf-radius-sm); min-width: 0; }
+.vf-fin-sv3-etapa.is-atual, .vf-fin-sv3-etapa.is-atencao { background: var(--vf-surface-2); }
+.vf-fin-sv3-etapa__marca {
+  width: 20px; height: 20px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--vf-border-strong);
+  font-size: 11px; font-weight: var(--vf-fw-bold);
+  color: var(--vf-text-secondary);
+  background: var(--vf-surface);
+}
+.vf-fin-sv3-etapa.is-feita .vf-fin-sv3-etapa__marca { background: var(--vf-success-strong); border-color: var(--vf-success-strong); color: #fff; }
+.vf-fin-sv3-etapa.is-atencao .vf-fin-sv3-etapa__marca { border-color: var(--vf-warning); color: var(--vf-warning-strong); }
+.vf-fin-sv3-etapa.is-atual .vf-fin-sv3-etapa__marca { border-color: var(--vf-primary); color: var(--vf-primary-strong); box-shadow: 0 0 0 3px var(--vf-primary-soft); }
+.vf-fin-sv3-etapa__texto { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; }
+.vf-fin-sv3-etapa__titulo { font-size: var(--vf-fs-sm); color: var(--vf-text-secondary); white-space: nowrap; }
+.vf-fin-sv3-etapa.is-atual .vf-fin-sv3-etapa__titulo,
+.vf-fin-sv3-etapa.is-atencao .vf-fin-sv3-etapa__titulo { color: var(--vf-text); font-weight: var(--vf-fw-semibold); }
+.vf-fin-sv3-etapa__detalhe { font-size: var(--vf-fs-xs); color: var(--vf-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.vf-fin-sv3-etapa.is-atencao .vf-fin-sv3-etapa__detalhe { color: var(--vf-warning-strong); }
+.vf-fin-sv3-etapa__acao {
+  border: 0; background: none; padding: 2px 4px; border-radius: 4px;
+  font: inherit; font-size: var(--vf-fs-xs); font-weight: var(--vf-fw-semibold);
+  color: var(--vf-primary-strong); cursor: pointer; white-space: nowrap;
+}
+.vf-fin-sv3-etapa__acao:hover { background: var(--vf-primary-soft); }
+.vf-fin-sv3-etapa__acao:disabled { color: var(--vf-text-muted); cursor: not-allowed; background: none; }
+.vf-fin-sv3-etapa__acao:focus-visible { outline: 2px solid var(--vf-focus-color); outline-offset: 2px; }
+
+/* ── Painel de resultados: 2 linhas de cartões ────────────────────────── */
+.vf-fin-sv3-resultado {
+  display: flex; flex-direction: column; gap: var(--vf-sp-3);
+  padding: var(--vf-sp-4);
+  background: var(--vf-surface);
+  border: 1px solid var(--vf-border);
+  border-radius: var(--vf-radius);
+}
+.vf-fin-sv3-resultado__linha { display: flex; flex-direction: column; gap: var(--vf-sp-2); }
+.vf-fin-sv3-resultado__grupo {
+  font-size: var(--vf-fs-2xs); font-weight: var(--vf-fw-semibold);
+  letter-spacing: var(--vf-ls-caps); text-transform: uppercase;
+  color: var(--vf-text-secondary);
+}
+.vf-fin-sv3-resultado__cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--vf-sp-3); }
+.vf-fin-sv3-resultado__linha[data-linha="apos-despesas"] .vf-fin-sv3-resultado__cartoes { grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.8fr); }
+
+.vf-fin-sv3-cartao {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  padding: var(--vf-sp-3) var(--vf-sp-4);
+  background: var(--vf-surface-2);
+  border: 1px solid var(--vf-border);
+  border-radius: var(--vf-radius-sm);
+}
+.vf-fin-sv3-cartao__rotulo { font-size: var(--vf-fs-xs); font-weight: var(--vf-fw-semibold); color: var(--vf-text-secondary); }
+.vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor {
+  font-family: var(--vf-font-display);
+  font-size: var(--vf-fs-xl);
+  font-weight: var(--vf-fw-bold);
+  line-height: var(--vf-lh-tight);
+  letter-spacing: var(--vf-ls-tight, -0.01em);
+  font-variant-numeric: tabular-nums;
+  color: var(--vf-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vf-fin-sv3-cartao__apoio { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); line-height: var(--vf-lh-snug); }
+.vf-fin-sv3-cartao__complemento { display: flex; flex-direction: column; gap: 1px; margin-top: 2px; font-size: var(--vf-fs-xs); color: var(--vf-text-muted); line-height: var(--vf-lh-snug); }
+.vf-fin-sv3-cartao .vf-status { align-self: flex-start; margin-top: 2px; }
+
+/* LC e MC: protagonistas do resultado operacional */
+.vf-fin-sv3-cartao.is-destaque { background: var(--vf-primary-soft); border-color: var(--vf-primary-border); }
+.vf-fin-sv3-cartao.is-destaque .vf-fin-sv3-cartao__rotulo { color: var(--vf-primary-strong); }
+.vf-fin-sv3-cartao.is-destaque .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { font-size: var(--vf-fs-2xl, 1.75rem); font-weight: var(--vf-fw-extrabold); color: var(--vf-primary-strong); }
+.vf-fin-sv3-cartao.is-destaque.is-negativo .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { color: var(--vf-danger-strong); }
+.vf-fin-sv3-cartao.is-destaque.is-alerta { background: var(--vf-warning-bg, var(--vf-surface-2)); border-color: var(--vf-warning); }
+
+/* Resultado final: destaque do bloco após despesas */
+.vf-fin-sv3-cartao.is-final { background: var(--vf-surface); border-width: 1px; border-left: 4px solid var(--vf-border-strong); }
+.vf-fin-sv3-cartao.is-final .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { font-size: var(--vf-fs-2xl, 1.75rem); font-weight: var(--vf-fw-extrabold); }
+.vf-fin-sv3-cartao.is-final.is-positivo { border-left-color: var(--vf-success); }
+.vf-fin-sv3-cartao.is-final.is-positivo .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { color: var(--vf-success-strong); }
+.vf-fin-sv3-cartao.is-final.is-negativo { border-left-color: var(--vf-danger); }
+.vf-fin-sv3-cartao.is-final.is-negativo .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { color: var(--vf-danger-strong); }
+.vf-fin-sv3-cartao.is-final.is-pendente { border-left-color: var(--vf-warning); }
+.vf-fin-sv3-cartao.is-final.is-pendente .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { color: var(--vf-warning-strong); }
+.vf-fin-sv3-cartao__delta {
+  align-self: flex-start; margin-top: 2px;
+  padding: 2px 8px; border-radius: var(--vf-radius-pill);
+  background: var(--vf-primary-soft); color: var(--vf-primary-strong);
+  font-size: var(--vf-fs-xs); font-weight: var(--vf-fw-semibold); font-variant-numeric: tabular-nums;
+}
+
+.vf-fin-sv3-resultado__rodape { display: flex; flex-wrap: wrap; gap: var(--vf-sp-1) var(--vf-sp-4); border-top: 1px solid var(--vf-border); padding-top: var(--vf-sp-2); }
+.vf-fin-sv3-detalhe { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); min-width: 0; }
+.vf-fin-sv3-detalhe > summary { cursor: pointer; font-weight: var(--vf-fw-semibold); color: var(--vf-text-secondary); list-style-position: inside; }
+.vf-fin-sv3-detalhe > summary:hover { color: var(--vf-text); }
+.vf-fin-sv3-detalhe[open] { flex-basis: 100%; }
+.vf-fin-sv3-base { margin: var(--vf-sp-2) 0 0; display: grid; gap: 2px; }
+.vf-fin-sv3-base > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--vf-sp-2); }
+.vf-fin-sv3-base dt { color: var(--vf-text-secondary); font-weight: var(--vf-fw-semibold); }
+.vf-fin-sv3-base dd { margin: 0; font-variant-numeric: tabular-nums; color: var(--vf-text); }
+.vf-fin-sv3-origem { margin: var(--vf-sp-2) 0 0; color: var(--vf-text-muted); line-height: var(--vf-lh-snug); }
+
+/* ── Cascata em passos recolhíveis ────────────────────────────────────── */
+.vf-fin-sv3-cascata { flex: none; }
+.vf-fin-sv3-blocos { display: flex; flex-direction: column; gap: 2px; }
+.vf-fin-sv3-bloco { border-radius: var(--vf-radius-sm); }
+.vf-fin-sv3-bloco.is-aberto { background: var(--vf-surface-2); }
+.vf-fin-sv3-bloco__cabeca { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); align-items: center; gap: var(--vf-sp-3); padding: 2px var(--vf-sp-2); }
+.vf-fin-sv3-bloco__toggle {
+  display: flex; align-items: center; gap: var(--vf-sp-2);
+  background: none; border: 0; padding: 6px 0;
+  font: inherit; font-size: var(--vf-fs-sm); color: var(--vf-text); text-align: left; cursor: pointer; white-space: nowrap;
+}
+.vf-fin-sv3-bloco__toggle:disabled { cursor: default; }
+.vf-fin-sv3-bloco__toggle:focus-visible { outline: 2px solid var(--vf-focus-color); outline-offset: 2px; border-radius: 4px; }
+.vf-fin-sv3-bloco__chevron { color: var(--vf-text-muted); flex: none; transition: transform var(--vf-duration-fast) var(--vf-ease); }
+.vf-fin-sv3-bloco.is-aberto .vf-fin-sv3-bloco__chevron { transform: rotate(90deg); }
+.vf-fin-sv3-bloco__toggle:disabled .vf-fin-sv3-bloco__chevron { opacity: 0; }
+.vf-fin-sv3-bloco__passo {
+  width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  font-size: 11px; font-weight: var(--vf-fw-bold);
+  background: var(--vf-primary-soft); color: var(--vf-primary-strong);
+}
+.vf-fin-sv3-bloco.is-final .vf-fin-sv3-bloco__passo { background: var(--vf-success-bg, var(--vf-primary-soft)); color: var(--vf-success-strong); }
+.vf-fin-sv3-bloco__nome { font-weight: var(--vf-fw-bold); }
+.vf-fin-sv3-bloco__qtd { font-size: var(--vf-fs-xs); color: var(--vf-text-muted); }
+.vf-fin-sv3-bloco__total .vf-fin-mesa-cascata__degrau.is-sem-rotulo { grid-template-columns: minmax(0, 1fr) 128px; }
+.vf-fin-sv3-bloco__filhos { padding: 0 var(--vf-sp-2) var(--vf-sp-2); }
+.vf-fin-sv3-bloco__filhos[hidden] { display: none; }
+.vf-fin-sv3-bloco__filhos .vf-fin-mesa-cascata__degrau { grid-template-columns: minmax(200px, 270px) minmax(0, 1fr) 128px; }
+.vf-fin-sv3-bloco__filhos .vf-fin-mesa-cascata__degrau.is-recuo .vf-fin-mesa-cascata__rotulo { padding-left: 34px; }
+.vf-fin-sv3-bloco__filhos .vf-fin-mesa-cascata__degrau.is-soma { border-top: 1px solid var(--vf-border); padding-top: 6px; }
+
+/* ── Painel de ferramentas ────────────────────────────────────────────── */
+.vf-fin-sv3-ferramentas { display: flex; flex-direction: column; padding: 0; overflow: hidden; position: sticky; top: 64px; }
+.vf-fin-sv3-ferramentas__cabecalho { padding: var(--vf-sp-3) var(--vf-sp-4); border-bottom: 1px solid var(--vf-border); }
+.vf-fin-sv3-ferramentas__lista { list-style: none; margin: 0; padding: var(--vf-sp-2); display: flex; flex-direction: column; gap: 2px; }
+.vf-fin-sv3-ferramenta {
+  width: 100%;
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: var(--vf-sp-3);
+  padding: var(--vf-sp-2);
+  background: none; border: 1px solid transparent; border-radius: var(--vf-radius-sm);
+  font: inherit; color: var(--vf-text); text-align: left; cursor: pointer;
+}
+.vf-fin-sv3-ferramenta:hover:not(:disabled) { background: var(--vf-surface-hover); border-color: var(--vf-border); }
+.vf-fin-sv3-ferramenta:focus-visible { outline: 2px solid var(--vf-focus-color); outline-offset: 1px; }
+.vf-fin-sv3-ferramenta:disabled { cursor: not-allowed; opacity: .6; }
+.vf-fin-sv3-ferramenta__icone { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--vf-radius-sm); background: var(--vf-primary-soft); color: var(--vf-primary-strong); }
+.vf-fin-sv3-ferramenta__texto { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.vf-fin-sv3-ferramenta__texto strong { font-size: var(--vf-fs-sm); }
+.vf-fin-sv3-ferramenta__texto span { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); line-height: var(--vf-lh-snug); }
+.vf-fin-sv3-ferramentas__rodape { border-top: 1px solid var(--vf-border); }
+
+/* ── Detalhamento em abas ─────────────────────────────────────────────── */
+.vf-fin-sv3-detalhamento { scroll-margin-top: 72px; padding: 14px 16px; }
+.vf-fin-sv3-detalhamento .vf-fin-mesa-cascata__cabecalho { margin-bottom: 0; }
+.vf-fin-sv3-aba .vf-table th[scope="row"] { text-align: left; }
+.vf-fin-sv3-aba[hidden] { display: none; }
+.vf-fin-sv3-aba { padding-top: var(--vf-sp-2); min-width: 0; overflow-x: auto; }
+
+/* ── Responsivo (pela largura da mesa: a sidebar abre e fecha) ────────── */
+@container fin-mesa (max-width: 1080px) {
+  .vf-fin-mesa--shopee-v3 .vf-fin-mesa__topo { grid-template-columns: minmax(0, 1fr) 280px; }
+}
+@container fin-mesa (max-width: 900px) {
+  .vf-fin-mesa--shopee-v3 .vf-fin-mesa__topo { grid-template-columns: minmax(0, 1fr); }
+  .vf-fin-sv3-ferramentas { position: static; }
+}
+@container fin-principal (max-width: 860px) {
+  .vf-fin-sv3-etapas__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { font-size: var(--vf-fs-lg); }
+  .vf-fin-sv3-cartao.is-destaque .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor,
+  .vf-fin-sv3-cartao.is-final .vf-fin-sv3-cartao__valor.vf-fin-mesa-kpi__valor { font-size: var(--vf-fs-xl); }
+}
+@container fin-principal (max-width: 620px) {
+  .vf-fin-sv3-etapas { flex-direction: column; align-items: stretch; }
+  .vf-fin-sv3-etapas__lista { grid-template-columns: minmax(0, 1fr); }
+  .vf-fin-sv3-resultado__cartoes,
+  .vf-fin-sv3-resultado__linha[data-linha="apos-despesas"] .vf-fin-sv3-resultado__cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vf-fin-sv3-cartao.is-final { grid-column: 1 / -1; }
+  .vf-fin-sv3-bloco__cabeca { grid-template-columns: minmax(0, 1fr) 128px; }
+  .vf-fin-sv3-bloco__total .vf-fin-mesa-cascata__trilho { display: none; }
+  .vf-fin-sv3-bloco__total .vf-fin-mesa-cascata__degrau.is-sem-rotulo { grid-template-columns: 128px; }
+  .vf-fin-sv3-bloco__filhos .vf-fin-mesa-cascata__degrau { grid-template-columns: 150px minmax(0, 1fr) 110px; }
+  .vf-fin-sv3-bloco__filhos .vf-fin-mesa-cascata__degrau.is-recuo .vf-fin-mesa-cascata__rotulo { padding-left: 12px; }
+}
+@container fin-principal (max-width: 480px) {
+  .vf-fin-sv3-resultado__cartoes,
+  .vf-fin-sv3-resultado__linha[data-linha="apos-despesas"] .vf-fin-sv3-resultado__cartoes { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vf-fin-sv3-bloco__chevron { transition: none; }
+}
+
+/* O style.css legado do Portal também define .vf-tabs/.vf-tab (caixa com padding e
+   margem). Dentro do detalhamento valem as abas V2 (sublinhado + indicador). */
+.vf-fin-sv3-detalhamento .vf-tabs { background: none; border: 0; border-bottom: 1px solid var(--vf-border); border-radius: 0; padding: 0; margin: 0; }
+.vf-fin-sv3-detalhamento .vf-tab { flex: none; border-radius: 0; }

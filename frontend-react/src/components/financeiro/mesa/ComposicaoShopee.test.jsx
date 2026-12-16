@@ -69,7 +69,12 @@ function processamento(extra = {}) {
 }
 
 const cascata = () => screen.getByTestId("cascata-shopee-api");
-const abrir = (usuario, rotulo) => usuario.click(within(cascata()).getByRole("button", { name: new RegExp(`${rotulo}.*ver composição`) }));
+// A cascata abre recolhida em passos; "Expandir tudo" mostra os componentes.
+const abrir = async (usuario, rotulo) => {
+  const expandir = within(cascata()).queryByRole("button", { name: "Expandir tudo" });
+  if (expandir) await usuario.click(expandir);
+  await usuario.click(within(cascata()).getByRole("button", { name: new RegExp(`${rotulo}.*ver composição`) }));
+};
 const painel = () => screen.getByTestId("painel-composicao-shopee");
 
 describe("E1 · cascata Shopee interativa", () => {

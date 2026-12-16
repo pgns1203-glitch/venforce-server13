@@ -58,6 +58,7 @@ import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./me
 import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
 import { PainelSimuladorShopee } from "./mesa/SimuladorShopee.jsx";
 import { PainelPrecosShopee } from "./mesa/PrecosShopee.jsx";
+import { FaixaEtapas, PainelFerramentas, SeletorVisao } from "./mesa/MesaV3.jsx";
 import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
@@ -204,6 +205,29 @@ export function MesaFechamento({
   const pv = p || pSalvoShopee;
   const visaoShopee = pv?.summary?.visaoFinanceira || "concluidas";
   const [trocandoVisao, setTrocandoVisao] = useState(false);
+  const [abaDetalheShopee, setAbaDetalheShopee] = useState("comercial");
+  // Resumo da OUTRA visão (concluídas × vendas válidas) para comparar sem trocar.
+  // Chave: mesma extração, mesmo cálculo de origem e mesmos ajustes.
+  const [outraVisaoShopee, setOutraVisaoShopee] = useState(null);
+  const chaveVisaoShopee = pv?.extracao?.id
+    ? `${pv.extracao.id}|${pv.calculoOrigemId ?? pv.calculo?.id ?? "novo"}|${JSON.stringify({ ...(pv.ajustesEnviados || {}), visaoFinanceira: undefined })}`
+    : null;
+  const outraVisao = visaoShopee === "concluidas" ? "vendas_validas" : "concluidas";
+  const outraVisaoValida = outraVisaoShopee && outraVisaoShopee.chave === chaveVisaoShopee && outraVisaoShopee.visao === outraVisao ? outraVisaoShopee.summary : null;
+  const calculoDaVisaoId = pv?.calculoOrigemId ?? pv?.calculo?.id ?? null;
+  useEffect(() => {
+    // Fechamento salvo: lê a outra visão do MESMO cálculo gravado (o servidor
+    // reabre a extração e a base congeladas — não consulta a Shopee).
+    if (!chaveVisaoShopee || !calculoDaVisaoId || outraVisaoValida || f.marketplace !== "shopee") return undefined;
+    const controlador = new AbortController();
+    Promise.resolve()
+      .then(() => obterCalculoShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId: calculoDaVisaoId, visaoFinanceira: outraVisao }, { signal: controlador.signal }))
+      .then((r) => {
+        if (!controlador.signal.aborted && r?.summary) setOutraVisaoShopee({ chave: chaveVisaoShopee, visao: outraVisao, summary: r.summary });
+      })
+      .catch(() => {});
+    return () => controlador.abort();
+  }, [chaveVisaoShopee, calculoDaVisaoId, outraVisao, outraVisaoValida, clienteSlug, clienteContaId, periodo, f.marketplace]);
   const [erroVisao, setErroVisao] = useState(null);
   const trocaVisaoRef = useRef(null);
   useEffect(() => () => trocaVisaoRef.current?.abort(), [clienteSlug, clienteContaId, periodo, pv]);
@@ -224,6 +248,11 @@ export function MesaFechamento({
           ...contexto, ajustes: ajustesEnviados, origem: "salva", extracaoId: pv.extracao.id,
         }, { signal: controlador.signal });
       if (controlador.signal.aborted) return;
+      // A visão que sai vira a de comparação (mesma extração/cálculo/ajustes).
+      if (pv?.summary) {
+        const chave = `${pv.extracao.id}|${calculoOrigemId ?? "novo"}|${JSON.stringify({ ...(ajustesEnviados || {}), visaoFinanceira: undefined })}`;
+        setOutraVisaoShopee({ chave, visao: visaoShopee, summary: pv.summary });
+      }
       f.adotarVisaoShopee({ ...resultado, ajustesEnviados, calculoOrigemId });
     } catch (err) {
       if (!controlador.signal.aborted) setErroVisao(err?.message || "Não foi possível alternar a visão.");
@@ -569,10 +598,15 @@ export function MesaFechamento({
         detalhes.pendencias = resumoPendenciasShopee(resultadoShopee.pendencias);
         if (semDespesas > 0) e.estado = "atencao";
         acoes.pendencias = pendShopee.total
-          ? { rotulo: "Ver", onClick: () => { const el = document.getElementById("pendencias-shopee-api"); el?.setAttribute("open", ""); el?.scrollIntoView?.({ behavior: "smooth", block: "center" }); } }
+          ? { rotulo: "Ver", onClick: verPendenciasShopee }
           : null;
       }
     }
+  }
+
+  function verPendenciasShopee() {
+    setAbaDetalheShopee("pendencias");
+    document.getElementById("vf-shopee-api-detalhamento")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
 
   const etapasDoPainel = etapas.map((e) => ({
@@ -850,43 +884,64 @@ export function MesaFechamento({
         onAbrirVersoes={() => setDrawer("versoes")}
       >
         {pv?.extracao?.id && (
-          <div>
-            <select className="vf-select" aria-label="Visão financeira" value={visaoShopee}
-              disabled={trocandoVisao || processando || salvando} onChange={(e) => trocarVisaoShopee(e.target.value)}>
-              <option value="concluidas">Concluídas</option>
-              <option value="vendas_validas">Vendas válidas (projetado)</option>
-            </select>
-          </div>
+          <SeletorVisao
+            valor={visaoShopee}
+            valores={{ [visaoShopee]: pv?.summary?.finalResult, ...(outraVisaoValida ? { [outraVisao]: outraVisaoValida.finalResult } : {}) }}
+            desabilitado={trocandoVisao || processando || salvando}
+            onTrocar={trocarVisaoShopee}
+          />
         )}
-        {custosDisponiveis ? (
-          <VFButton size="sm" variant="ghost" onClick={() => setDrawer("custos")}>
-            Custos{semCustoShopee ? ` · ${semCustoShopee} sem custo` : ""}
-          </VFButton>
-        ) : null}
-        {pv ? (
-          <VFButton
-            size="sm"
-            variant="ghost"
-            disabled={!calculoParaSimular}
-            title={calculoParaSimular ? "Simular sobre esta versão (não altera o fechamento, a base nem a Shopee)" : "Salve o fechamento para simular sobre a versão"}
-            onClick={() => setDrawer("simular")}
-          >
-            Simular
-          </VFButton>
-        ) : null}
-        {pv ? (
-          <VFButton
-            size="sm"
-            variant="ghost"
-            disabled={!calculoParaSimular}
-            title={calculoParaSimular ? "Simular preços sobre esta versão (nenhum preço é alterado na Shopee)" : "Salve o fechamento para simular preços sobre a versão"}
-            onClick={() => setDrawer("precos")}
-          >
-            Preços
-          </VFButton>
-        ) : null}
+        {pv && (
+          <span className={`vf-status ${visaoShopee === "vendas_validas" ? "is-warning" : !p ? "is-success" : "is-info"}`}>
+            {visaoShopee === "vendas_validas" ? "Projeção" : !p ? "Salvo" : "Não salvo"}
+          </span>
+        )}
       </BarraVersaoShopee>
     ) : null;
+
+  const nVersoesShopee = versoesShopee.dados?.versoes?.length ?? 0;
+  const ferramentasShopee = shopeeApi
+    ? [
+        {
+          id: "custos",
+          titulo: "Custos",
+          apoio: semCustoShopee ? `${semCustoShopee} produto(s) sem custo na base` : "Base oficial de custos da operação",
+          tom: custosDisponiveis ? (semCustoShopee ? "warning" : "success") : null,
+          disabled: !custosDisponiveis,
+          motivo: !f.statusShopee.base?.vinculada ? "Sem base de custos vinculada" : "Disponível com o resultado em tela",
+          onClick: () => setDrawer("custos"),
+        },
+        {
+          id: "simular",
+          titulo: "Simular cenário",
+          apoio: "Custo, Ads, alíquota e despesas sobre a versão salva",
+          disabled: !calculoParaSimular,
+          motivo: "Salve o fechamento para simular sobre a versão",
+          onClick: () => setDrawer("simular"),
+        },
+        {
+          id: "precos",
+          titulo: "Simular preços",
+          apoio: "Preço por produto — nenhum preço é alterado na Shopee",
+          disabled: !calculoParaSimular,
+          motivo: "Salve o fechamento para simular preços sobre a versão",
+          onClick: () => setDrawer("precos"),
+        },
+        {
+          id: "versoes",
+          titulo: `Versões${nVersoesShopee ? ` (${nVersoesShopee})` : ""}`,
+          apoio: nVersoesShopee ? "Abrir e comparar o que mudou entre salvos" : "Nenhuma versão salva ainda",
+          onClick: () => setDrawer("versoes"),
+        },
+        {
+          id: "preparar",
+          titulo: "Preparar / recalcular",
+          apoio: "Conta na API, extração gravada, base atual e ajustes",
+          disabled: processando || salvando,
+          onClick: abrirPreparar,
+        },
+      ]
+    : [];
 
   let conteudo;
   if ((p && shopeeApi) || pSalvoShopee) {
@@ -900,8 +955,9 @@ export function MesaFechamento({
           processamento={pv}
           periodoLabel={periodoLabel}
           salvoEm={!p ? pSalvoShopee?.calculo?.criadoEm || entrega?.created_at || null : null}
-          onBaixarExcel={podeBaixarExcel ? baixarPlanilha : null}
-          onPendencias={() => document.getElementById("pendencias-shopee-api")?.setAttribute("open", "")}
+          outraVisao={outraVisaoValida}
+          abaDetalhe={abaDetalheShopee}
+          onAbaDetalhe={setAbaDetalheShopee}
         />
       </>
     );
@@ -1013,7 +1069,7 @@ export function MesaFechamento({
   ) : null;
 
   return (
-    <div className={`vf-fin-mesa${shopeeApi ? " vf-fin-mesa--compacta" : ""}`}>
+    <div className={`vf-fin-mesa${shopeeApi ? " vf-fin-mesa--compacta vf-fin-mesa--shopee-v3" : ""}`}>
       <div className="vf-fin-mesa__topo">
         <div className={`vf-fin-mesa__principal${processando && p ? " is-atualizando" : ""}`} aria-busy={processando ? "true" : undefined}>
           {f.erro && (
@@ -1132,14 +1188,26 @@ export function MesaFechamento({
           )}
 
           {barraVersao}
+          {shopeeApi && <FaixaEtapas etapas={etapasDoPainel} />}
           {conteudo}
           {conciliacaoAvulsa}
         </div>
 
-        <PainelEtapas titulo={`Fechamento de ${periodoLabel}`} subtitulo={`${feitas} de ${etapas.length} etapas concluídas`} etapas={etapasDoPainel}>
-          {rodape}
-          {erroEntrega && <span className="vf-status is-danger" role="alert">{erroEntrega}</span>}
-        </PainelEtapas>
+        {shopeeApi ? (
+          <PainelFerramentas
+            titulo={`Fechamento de ${periodoLabel}`}
+            subtitulo={`${feitas} de ${etapas.length} etapas concluídas`}
+            ferramentas={ferramentasShopee}
+          >
+            {rodape}
+            {erroEntrega && <span className="vf-status is-danger" role="alert">{erroEntrega}</span>}
+          </PainelFerramentas>
+        ) : (
+          <PainelEtapas titulo={`Fechamento de ${periodoLabel}`} subtitulo={`${feitas} de ${etapas.length} etapas concluídas`} etapas={etapasDoPainel}>
+            {rodape}
+            {erroEntrega && <span className="vf-status is-danger" role="alert">{erroEntrega}</span>}
+          </PainelEtapas>
+        )}
       </div>
 
       {linhas.length > 0 && <ProdutosMesa

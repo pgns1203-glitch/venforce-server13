@@ -172,3 +172,24 @@ export function PainelFerramentas({ titulo, subtitulo, ferramentas, children }) 
     </aside>
   );
 }
+
+// Linha de números-resumo (impacto, diferença entre versões, resultado de
+// cenário). Cada item: { id, rotulo, valor, apoio?, tom? ("positivo" |
+// "negativo" | "atencao" | "perigo"), destaque? }.
+export function ResumoNumeros({ itens, ariaLabel, testId }) {
+  const lista = (itens || []).filter(Boolean);
+  if (!lista.length) return null;
+  return (
+    <dl className="vf-fin-sv3-numeros" aria-label={ariaLabel} data-testid={testId}>
+      {lista.map((i) => (
+        <div key={i.id} className={`vf-fin-sv3-numero${i.tom ? ` is-${i.tom}` : ""}${i.destaque ? " is-destaque" : ""}`} data-numero={i.id}>
+          <dt>{i.rotulo}</dt>
+          <dd>
+            <strong>{i.valor}</strong>
+            {i.apoio ? <span>{i.apoio}</span> : null}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

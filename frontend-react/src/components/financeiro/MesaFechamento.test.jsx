@@ -2099,6 +2099,47 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     expect(shopeeApi.salvar).not.toHaveBeenCalled();
   });
 
+  it("recalcular depois de gravar custo, a partir da versão SALVA aberta, usa as vendas, os ajustes e a visão dela", async () => {
+    const salvo = respostaShopeeApi();
+    shopeeApi.calculo.mockResolvedValue({
+      ...salvo,
+      origem: "calculo_salvo",
+      calculo: { id: 9, ajustes: { ads: 1500, affiliates: 120.5, fullCost: null, visaoFinanceira: "vendas_validas" } },
+      extracao: { ...(salvo.extracao || {}), id: 501 },
+      summary: { ...salvo.summary, visaoFinanceira: "vendas_validas" },
+    });
+    shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
+    shopeeApi.processar.mockResolvedValue(respostaShopeeApi());
+    shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [], entregaAtual: null });
+    shopeeApi.consultarCustos.mockResolvedValue(CONSULTA);
+    shopeeApi.aplicarCustos.mockResolvedValue({ ok: true, lote: "x", base: CONSULTA.base, aplicados: [{ item: "10", model: "", acao: "atualizado", custoAnterior: 20, custoNovo: 35 }] });
+    rede.requisitar.mockImplementation(async (caminho) =>
+      caminho === "/entregas-cliente/7"
+        ? { ok: true, entrega: { id: 7, payload_json: { summary: salvo.summary, detailedRowsCompletas: true, detailedRows: [], metadados: { fonteVendas: "api-shopee", shopeeApi: { calculoId: 9, extracaoId: 501 } } } } }
+        : vinculosCom({ marketplace: "shopee", contaId: 42 })
+    );
+    const entrega = { id: 7, periodo: "2026-08", cliente_conta_id: 42, publicado: false, token_publico: null, created_at: "2026-12-10T13:00:00Z" };
+    const usuario = userEvent.setup();
+    render(<MesaFechamento {...props} marketplace="shopee" entrega={entrega} />);
+    await screen.findByTestId("resultado-shopee-api");
+    await usuario.click(screen.getByRole("button", { name: "Custos" }));
+    const p = await screen.findByTestId("painel-custos-shopee");
+    await within(p).findByText("R$ 20,00");
+    await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");
+    await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\) na base oficial/ }));
+    await usuario.click(within(within(p).getByTestId("confirmacao-custos")).getByRole("button", { name: "Gravar na base" }));
+    await within(p).findByText(/1 custo\(s\) gravado\(s\)/);
+    expect(shopeeApi.processar).not.toHaveBeenCalled();
+    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(1));
+    expect(shopeeApi.processar.mock.calls[0][0]).toMatchObject({
+      origem: "salva",
+      extracaoId: 501,
+      ajustes: { ads: "1500", affiliates: "120,5", fullCost: "", visaoFinanceira: "vendas_validas" },
+    });
+    expect(shopeeApi.salvar).not.toHaveBeenCalled();
+  });
+
   it("selecionar + % sobre o custo da base preenche o novo custo; cancelar não grava", async () => {
     const usuario = userEvent.setup();
     const p = await abrirCustos(usuario);

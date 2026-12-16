@@ -49,6 +49,13 @@ import { useSyncCentral } from "./useSyncCentral.js";
 
 const mesmosAjustes = (a, b) => Object.keys({ ...a, ...b }).every((k) => (a[k] ?? "") === (b[k] ?? ""));
 const AJUSTES_INICIAIS = { ads: "", affiliates: "", fullCost: "", additionalCosts: "" };
+
+// Ajustes gravados numa versão Shopee (números ou null) → campos da mesa.
+// null/ausente = não informado (campo vazio), nunca zero.
+function ajustesDaVersao(gravados) {
+  const campo = (v) => (v === null || v === undefined || String(v).trim() === "" ? "" : String(v).replace(".", ","));
+  return { ...AJUSTES_INICIAIS, ads: campo(gravados.ads), affiliates: campo(gravados.affiliates), fullCost: campo(gravados.fullCost) };
+}
 const ARQUIVOS_INICIAIS = { sales: null, costs: null, ordersAll: null };
 const SALVAMENTO_INICIAL = { estado: "inativo", mensagem: null, base: null };
 
@@ -453,18 +460,26 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   // (pendências, "+ Custo"). No modo API, os custos gravados no sync não têm
   // essa correção — então recalcula com a base atual. (Também chamado direto
   // como onClick: o evento não tem essa chave.)
+  // `opcoes.fonte` (só API Shopee): recalcular A PARTIR de uma versão salva
+  // aberta — mesmas vendas (extração), mesmos ajustes e mesma visão dela. Sem
+  // isso, o recálculo usaria os campos da mesa (vazios ao só abrir a versão) e
+  // perderia Ads/Afiliados/FULL e a visão gravados.
   const processar = useCallback(async (opcoes) => {
     const custosDaBaseAtual = opcoes?.custosDaBaseAtual === true;
+    const fonte = modoShopeeApi && opcoes?.fonte && typeof opcoes.fonte === "object" ? opcoes.fonte : null;
     if (!validacao.ok) {
       setErro({ mensagem: validacao.problemas[0], codigo: "validacao", status: 0 });
       return;
     }
     // API Shopee: um processamento por vez (o backend também recusa com 409).
     if (modoShopeeApi && abortRef.current && estadoRef.current === "processando") return;
-    const extracaoUsada = origemShopee === "salva" ? ultimaExtracaoShopee?.id ?? null : null;
-    const visaoFinanceira = processamento?.summary?.visaoFinanceira;
+    const origemUsada = fonte?.extracaoId ? "salva" : origemShopee;
+    const extracaoUsada = fonte?.extracaoId ?? (origemShopee === "salva" ? ultimaExtracaoShopee?.id ?? null : null);
+    const visaoFinanceira = fonte ? fonte.visaoFinanceira : processamento?.summary?.visaoFinanceira;
+    const ajustesUsados = fonte?.ajustes ? ajustesDaVersao(fonte.ajustes) : ajustes;
+    if (fonte?.ajustes) setAjustes((a) => (mesmosAjustes(a, ajustesUsados) ? a : ajustesUsados));
     const chaveShopee = modoShopeeApi
-      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemShopee, extracaoUsada, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? "", visaoFinanceira])
+      ? JSON.stringify([clienteSlug, clienteContaId, periodo, origemUsada, extracaoUsada, ajustesUsados.ads ?? "", ajustesUsados.affiliates ?? "", ajustesUsados.fullCost ?? "", visaoFinanceira])
       : null;
     // "Refazer"/"Reprocessar" pede dados novos; o resto reaproveita a sessão.
     const forcar = opcoes?.forcar === true || custosDaBaseAtual;
@@ -491,16 +506,16 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
       if (modoShopeeApi) {
         // Os ajustes ENVIADOS ficam com o resultado: salvar manda exatamente
         // estes (o servidor recalcula e confere a impressão).
-        const ajustesEnviados = { ...ajustes, ...(visaoFinanceira ? { visaoFinanceira } : {}) };
+        const ajustesEnviados = { ...ajustesUsados, ...(visaoFinanceira ? { visaoFinanceira } : {}) };
         resposta = await processarFechamentoShopeeApi(
-          { clienteSlug, clienteContaId, periodo, ajustes: ajustesEnviados, origem: origemShopee, extracaoId: extracaoUsada },
+          { clienteSlug, clienteContaId, periodo, ajustes: ajustesEnviados, origem: origemUsada, extracaoId: extracaoUsada },
           { signal: controlador.signal }
         );
         if (!controlador.signal.aborted) {
           const completo = { ...resposta, ajustesEnviados, processadoEm: new Date().toISOString() };
           cacheShopeeRef.current.set(chaveShopee, completo);
           // Nova extração gravada: a próxima vez usa ela (sem Shopee).
-          if (origemShopee === "shopee") {
+          if (origemUsada === "shopee") {
             if (resposta?.extracao?.id) {
               cacheShopeeRef.current.set(
                 JSON.stringify([clienteSlug, clienteContaId, periodo, "salva", resposta.extracao.id, ajustes.ads ?? "", ajustes.affiliates ?? "", ajustes.fullCost ?? "", visaoFinanceira]),
@@ -913,7 +928,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     // (ex.: depois de corrigir a base vinculada). Nenhum endpoint novo.
     reprocessar: () => processar({ forcar: true }),
     // Depois de corrigir custos na base (pendências / "+ Custo").
-    reprocessarComBaseAtual: () => processar({ custosDaBaseAtual: true }),
+    reprocessarComBaseAtual: (fonte = null) => processar({ custosDaBaseAtual: true, fonte }),
     voltarAoFormulario,
     salvar,
     substituir,

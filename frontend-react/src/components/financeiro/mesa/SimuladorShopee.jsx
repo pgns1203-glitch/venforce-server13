@@ -169,16 +169,19 @@ export function PainelSimuladorShopee({ clienteSlug, clienteContaId, periodo, ca
   };
 
   const listaComparar = cenarios.lista.filter((c) => comparar.has(c.id));
+  const pontosDePartida = cenarios.lista.filter((c) => !c.arquivado).slice(0, 6);
+  const deltaFinal = ref && cen && ref.resultadoFinal !== null && cen.resultadoFinal !== null ? delta(ref.resultadoFinal, cen.resultadoFinal) : null;
 
   return (
     <VFDrawer
       title="Simular cenário"
       subtitle={`${versaoRotulo || `versão #${calculoId}`} · vendas e base congeladas da versão · nada é gravado na versão, na base ou na Shopee`}
       size="lg"
-      className="vf-fin-composicao vf-fin-simulador"
+      className="vf-fin-composicao vf-fin-simulador vf-fin-sv3-drawer--largo"
       onClose={onClose}
     >
-      <div data-testid="painel-simulador-shopee">
+      <div data-testid="painel-simulador-shopee" className="vf-fin-sv3-sim">
+        <div className="vf-fin-sv3-sim__premissas">
         <p className="vf-field__hint">
           O servidor recalcula com o mesmo motor do fechamento, na metodologia vigente. Campo vazio = mantém o valor da versão
           (nunca vira zero). Para corrigir um custo de verdade, use <strong>Custos</strong> (base oficial).
@@ -238,76 +241,17 @@ export function PainelSimuladorShopee({ clienteSlug, clienteContaId, periodo, ca
           </VFButton>
         </div>
 
-        {ref ? (
-          <section aria-label="Comparativo" className={desatualizado ? "is-desatualizado" : undefined}>
-            <h4 className="vf-fin-composicao__secao">Versão × cenário{desatualizado ? " (valores alterados: clique em Simular)" : ""}</h4>
-            <div className="vf-table-wrap">
-              <table className="vf-table vf-table--compact" data-testid="tabela-simulacao">
-                <thead>
-                  <tr>
-                    <th scope="col">Indicador</th>
-                    <th scope="col" className="vf-num">Versão</th>
-                    <th scope="col" className="vf-num">Cenário</th>
-                    <th scope="col" className="vf-num">Δ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {LINHAS_RESUMO.map((l) => {
-                    const a = valorResumo(ref, l.k);
-                    const b = valorResumo(cen, l.k);
-                    // A versão não tem "despesas adicionais": a diferença parte de zero.
-                    const d = l.k === "despesasAdicionais" ? delta(a ?? 0, b ?? 0) : delta(a, b);
-                    // Despesa que sobe é ruim: o tom do Δ inverte nas linhas de despesa.
-                    const bom = d === null || d === 0 ? null : l.despesa ? d < 0 : d > 0;
-                    return (
-                      <tr key={l.k} data-linha={l.k} className={l.destaque ? "is-destaque" : undefined}>
-                        <th scope="row">{l.despesa ? `(−) ${l.rotulo}` : l.rotulo}</th>
-                        <td className="vf-num">{l.k === "resultadoFinal" ? textoFinal(ref) : fmt(a, l.tipo)}</td>
-                        <td className="vf-num">{l.k === "resultadoFinal" ? textoFinal(cen) : fmt(b, l.tipo)}</td>
-                        <td className={`vf-num${bom === null ? "" : bom ? " is-positivo" : " is-negativo"}`}>{d === null || d === 0 ? "—" : fmt(d, l.tipo)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {cen && cen.receitaSemCusto > 0 ? (
-              <p className="vf-field__hint">Receita sem custo fora do LC no cenário: {fmt(cen.receitaSemCusto, "moeda")} (cobertura {cen.cobertura ?? "—"}%).</p>
-            ) : null}
-            {cen && cen.resultadoFinal === null && cen.despesasPendentes?.length ? (
-              <p className="vf-field__hint">Resultado final pendente até informar: {cen.despesasPendentes.join(", ")}.</p>
-            ) : null}
-            {dados?.premissas?.length ? (
-              <ul className="vf-fin-simulador__premissas" aria-label="Premissas">
-                {dados.premissas.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            ) : null}
-
-            <div className="vf-fin-simulador__salvar">
-              <input
-                className="vf-input"
-                value={nome}
-                maxLength={120}
-                onChange={(e) => setNome(e.target.value)}
-                placeholder="Nome do cenário (ex.: Fornecedor +10%)"
-                aria-label="Nome do cenário"
-              />
-              <VFButton
-                onClick={salvar}
-                disabled={!temSimulacao || desatualizado || !nome.trim() || gravacao.estado === "salvando" || sim.estado !== "ok"}
-                title={!temSimulacao ? "Simule algum valor antes de salvar" : desatualizado ? "Clique em Simular antes de salvar" : undefined}
-              >
-                {gravacao.estado === "salvando" ? "Salvando…" : "Salvar cenário"}
+        {pontosDePartida.length ? (
+          <div className="vf-fin-sv3-sim__partida" role="group" aria-label="Partir de um cenário salvo">
+            <span className="vf-field__hint">Partir de um cenário salvo:</span>
+            {pontosDePartida.map((c) => (
+              <VFButton key={c.id} size="sm" variant="secondary" aria-pressed={aberto?.id === c.id} onClick={() => rodar(null, { cenarioId: c.id })}>
+                {c.nome}
               </VFButton>
-              {gravacao.estado === "salvo" ? <span className="vf-status is-success" role="status">Cenário salvo.</span> : null}
-              {gravacao.erro ? <span className="vf-status is-danger" role="alert">{gravacao.erro.message}</span> : null}
-            </div>
-          </section>
-        ) : sim.estado === "carregando" ? (
-          <p className="vf-field__hint">Carregando a versão…</p>
+            ))}
+          </div>
         ) : null}
+
 
         <section aria-label="Custos por produto">
           <h4 className="vf-fin-composicao__secao">Custos por produto (simulação)</h4>
@@ -525,6 +469,94 @@ export function PainelSimuladorShopee({ clienteSlug, clienteContaId, periodo, ca
             </div>
           ) : null}
         </section>
+        </div>
+
+        <div className="vf-fin-sv3-sim__resultado">
+          <section className="vf-fin-sv3-sim__hero" aria-label="Resultado do cenário" data-testid="resultado-cenario">
+            <span className="vf-fin-sv3-sim__rotulo">Resultado do cenário</span>
+            <strong className={`vf-fin-sv3-sim__valor${Number(cen?.resultadoFinal) < 0 ? " is-negativo" : ""}`}>{cen ? textoFinal(cen) : "—"}</strong>
+            <span className="vf-field__hint">
+              {ref ? `versão salva: ${textoFinal(ref)}` : sim.estado === "carregando" ? "Carregando a versão…" : "—"}
+              {ref && desatualizado ? " · valores alterados: clique em Simular" : ""}
+            </span>
+            {deltaFinal ? (
+              <span className={`vf-fin-sv3-sim__delta ${deltaFinal > 0 ? "is-positivo" : "is-negativo"}`}>
+                {deltaFinal > 0 ? "+" : ""}
+                {fmt(deltaFinal, "moeda")} no resultado
+              </span>
+            ) : null}
+          </section>
+          {ref ? (
+            <section aria-label="Comparativo" className={desatualizado ? "is-desatualizado" : undefined}>
+              <h4 className="vf-fin-composicao__secao">Versão × cenário{desatualizado ? " (valores alterados: clique em Simular)" : ""}</h4>
+              <div className="vf-table-wrap">
+                <table className="vf-table vf-table--compact" data-testid="tabela-simulacao">
+                  <thead>
+                    <tr>
+                      <th scope="col">Indicador</th>
+                      <th scope="col" className="vf-num">Versão</th>
+                      <th scope="col" className="vf-num">Cenário</th>
+                      <th scope="col" className="vf-num">Δ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {LINHAS_RESUMO.map((l) => {
+                      const a = valorResumo(ref, l.k);
+                      const b = valorResumo(cen, l.k);
+                      // A versão não tem "despesas adicionais": a diferença parte de zero.
+                      const d = l.k === "despesasAdicionais" ? delta(a ?? 0, b ?? 0) : delta(a, b);
+                      // Despesa que sobe é ruim: o tom do Δ inverte nas linhas de despesa.
+                      const bom = d === null || d === 0 ? null : l.despesa ? d < 0 : d > 0;
+                      return (
+                        <tr key={l.k} data-linha={l.k} className={l.destaque ? "is-destaque" : undefined}>
+                          <th scope="row">{l.despesa ? `(−) ${l.rotulo}` : l.rotulo}</th>
+                          <td className="vf-num">{l.k === "resultadoFinal" ? textoFinal(ref) : fmt(a, l.tipo)}</td>
+                          <td className="vf-num">{l.k === "resultadoFinal" ? textoFinal(cen) : fmt(b, l.tipo)}</td>
+                          <td className={`vf-num${bom === null ? "" : bom ? " is-positivo" : " is-negativo"}`}>{d === null || d === 0 ? "—" : fmt(d, l.tipo)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {cen && cen.receitaSemCusto > 0 ? (
+                <p className="vf-field__hint">Receita sem custo fora do LC no cenário: {fmt(cen.receitaSemCusto, "moeda")} (cobertura {cen.cobertura ?? "—"}%).</p>
+              ) : null}
+              {cen && cen.resultadoFinal === null && cen.despesasPendentes?.length ? (
+                <p className="vf-field__hint">Resultado final pendente até informar: {cen.despesasPendentes.join(", ")}.</p>
+              ) : null}
+              {dados?.premissas?.length ? (
+                <ul className="vf-fin-simulador__premissas" aria-label="Premissas">
+                  {dados.premissas.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              ) : null}
+
+              <div className="vf-fin-simulador__salvar">
+                <input
+                  className="vf-input"
+                  value={nome}
+                  maxLength={120}
+                  onChange={(e) => setNome(e.target.value)}
+                  placeholder="Nome do cenário (ex.: Fornecedor +10%)"
+                  aria-label="Nome do cenário"
+                />
+                <VFButton
+                  onClick={salvar}
+                  disabled={!temSimulacao || desatualizado || !nome.trim() || gravacao.estado === "salvando" || sim.estado !== "ok"}
+                  title={!temSimulacao ? "Simule algum valor antes de salvar" : desatualizado ? "Clique em Simular antes de salvar" : undefined}
+                >
+                  {gravacao.estado === "salvando" ? "Salvando…" : "Salvar cenário"}
+                </VFButton>
+                {gravacao.estado === "salvo" ? <span className="vf-status is-success" role="status">Cenário salvo.</span> : null}
+                {gravacao.erro ? <span className="vf-status is-danger" role="alert">{gravacao.erro.message}</span> : null}
+              </div>
+            </section>
+          ) : sim.estado === "carregando" ? (
+            <p className="vf-field__hint">Carregando a versão…</p>
+          ) : null}
+        </div>
       </div>
     </VFDrawer>
   );

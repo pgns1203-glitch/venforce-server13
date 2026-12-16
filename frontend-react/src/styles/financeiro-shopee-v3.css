@@ -243,3 +243,39 @@
    margem). Dentro do detalhamento valem as abas V2 (sublinhado + indicador). */
 .vf-fin-sv3-detalhamento .vf-tabs { background: none; border: 0; border-bottom: 1px solid var(--vf-border); border-radius: 0; padding: 0; margin: 0; }
 .vf-fin-sv3-detalhamento .vf-tab { flex: none; border-radius: 0; }
+
+/* ── Ferramentas (PR 2): números-resumo, simulador em duas colunas, regra de preço ── */
+.vf-fin-sv3-numeros { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--vf-sp-2); margin: 0 0 var(--vf-sp-3); }
+.vf-fin-sv3-numero { margin: 0; padding: 10px 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius-sm); background: var(--vf-surface); min-width: 0; }
+.vf-fin-sv3-numero dt { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); margin-bottom: 2px; }
+.vf-fin-sv3-numero dd { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.vf-fin-sv3-numero strong { font-size: var(--vf-fs-lg); font-variant-numeric: tabular-nums; color: var(--vf-text); }
+.vf-fin-sv3-numero dd span { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+.vf-fin-sv3-numero.is-destaque { border-color: var(--vf-primary-border, var(--vf-border-strong)); background: var(--vf-primary-soft); }
+.vf-fin-sv3-numero.is-positivo strong { color: var(--vf-success); }
+.vf-fin-sv3-numero.is-negativo strong,
+.vf-fin-sv3-numero.is-perigo strong { color: var(--vf-danger); }
+.vf-fin-sv3-numero.is-atencao strong { color: var(--vf-warning); }
+
+.vf-drawer.vf-fin-sv3-drawer--largo { max-width: min(1180px, 96vw); }
+.vf-fin-sv3-sim { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); gap: var(--vf-sp-4); align-items: start; }
+.vf-fin-sv3-sim__premissas, .vf-fin-sv3-sim__resultado { min-width: 0; display: flex; flex-direction: column; gap: var(--vf-sp-3); }
+.vf-fin-sv3-sim__resultado { position: sticky; top: 0; }
+.vf-fin-sv3-sim__hero { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--vf-border); border-left: 3px solid var(--vf-primary); border-radius: var(--vf-radius); background: var(--vf-surface-2); }
+.vf-fin-sv3-sim__rotulo { font-size: var(--vf-fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--vf-text-secondary); }
+.vf-fin-sv3-sim__valor { font-size: var(--vf-fs-xl); font-variant-numeric: tabular-nums; color: var(--vf-text); }
+.vf-fin-sv3-sim__valor.is-negativo { color: var(--vf-danger); }
+.vf-fin-sv3-sim__delta { align-self: flex-start; font-size: var(--vf-fs-xs); font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--vf-surface); }
+.vf-fin-sv3-sim__delta.is-positivo { color: var(--vf-success); }
+.vf-fin-sv3-sim__delta.is-negativo { color: var(--vf-danger); }
+.vf-fin-sv3-sim__partida { display: flex; flex-wrap: wrap; align-items: center; gap: var(--vf-sp-2); }
+.vf-fin-sv3-sim .vf-fin-simulador__campos { margin: 0; }
+@media (max-width: 1080px) {
+  .vf-fin-sv3-sim { grid-template-columns: minmax(0, 1fr); }
+  .vf-fin-sv3-sim__resultado { position: static; order: -1; }
+}
+
+.vf-fin-sv3-regra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--vf-sp-2); padding: 8px 10px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius-sm); background: var(--vf-surface-2); }
+.vf-fin-sv3-regra > .vf-fin-custos__massa,
+.vf-fin-sv3-regra > .vf-fin-custos__acoes { margin: 0; }
+.vf-fin-sv3-sim .vf-fin-versoes__meta { display: block; }

@@ -203,6 +203,14 @@ export function MesaFechamento({
   }, [versaoVista, calculoVigenteId]);
   // O que a tela mostra como resultado Shopee via API: o processado agora ou o salvo.
   const pv = p || pSalvoShopee;
+  // Recalcular com a base atual a partir da versão salva aberta: mesmas vendas,
+  // ajustes e visão DELA (os campos da mesa estão vazios quando só se abriu a versão).
+  const recalcularComBaseAtual = () =>
+    f.reprocessarComBaseAtual(
+      !p && pSalvoShopee?.calculo
+        ? { ajustes: pSalvoShopee.calculo.ajustes || {}, visaoFinanceira: pSalvoShopee.summary?.visaoFinanceira, extracaoId: pSalvoShopee.extracao?.id ?? null }
+        : null
+    );
   const visaoShopee = pv?.summary?.visaoFinanceira || "concluidas";
   const [trocandoVisao, setTrocandoVisao] = useState(false);
   const [abaDetalheShopee, setAbaDetalheShopee] = useState("comercial");
@@ -1219,7 +1227,7 @@ export function MesaFechamento({
           marketplace={f.marketplace}
           baseDeCustos={baseParaCustoRapido}
           onAbrirPendencias={p ? () => setDrawer("pendencias") : null}
-          onReprocessar={p || pSalvoShopee ? f.reprocessarComBaseAtual : null}
+          onReprocessar={p || pSalvoShopee ? recalcularComBaseAtual : null}
           reprocessando={processando}
         />}
 
@@ -1380,7 +1388,7 @@ export function MesaFechamento({
           onRecalcular={() => {
             setDrawer(null);
             setVersaoVista(null);
-            f.reprocessarComBaseAtual();
+            recalcularComBaseAtual();
           }}
           onClose={fecharDrawer}
         />
@@ -1438,7 +1446,7 @@ export function MesaFechamento({
             base={f.base.status === "encontrada" ? f.base.base : null}
             onReprocessar={() => {
               setDrawer(null);
-              f.reprocessarComBaseAtual();
+              recalcularComBaseAtual();
             }}
             reprocessando={processando}
           />

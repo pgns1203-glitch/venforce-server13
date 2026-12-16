@@ -152,7 +152,7 @@ export function PainelPrecosShopee({ clienteSlug, clienteContaId, periodo, calcu
       title="Simular preços"
       subtitle={`${versaoRotulo || `versão #${calculoId}`} · realizado × projetado com o mesmo volume · nenhum preço é alterado na Shopee`}
       size="lg"
-      className="vf-fin-composicao vf-fin-simulador vf-fin-precos"
+      className="vf-fin-composicao vf-fin-simulador vf-fin-precos vf-fin-sv3-drawer--largo"
       onClose={onClose}
     >
       <div data-testid="painel-precos-shopee">
@@ -171,68 +171,6 @@ export function PainelPrecosShopee({ clienteSlug, clienteContaId, periodo, calcu
             {sim.erro.message || "erro"}
           </VFBanner>
         ) : null}
-
-        <section aria-label="Alterações de preço">
-          <div className="vf-fin-custos__massa" role="group" aria-label="Alterar os selecionados">
-            <span className="vf-field__hint">{selecionados.size} selecionado(s)</span>
-            <select className="vf-select" value={nova.tipo} onChange={(e) => setNova({ tipo: e.target.value, valor: "" })} aria-label="Tipo de alteração">
-              {TIPOS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.rotulo}
-                </option>
-              ))}
-            </select>
-            <input
-              className="vf-input"
-              inputMode="decimal"
-              value={nova.valor}
-              placeholder={TIPOS.find((t) => t.id === nova.tipo)?.ph}
-              onChange={(e) => setNova((n) => ({ ...n, valor: e.target.value }))}
-              aria-label="Valor da alteração"
-            />
-            <VFButton size="sm" variant="ghost" disabled={!selecionados.size || String(nova.valor).trim() === ""} onClick={adicionarRegra}>
-              Aplicar aos selecionados
-            </VFButton>
-          </div>
-          {regras.length ? (
-            <ol className="vf-fin-simulador__premissas" aria-label="Alterações">
-              {regras.map((r, i) => (
-                <li key={`${i}-${r.tipo}`}>
-                  {ROTULO_TIPO[r.tipo]}: {r.valor} em {r.itens.length} produto(s){" "}
-                  <button type="button" className="vf-link" onClick={() => setRegras((l) => l.filter((_, j) => j !== i))} aria-label={`Remover alteração ${i + 1}`}>
-                    remover
-                  </button>
-                </li>
-              ))}
-            </ol>
-          ) : null}
-          <div className="vf-fin-custos__acoes">
-            <VFButton variant="ghost" onClick={validar} disabled={validacao.estado === "carregando"}>
-              {validacao.estado === "carregando" ? "Validando…" : "Validar nos meses salvos"}
-            </VFButton>
-            <VFButton
-              variant="ghost"
-              onClick={() => {
-                setRegras([]);
-                setIndividuais({});
-                setAberto(null);
-                simular({ regras: [] });
-              }}
-            >
-              Limpar
-            </VFButton>
-            <VFButton variant="primary" onClick={() => simular(parametros)} disabled={sim.estado === "carregando" || !desatualizado}>
-              {sim.estado === "carregando" ? "Simulando…" : "Simular"}
-            </VFButton>
-          </div>
-          {validacao.erro ? <span className="vf-status is-danger" role="alert">{validacao.erro.message}</span> : null}
-          {validacao.dados ? (
-            <p className="vf-field__hint">
-              Taxa efetiva conferida em {validacao.dados.competencias.length} competência(s) salva(s): {validacao.dados.competencias.map((c) => c.competencia).join(", ")}.
-              Confiança alta = variou até 2 p.p.; média até 5 p.p.; baixa acima disso.
-            </p>
-          ) : null}
-        </section>
 
         {tot ? (
           <section aria-label="Impacto estimado" className={desatualizado ? "is-desatualizado" : undefined}>
@@ -290,6 +228,71 @@ export function PainelPrecosShopee({ clienteSlug, clienteContaId, periodo, calcu
         ) : sim.estado === "carregando" ? (
           <p className="vf-field__hint">Carregando os produtos da versão…</p>
         ) : null}
+
+        <section aria-label="Alterações de preço">
+          <div className="vf-fin-sv3-regra">
+          <div className="vf-fin-custos__massa" role="group" aria-label="Alterar os selecionados">
+            <span className="vf-field__hint">{selecionados.size} selecionado(s)</span>
+            <select className="vf-select" value={nova.tipo} onChange={(e) => setNova({ tipo: e.target.value, valor: "" })} aria-label="Tipo de alteração">
+              {TIPOS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.rotulo}
+                </option>
+              ))}
+            </select>
+            <input
+              className="vf-input"
+              inputMode="decimal"
+              value={nova.valor}
+              placeholder={TIPOS.find((t) => t.id === nova.tipo)?.ph}
+              onChange={(e) => setNova((n) => ({ ...n, valor: e.target.value }))}
+              aria-label="Valor da alteração"
+            />
+            <VFButton size="sm" variant="ghost" disabled={!selecionados.size || String(nova.valor).trim() === ""} onClick={adicionarRegra}>
+              Aplicar aos selecionados
+            </VFButton>
+          </div>
+          <div className="vf-fin-custos__acoes">
+            <VFButton variant="ghost" onClick={validar} disabled={validacao.estado === "carregando"}>
+              {validacao.estado === "carregando" ? "Validando…" : "Validar nos meses salvos"}
+            </VFButton>
+            <VFButton
+              variant="ghost"
+              onClick={() => {
+                setRegras([]);
+                setIndividuais({});
+                setAberto(null);
+                simular({ regras: [] });
+              }}
+            >
+              Limpar
+            </VFButton>
+            <VFButton variant="primary" onClick={() => simular(parametros)} disabled={sim.estado === "carregando" || !desatualizado}>
+              {sim.estado === "carregando" ? "Simulando…" : "Simular"}
+            </VFButton>
+          </div>
+          </div>
+          {regras.length ? (
+            <ol className="vf-fin-simulador__premissas" aria-label="Alterações">
+              {regras.map((r, i) => (
+                <li key={`${i}-${r.tipo}`}>
+                  {ROTULO_TIPO[r.tipo]}: {r.valor} em {r.itens.length} produto(s){" "}
+                  <button type="button" className="vf-link" onClick={() => setRegras((l) => l.filter((_, j) => j !== i))} aria-label={`Remover alteração ${i + 1}`}>
+                    remover
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {validacao.erro ? <span className="vf-status is-danger" role="alert">{validacao.erro.message}</span> : null}
+          {validacao.dados ? (
+            <p className="vf-field__hint">
+              Taxa efetiva conferida em {validacao.dados.competencias.length} competência(s) salva(s): {validacao.dados.competencias.map((c) => c.competencia).join(", ")}.
+              Confiança alta = variou até 2 p.p.; média até 5 p.p.; baixa acima disso.
+            </p>
+          ) : null}
+        </section>
+
 
         <section aria-label="Produtos">
           <input

@@ -31,6 +31,7 @@ import { VFDrawer } from "../components/ui/VFDrawer/index.js";
 import { MesaFechamento } from "../components/financeiro/MesaFechamento.jsx";
 import { RelatoriosTab } from "../components/financeiro/RelatoriosTab.jsx";
 import { HistoricoTab } from "../components/financeiro/HistoricoTab.jsx";
+import { BibliotecaFinanceira } from "../components/financeiro/biblioteca/BibliotecaFinanceira.jsx";
 import { CompetenciaFechamento, AvisosCompetencia } from "../components/financeiro/fechamento/CompetenciaFechamento.jsx";
 
 const SEM_TRABALHO = { temTrabalho: false, processadoNaoSalvo: false };
@@ -42,6 +43,9 @@ export default function FinanceiroPage() {
   const { periodo, setPeriodo, dados, carregando, erro, recarregar: recarregarFinanceiro } = useFinanceiro({ clienteSlug, clienteContaId, pronta });
   const entregas = useEntregasFechamento({ clienteSlug, clienteContaId, habilitado: pronta });
   const [painel, setPainel] = useState(null); // historico | relatorios
+  // Biblioteca: documentos salvos do cliente (todas as contas). A mesa fica
+  // montada por baixo (só escondida) para não perder trabalho em andamento.
+  const [vista, setVista] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vista") === "biblioteca" ? "biblioteca" : "mesa"));
   const [trabalho, setTrabalho] = useState(SEM_TRABALHO);
   const [trocaPendente, setTrocaPendente] = useState(null);
 
@@ -124,6 +128,14 @@ export default function FinanceiroPage() {
           <div className="vf-fin-cabecalho-b__acoes">
             <CompetenciaFechamento periodo={periodo} status={status} onPedirTroca={pedirTroca} />
             <div className="vf-cluster">
+              <VFButton
+                variant={vista === "biblioteca" ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={vista === "biblioteca"}
+                onClick={() => setVista((v) => (v === "biblioteca" ? "mesa" : "biblioteca"))}
+              >
+                Biblioteca
+              </VFButton>
               <VFButton variant="ghost" size="sm" onClick={() => setPainel("historico")}>
                 Histórico
               </VFButton>
@@ -151,7 +163,11 @@ export default function FinanceiroPage() {
           </div>
         )}
 
-        <section className={`vf-fin-mesa-secao${carregando ? " is-atualizando" : ""}`} aria-label="Fechamento">
+        {vista === "biblioteca" ? (
+          <BibliotecaFinanceira clienteSlug={clienteSlug} clienteNome={clienteNome} onVoltar={() => setVista("mesa")} />
+        ) : null}
+
+        <section className={`vf-fin-mesa-secao${carregando ? " is-atualizando" : ""}`} aria-label="Fechamento" hidden={vista === "biblioteca"}>
           <MesaFechamento
             clienteSlug={clienteSlug}
             clienteNome={clienteNome}

@@ -88,6 +88,7 @@ const { verificarDependenciasCliente } = require("./services/clientes/clienteDep
 const { purgarClientePermanentemente } = require("./services/clientes/clientePurgeService");
 const automacoesRoutes = require("./routes/automacoesRoutes");
 const entregasClienteRoutes = require("./routes/entregasClienteRoutes");
+const financeiroBibliotecaRoutes = require("./routes/financeiroBibliotecaRoutes");
 const basesRoutes = require("./routes/basesRoutes");
 const baseVinculosRoutes = require("./routes/baseVinculosRoutes");
 const assistenteBaseRoutes = require("./routes/assistenteBaseRoutes");
@@ -903,6 +904,7 @@ app.use("/shopee/live/flash-sale", shopeeFlashSaleRecorrenciaRoutes);
 app.use("/integracoes", integracoesMatrizRoutes);
 app.use("/", automacoesRoutes);
 app.use("/", entregasClienteRoutes);
+app.use("/", financeiroBibliotecaRoutes);
 app.use("/", basesRoutes);
 app.use("/base-vinculos", baseVinculosRoutes);
 app.use("/bases/assistente", assistenteBaseRoutes);

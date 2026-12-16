@@ -51,7 +51,7 @@ export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoN
   } else if (aberta) {
     texto = `v${aberta.numero} · salva por ${quem(aberta.criadoPor)} · ${formatarDataHora(aberta.criadoEm)}${aberta.vigente ? " · vigente" : " · versão anterior"}`;
   } else if (entregaAtual?.legado) {
-    texto = `Rascunho legado (planilha) · ${rotuloEntregaAtual(entregaAtual)}`;
+    texto = `${entregaAtual.publicado ? "Fechamento legado (planilha) · publicado" : "Rascunho legado (planilha)"} · ${rotuloEntregaAtual(entregaAtual)}`;
   } else {
     texto = lista.length ? `${lista.length} versão(ões) salva(s)` : "Nenhuma versão salva";
   }

@@ -137,7 +137,7 @@ export function PainelResultado({ modelo, original = null, periodoLabel, outraVi
             </span>
             <span className="vf-fin-pr__final-linha">
               <span className="vf-fin-pr__final-valor">
-                {resultadoPendente ? (
+                {resultadoPendente && modelo.origem?.tipo !== "composicao" && modelo.origem?.tipo !== "planilha" ? (
                   <VFTooltip content={modelo.despesasPendentes?.length ? `Falta: ${modelo.despesasPendentes.join(", ")}` : aus}>
                     <span tabIndex={0}>Pendente</span>
                   </VFTooltip>

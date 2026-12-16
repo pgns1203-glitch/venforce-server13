@@ -1004,6 +1004,8 @@ export function MesaFechamento({
     ? null
     : pv && !(p && f.estado !== "salvo")
       ? { rotulo: "Recalcular com a base atual", dica: "Mesmas vendas gravadas, custos de agora — sem consultar a Shopee", onClick: recalcularComBaseAtual }
+      : !pv && entrega
+        ? { rotulo: "Gerar nova versão pela API", dica: "Abre o preparo; o documento atual e o link continuam até você salvar a nova versão", onClick: abrirPreparar }
       : !pv && f.validacao.ok
         ? { rotulo: f.origemShopee === "salva" ? "Calcular com a extração gravada" : "Extrair e processar", dica: f.origemShopee === "salva" ? "Não consulta a Shopee" : "Extrai o mês na API Shopee (alguns minutos)", onClick: f.processar }
         : !pv
@@ -1108,7 +1110,7 @@ export function MesaFechamento({
           composicao={resultadoSalvo?.dados?.composicao || null}
           periodoLabel={periodoLabel}
           origemTexto={origemDestaque}
-          onNovaVersaoApi={processando || salvando ? null : abrirPreparar}
+          onNovaVersaoApi={null /* a faixa de contexto já oferece "Gerar nova versão pela API" */}
           aviso={
             <p className="vf-field__hint" role="status">
               O detalhamento não abriu: {calculoSalvo.erro.message || "erro ao reabrir o cálculo"} Os números abaixo são os gravados no fechamento.
@@ -1124,7 +1126,7 @@ export function MesaFechamento({
         summary={summary}
         periodoLabel={periodoLabel}
         origemTexto={origemDestaque}
-        onNovaVersaoApi={p || processando || salvando ? null : abrirPreparar}
+        onNovaVersaoApi={null /* a faixa de contexto já oferece "Gerar nova versão pela API" */}
         onBaixarPlanilha={p?.excelBase64 ? baixarPlanilha : null}
         onDetalhes={() => setDrawer("detalhes")}
         aviso={
@@ -1176,10 +1178,15 @@ export function MesaFechamento({
     // Shopee sem summary gravado: a composição da leitura, na apresentação atual.
     conteudo = (
       <ResultadoLegado
-        composicao={resultadoSalvo?.dados?.composicao || null}
+        composicao={
+          salvo.cards?.length
+            ? // Mesma regra do servidor (extrairComposicaoDoFechamento): só o que o documento gravou.
+              salvo.cards.map((c) => ({ chave: c.chave || c.label || null, rotulo: c.label || c.titulo || null, valor: c.valor ?? null, disponivel: c.valor != null }))
+            : resultadoSalvo?.dados?.composicao || null
+        }
         periodoLabel={periodoLabel}
         origemTexto={[origemDestaque, resultadoSalvo?.origemClientLevel ? `operação não registrada — ${resultadoSalvo.origemClientLevel.motivo}` : null].filter(Boolean).join(" · ") || null}
-        onNovaVersaoApi={processando || salvando ? null : abrirPreparar}
+        onNovaVersaoApi={null /* a faixa de contexto já oferece "Gerar nova versão pela API" */}
       />
     );
   } else if (salvoSemProcessar || temLeituraSalva) {

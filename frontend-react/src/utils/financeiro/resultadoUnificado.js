@@ -58,7 +58,12 @@ function despesasAplicaveis(s, { comVenforce }) {
 }
 
 function origemDoResumo(s, origemTexto) {
-  if (s?.calculationMode === "real_financial_api" || s?.engine === "shopee_api_escrow") {
+  const ehApi =
+    s?.calculationMode === "real_financial_api" ||
+    s?.engine === "shopee_api_escrow" ||
+    /^shopee-api-calculo\//.test(String(s?.versaoCalculo || "")) ||
+    !!(s?.shopee && s.shopee.faturamentoBrutoComercial);
+  if (ehApi) {
     const v20 = ehMetodologia20(s);
     return {
       tipo: ORIGENS.api,
@@ -136,7 +141,7 @@ export function modeloDoResumo(summary, { origemTexto = null } = {}) {
   return {
     origem,
     projetado: false,
-    rotulos: { receita: "Receita líquida", vendas: "vendas" },
+    rotulos: { receita: "Receita após cupons", vendas: "vendas" },
     despesas,
     rotuloResultado: rotuloDoResultado(despesas),
     ind: {
@@ -190,7 +195,7 @@ export function modeloDaComposicao(composicao = [], { origemTexto = null } = {})
   return {
     origem: { tipo: ORIGENS.composicao, rotulo: "Documento legado", metodologia: "composição gravada", detalhe: origemTexto || null },
     projetado: false,
-    rotulos: { receita: "Receita líquida", vendas: "vendas" },
+    rotulos: { receita: "Receita após cupons", vendas: "vendas" },
     despesas: [],
     rotuloResultado: "Resultado",
     ind: {

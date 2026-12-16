@@ -141,8 +141,10 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   const [entregaSalva, setEntregaSalva] = useState(null);
   // "api" é o padrão; só vale para MELI (ver fonteVendas abaixo).
   const [fonte, setFonte] = useState("api");
-  // Shopee: "planilha" continua o padrão; "api" = extração direta (piloto).
-  const [fonteShopee, setFonteShopee] = useState("planilha");
+  // Shopee: a API é o fluxo padrão (extração direta, somente leitura). A
+  // importação por planilha fica como alternativa de legado no Preparar.
+  // Abrir a página só LÊ o status da conta — nenhuma extração começa sozinha.
+  const [fonteShopee, setFonteShopee] = useState("api");
   const [fonteTrocaPendente, setFonteTrocaPendente] = useState(null);
   // Resultado + Excel da API Shopee por contexto+origem+ajustes: reaproveitados
   // na sessão (voltar ao formulário ou baixar de novo não recalcula).

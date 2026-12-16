@@ -200,3 +200,34 @@ export function linkDoFinanceiro(clienteSlug, d) {
   if (d.competencia) q.set("periodo", d.competencia);
   return `financeiro-v3.html?${q.toString()}`;
 }
+
+// Ordenação da lista de documentos (a Biblioteca não recalcula: ordena o gravado).
+export const ORDENS = [
+  { id: "recentes", rotulo: "Mais recentes" },
+  { id: "nome", rotulo: "Nome" },
+  { id: "competencia", rotulo: "Competência" },
+  { id: "resultado", rotulo: "Resultado" },
+];
+export function ordenarDocs(docs, ordem = "recentes") {
+  const lista = [...(docs || [])];
+  const data = (d) => String(d.atualizadoEm || d.criadoEm || "");
+  if (ordem === "nome") return lista.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  if (ordem === "competencia") return lista.sort((a, b) => String(b.competencia || "").localeCompare(String(a.competencia || "")) || data(b).localeCompare(data(a)));
+  if (ordem === "resultado") {
+    const v = (d) => (d.resumo?.resultadoFinal === null || d.resumo?.resultadoFinal === undefined ? -Infinity : Number(d.resumo.resultadoFinal));
+    return lista.sort((a, b) => v(b) - v(a));
+  }
+  return lista.sort((a, b) => data(b).localeCompare(data(a)));
+}
+
+// Link para abrir o documento na mesa — com a ferramenta pedida, quando houver.
+// Só ações que existem: versões (fechamento Shopee via API) e cenário de
+// fechamento (abre o Modo simulação com os parâmetros dele).
+export function linkDoDocumento(clienteSlug, d, acao = "abrir") {
+  const base = linkDoFinanceiro(clienteSlug, d);
+  if (acao === "versoes") return `${base}&ferramenta=versoes`;
+  if (acao === "cenario" && d.tipo === "cenario") return `${base}&cenario=${encodeURIComponent(String(d.id))}`;
+  return base;
+}
+export const podeCompararVersoes = (d) => d.tipo === "entrega" && d.marketplace === "shopee" && d.fonteVendas === "api-shopee" && d.contaId != null && !!d.competencia;
+export const podeAbrirCenario = (d) => d.tipo === "cenario" && d.cenarioTipo !== "precos" && !d.arquivadoNoSimulador && d.contaId != null && !!d.competencia;

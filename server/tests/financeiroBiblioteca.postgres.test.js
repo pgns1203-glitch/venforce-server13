@@ -24,7 +24,7 @@ CREATE TABLE cliente_contas (id integer PRIMARY KEY, cliente_id integer NOT NULL
 CREATE TABLE entregas_cliente (id serial PRIMARY KEY, tipo varchar(50) NOT NULL, cliente_id integer REFERENCES clientes(id) ON DELETE SET NULL,
   cliente_conta_id integer, titulo varchar(255) NOT NULL, periodo varchar(100), status varchar(30) DEFAULT 'rascunho',
   publicado boolean DEFAULT false, payload_json jsonb NOT NULL DEFAULT '{}'::jsonb, created_by integer,
-  created_at timestamp DEFAULT now(), updated_at timestamp DEFAULT now(), published_at timestamp);
+  created_at timestamp DEFAULT now(), updated_at timestamp DEFAULT now(), published_at timestamp, token_publico varchar(120) UNIQUE);
 CREATE TABLE shopee_fechamento_cenarios (id bigserial PRIMARY KEY, calculo_id bigint NOT NULL, cliente_conta_id integer NOT NULL,
   competencia text NOT NULL, tipo text NOT NULL DEFAULT 'fechamento', nome text NOT NULL, resumo_json jsonb NOT NULL,
   criado_por integer, criado_em timestamptz NOT NULL DEFAULT now(), atualizado_em timestamptz, arquivado_em timestamptz);
@@ -40,6 +40,9 @@ INSERT INTO entregas_cliente (id, tipo, cliente_id, cliente_conta_id, titulo, pe
   (103, 'fechamento_mensal', 1, NULL, 'Legado texto livre', 'Maio 2026', false, '{"summary":{"finalResult":10},"marketplace":"meli"}', 1),
   (104, 'fechamento_mensal', 1, NULL, 'Legado irreconhecível', 'Fechamento especial', false, '{"summary":{}}', 1),
   (200, 'fechamento_mensal', 2, 20, 'Fechamento cliente dois', '2026-11', false, '{"summary":{"finalResult":99}}', 1);
+-- Link: o publicado expõe o token; o despublicado (token mantido, link revogado) não.
+UPDATE entregas_cliente SET token_publico = 'tok-ml-101' WHERE id = 101;
+UPDATE entregas_cliente SET token_publico = 'tok-revogado-100' WHERE id = 100;
 INSERT INTO shopee_fechamento_cenarios (id, calculo_id, cliente_conta_id, competencia, nome, resumo_json, criado_por) VALUES
   (300, 9, 10, '2026-11', 'Ads 1000', '{"resultadoFinal":5100.6,"lc":6220.6,"mc":0.1361}', 1),
   (301, 50, 20, '2026-11', 'Cenário do outro cliente', '{"resultadoFinal":1}', 1);
@@ -101,6 +104,7 @@ async function main() {
     const irr = lista.documentos.find((d) => d.tipo === "entrega" && d.id === 104);
     ok("competência pelo mesmo critério do Histórico (texto livre normalizado; irreconhecível = null)",
       leg.competencia === "2026-05" && leg.periodoOriginal === "Maio 2026" && leg.marketplace === "meli" && leg.contaId === null && irr.competencia === null && irr.periodoOriginal === "Fechamento especial");
+    ok("link do cliente só para o publicado", ml.tokenPublico === "tok-ml-101" && shopee.tokenPublico === null && leg.tokenPublico === null);
     ok("marketplace e origem de cada fechamento", shopee.marketplace === "shopee" && shopee.fonteVendas === "api-shopee" && shopee.calculoId === 9 && ml.marketplace === "meli" && ml.publicado === true);
 
     const raiz = (await svc.criarPasta({ clienteId: 1, nome: "  Reunião   trimestral ", userId: 1 }, deps)).pasta;

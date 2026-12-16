@@ -74,6 +74,7 @@ async function listarBiblioteca({ clienteId }, deps = {}) {
             u.nome AS criado_por_nome,
             COALESCE(cc.marketplace, e.payload_json->>'marketplace', e.payload_json->'metadados'->>'marketplace') AS marketplace,
             e.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas,
+            CASE WHEN e.publicado THEN e.token_publico END AS token_publico,
             e.payload_json->'metadados'->'shopeeApi'->>'calculoId' AS calculo_id,
             e.payload_json->'summary'->>'finalResult' AS resultado_final,
             e.payload_json->'summary'->>'contributionProfitTotal' AS lc,
@@ -139,6 +140,8 @@ async function listarBiblioteca({ clienteId }, deps = {}) {
         titulo: e.titulo,
         status: e.status,
         publicado: e.publicado === true,
+        // Link do cliente: só quando publicado (o mesmo que a mesa já mostra).
+        tokenPublico: e.publicado === true && e.token_publico ? e.token_publico : null,
         fonteVendas: e.fonte_vendas || null,
         calculoId: numero(e.calculo_id),
         visaoFinanceira: e.visao_financeira || null,

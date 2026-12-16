@@ -52,13 +52,17 @@ import { linkPublico } from "./EntregaAcoes.jsx";
 import { ResultadoTab } from "./ResultadoTab.jsx";
 import { ConciliacaoTab } from "./ConciliacaoTab.jsx";
 import { ResultadoDestaque } from "./mesa/ResultadoDestaque.jsx";
+import { ResultadoLegado } from "./mesa/ResultadoLegado.jsx";
 import { ResultadoShopeeApi, StatusShopeeApi, OrigemExtracaoShopee } from "./mesa/ResultadoShopeeApi.jsx";
 import { baixarPlanilhaShopeeApi, obterCalculoShopeeApi, processarFechamentoShopeeApi, restaurarVersaoShopeeApi } from "../../services/fechamentoShopeeApi.js";
 import { BarraVersaoShopee, PainelVersoesShopee, rotuloEntregaAtual } from "./mesa/VersoesShopee.jsx";
 import { PainelCustosShopee } from "./mesa/CustosShopee.jsx";
 import { PainelSimuladorShopee } from "./mesa/SimuladorShopee.jsx";
 import { PainelPrecosShopee } from "./mesa/PrecosShopee.jsx";
+import { useModoSimulacao, BarraSimulacao, ModalProdutosSimulacao } from "./mesa/ModoSimulacao.jsx";
+import { modeloDoResumo } from "../../utils/financeiro/resultadoUnificado.js";
 import { FaixaEtapas, PainelFerramentas, SeletorVisao } from "./mesa/MesaV3.jsx";
+import { ContextoShopee, fatosDoContextoShopee } from "./mesa/ContextoShopee.jsx";
 import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
@@ -123,6 +127,8 @@ export function MesaFechamento({
   carregandoLeitura = false,
   onSalvo,
   onTrabalho,
+  onAbrirBiblioteca = null,
+  pedidoInicial = null,
 }) {
   const f = useFechamentoNativo({ clienteSlug, clienteNome, clienteId, clienteContaId, marketplace, periodo, onSalvo });
   const [drawer, setDrawer] = useState(null); // preparar | pendencias | detalhes | entrega
@@ -351,6 +357,35 @@ export function MesaFechamento({
   // Entrega desta competência é um fechamento Shopee via API (salvo agora ou antes).
   const entregaShopeeApi = (!!p && shopeeApi) || !!calculoSalvoId;
 
+  // Modo simulação: sobre a versão salva aberta (ou a recém-salva). Usa o
+  // simulador do servidor; nada grava a versão, a base ou a Shopee.
+  const calculoParaSimular = !p ? calculoAbertoId : f.estado === "salvo" ? (p.calculo?.id ?? calculoVigenteId) : null;
+  const [modoSim, setModoSim] = useState(false);
+  const [modalSim, setModalSim] = useState(false);
+  useEffect(() => {
+    setModoSim(false);
+    setModalSim(false);
+  }, [clienteSlug, clienteContaId, periodo]);
+  useEffect(() => {
+    if (!calculoParaSimular) setModoSim(false);
+  }, [calculoParaSimular]);
+  const baseSim = useMemo(() => (shopeeApi && pv?.summary ? modeloDoResumo(pv.summary) : null), [shopeeApi, pv]);
+  const sim = useModoSimulacao({ clienteSlug, clienteContaId, periodo, calculoId: calculoParaSimular, ativo: modoSim && !!calculoParaSimular, baseModelo: baseSim });
+  // Pedido vindo da Biblioteca (abrir cenário / comparar versões): uma vez.
+  const pedidoFeito = useRef(null);
+  const abrirCenarioSim = sim.abrirCenario;
+  useEffect(() => {
+    if (!pedidoInicial || pedidoFeito.current === pedidoInicial.id) return;
+    if (pedidoInicial.tipo === "versoes" && shopeeApi) {
+      pedidoFeito.current = pedidoInicial.id;
+      setDrawer("versoes");
+    } else if (pedidoInicial.tipo === "cenario" && calculoParaSimular) {
+      pedidoFeito.current = pedidoInicial.id;
+      setModoSim(true);
+      abrirCenarioSim(pedidoInicial.cenarioId).catch(() => {});
+    }
+  }, [pedidoInicial, shopeeApi, calculoParaSimular, abrirCenarioSim]);
+
   if (!f.marketplaceSuportado) {
     return (
       <div className="vf-stack vf-fin-mesa">
@@ -507,6 +542,7 @@ export function MesaFechamento({
     if (p?.costsSource === "base" && p.costsBase) return `${p.costsBase.nome || p.costsBase.slug} · vinculada`;
     if (p?.costsSource === "upload") return "Planilha de custos enviada";
     if (shopeeApi) {
+      if (f.statusShopee.status === "erro") return "Sem acesso à conta na API Shopee";
       if (!baseShopee) return "Verificando a base vinculada…";
       return baseShopee.vinculada ? `${baseShopee.nome || baseShopee.slug || "Base de custos"} · vinculada` : "Sem base vinculada · LC não calculado";
     }
@@ -872,8 +908,7 @@ export function MesaFechamento({
         )}
       </VFBanner>
     ) : null;
-  // Simulador (E3): só sobre uma versão salva — a aberta, ou a recém-salva.
-  const calculoParaSimular = !p ? calculoAbertoId : f.estado === "salvo" ? (p.calculo?.id ?? calculoVigenteId) : null;
+  // Simulador (E3): só sobre uma versão salva — a aberta, ou a recém-salva (calculoParaSimular, acima).
   const versaoSimulada = calculoParaSimular ? (versoesShopee.dados?.versoes || []).find((v) => v.id === calculoParaSimular) || null : null;
   const rotuloVersaoSimulada = [
     versaoSimulada ? `v${versaoSimulada.numero}${versaoSimulada.vigente ? " (vigente)" : ""}` : null,
@@ -890,6 +925,7 @@ export function MesaFechamento({
         calculoAbertoId={!p ? calculoAbertoId : null}
         processadoNaoSalvo={!!p && f.estado !== "salvo"}
         onAbrirVersoes={() => setDrawer("versoes")}
+        compacta
       >
         {pv?.extracao?.id && (
           <SeletorVisao
@@ -910,9 +946,17 @@ export function MesaFechamento({
   const nVersoesShopee = versoesShopee.dados?.versoes?.length ?? 0;
   const ferramentasShopee = shopeeApi
     ? [
+        onAbrirBiblioteca
+          ? {
+              id: "biblioteca",
+              titulo: "Biblioteca financeira",
+              apoio: "Fechamentos, versões e cenários salvos",
+              onClick: onAbrirBiblioteca,
+            }
+          : null,
         {
           id: "custos",
-          titulo: "Custos",
+          titulo: "Gestão de custos",
           apoio: semCustoShopee ? `${semCustoShopee} produto(s) sem custo na base` : "Base oficial de custos da operação",
           tom: custosDisponiveis ? (semCustoShopee ? "warning" : "success") : null,
           disabled: !custosDisponiveis,
@@ -921,23 +965,16 @@ export function MesaFechamento({
         },
         {
           id: "simular",
-          titulo: "Simular cenário",
-          apoio: "Custo, Ads, alíquota e despesas sobre a versão salva",
+          titulo: modoSim ? "Sair do modo simulação" : "Modo simulação",
+          apoio: modoSim ? "Volta aos números da versão" : "Ads, FULL, alíquota, custos e despesas sobre a versão salva",
+          tom: modoSim ? "warning" : null,
           disabled: !calculoParaSimular,
           motivo: "Salve o fechamento para simular sobre a versão",
-          onClick: () => setDrawer("simular"),
-        },
-        {
-          id: "precos",
-          titulo: "Simular preços",
-          apoio: "Preço por produto — nenhum preço é alterado na Shopee",
-          disabled: !calculoParaSimular,
-          motivo: "Salve o fechamento para simular preços sobre a versão",
-          onClick: () => setDrawer("precos"),
+          onClick: () => setModoSim((v) => !v),
         },
         {
           id: "versoes",
-          titulo: `Versões${nVersoesShopee ? ` (${nVersoesShopee})` : ""}`,
+          titulo: `Versões e comparações${nVersoesShopee ? ` (${nVersoesShopee})` : ""}`,
           apoio: nVersoesShopee ? "Abrir e comparar o que mudou entre salvos" : "Nenhuma versão salva ainda",
           onClick: () => setDrawer("versoes"),
         },
@@ -948,6 +985,64 @@ export function MesaFechamento({
           disabled: processando || salvando,
           onClick: abrirPreparar,
         },
+        {
+          id: "exportar",
+          icone: "exportar",
+          titulo: baixandoExcel ? "Gerando Excel…" : "Exportação",
+          apoio: "Excel do fechamento, pedido a pedido",
+          disabled: !podeBaixarExcel || baixandoExcel,
+          motivo: "Processe ou abra um fechamento para exportar",
+          onClick: baixarPlanilha,
+        },
+      ].filter(Boolean)
+    : [];
+
+  // Entrada Shopee: a próxima ação e o menu de ações da faixa de contexto.
+  // Nenhuma ação extrai sozinha: "Sincronizar" abre o preparo com a nova
+  // extração escolhida; a extração só acontece ao confirmar.
+  const proximaShopee = !shopeeApi || processando || salvando
+    ? null
+    : pv && !(p && f.estado !== "salvo")
+      ? { rotulo: "Recalcular com a base atual", dica: "Mesmas vendas gravadas, custos de agora — sem consultar a Shopee", onClick: recalcularComBaseAtual }
+      : !pv && f.validacao.ok
+        ? { rotulo: f.origemShopee === "salva" ? "Calcular com a extração gravada" : "Extrair e processar", dica: f.origemShopee === "salva" ? "Não consulta a Shopee" : "Extrai o mês na API Shopee (alguns minutos)", onClick: f.processar }
+        : !pv
+          ? { rotulo: "Configurar", onClick: abrirPreparar }
+          : null;
+  const acoesContextoShopee = shopeeApi
+    ? [
+        {
+          id: "sincronizar",
+          rotulo: "Sincronizar com a Shopee",
+          dica: "Abre o preparo com nova extração; nada é extraído até você confirmar",
+          disabled: !shopeeApta || processando || salvando,
+          motivo: "Conta sem autorização para extrair",
+          onClick: () => {
+            f.definirOrigemShopee("shopee");
+            abrirPreparar();
+          },
+        },
+        {
+          id: "extracao",
+          rotulo: "Usar extração existente",
+          dica: f.ultimaExtracaoShopee ? `Gravada em ${formatarDataHora(f.ultimaExtracaoShopee.extraidoEm)} · não consulta a Shopee` : "Sem extração gravada neste mês",
+          disabled: !f.ultimaExtracaoShopee || processando || salvando,
+          motivo: "Sem extração gravada neste mês",
+          onClick: () => {
+            f.definirOrigemShopee("salva");
+            abrirPreparar();
+          },
+        },
+        {
+          id: "recalcular",
+          rotulo: "Recalcular com a base atual",
+          dica: "Mesmas vendas, custos de agora",
+          disabled: !pv || processando || salvando,
+          motivo: "Abra ou processe um fechamento primeiro",
+          onClick: recalcularComBaseAtual,
+        },
+        { id: "configurar", rotulo: "Configurar", dica: "Conta, extração, ajustes e importação legada", disabled: processando || salvando, onClick: abrirPreparar },
+        onAbrirBiblioteca ? { id: "biblioteca", rotulo: "Biblioteca financeira", dica: "Fechamentos, versões e cenários", onClick: onAbrirBiblioteca } : null,
       ]
     : [];
 
@@ -958,6 +1053,16 @@ export function MesaFechamento({
         {bannerVersaoAnterior}
         {trocandoVisao && <p className="vf-field__hint" role="status">Carregando visão financeira…</p>}
         {erroVisao && <p className="vf-status is-danger" role="alert">{erroVisao}</p>}
+        {modoSim && calculoParaSimular ? (
+          <BarraSimulacao
+            sim={sim}
+            versaoRotulo={rotuloVersaoSimulada || null}
+            nProdutos={sim.dados?.referencia?.produtos?.length || 0}
+            onAbrirProdutos={() => setModalSim(true)}
+            onAbrirPrecos={() => setDrawer("precos")}
+            onSair={() => setModoSim(false)}
+          />
+        ) : null}
         <ResultadoShopeeApi
           key={visaoShopee}
           processamento={pv}
@@ -966,6 +1071,13 @@ export function MesaFechamento({
           outraVisao={outraVisaoValida}
           abaDetalhe={abaDetalheShopee}
           onAbaDetalhe={setAbaDetalheShopee}
+          simulacao={
+            modoSim && sim.simulado
+              ? sim.verOriginal
+                ? { modelo: { ...sim.original, origem: { ...(sim.original?.origem || {}), rotulo: "Original da versão" } }, original: null }
+                : { modelo: sim.simulado, original: sim.original }
+              : null
+          }
         />
       </>
     );
@@ -988,6 +1100,47 @@ export function MesaFechamento({
         </p>
         {resultadoSalvo ? <ResultadoTab resultado={resultadoSalvo} periodoLabel={periodoLabel} /> : null}
       </div>
+    );
+    if (f.marketplace === "shopee") {
+      conteudo = (
+        <ResultadoLegado
+          summary={salvo.summary || null}
+          composicao={resultadoSalvo?.dados?.composicao || null}
+          periodoLabel={periodoLabel}
+          origemTexto={origemDestaque}
+          onNovaVersaoApi={processando || salvando ? null : abrirPreparar}
+          aviso={
+            <p className="vf-field__hint" role="status">
+              O detalhamento não abriu: {calculoSalvo.erro.message || "erro ao reabrir o cálculo"} Os números abaixo são os gravados no fechamento.
+            </p>
+          }
+        />
+      );
+    }
+  } else if (summary && f.marketplace === "shopee") {
+    // Shopee: fechamento por planilha (motor anterior), na apresentação atual.
+    conteudo = (
+      <ResultadoLegado
+        summary={summary}
+        periodoLabel={periodoLabel}
+        origemTexto={origemDestaque}
+        onNovaVersaoApi={p || processando || salvando ? null : abrirPreparar}
+        onBaixarPlanilha={p?.excelBase64 ? baixarPlanilha : null}
+        onDetalhes={() => setDrawer("detalhes")}
+        aviso={
+          pend.produtos > 0 ? (
+            <div className="vf-fin-mesa-aviso" role="status" data-testid="aviso-pendencias">
+              <span className="vf-fin-mesa-aviso__texto">
+                <strong>{qtd(pend.produtos, "produto sem custo confiável", "produtos sem custo confiável")}</strong>
+                {pend.receitaSemCusto !== null && pend.receitaSemCusto > 0 ? ` · ${formatarMoeda(pend.receitaSemCusto)} de receita fora da LC` : ""}
+              </span>
+              <VFButton size="sm" onClick={verPendencias}>
+                {p ? "Ver e corrigir" : "Ver produtos"}
+              </VFButton>
+            </div>
+          ) : null
+        }
+      />
     );
   } else if (summary) {
     conteudo = (
@@ -1018,6 +1171,16 @@ export function MesaFechamento({
         <div className="vf-skeleton vf-skeleton--row" />
         <div className="vf-skeleton vf-skeleton--row" />
       </div>
+    );
+  } else if ((salvoSemProcessar || temLeituraSalva) && f.marketplace === "shopee") {
+    // Shopee sem summary gravado: a composição da leitura, na apresentação atual.
+    conteudo = (
+      <ResultadoLegado
+        composicao={resultadoSalvo?.dados?.composicao || null}
+        periodoLabel={periodoLabel}
+        origemTexto={[origemDestaque, resultadoSalvo?.origemClientLevel ? `operação não registrada — ${resultadoSalvo.origemClientLevel.motivo}` : null].filter(Boolean).join(" · ") || null}
+        onNovaVersaoApi={processando || salvando ? null : abrirPreparar}
+      />
     );
   } else if (salvoSemProcessar || temLeituraSalva) {
     // Sem summary gravado (entrega legada) ou fechamento só do cliente
@@ -1195,8 +1358,18 @@ export function MesaFechamento({
             </div>
           )}
 
-          {barraVersao}
-          {shopeeApi && <FaixaEtapas etapas={etapasDoPainel} />}
+          {shopeeApi ? (
+            <ContextoShopee
+              conta={[conta, canal].filter(Boolean).join(" · ")}
+              fatos={fatosDoContextoShopee({ statusShopee: f.statusShopee, ultimaExtracao: f.ultimaExtracaoShopee, processamento: pv })}
+              versao={barraVersao}
+              principal={proximaShopee}
+              acoes={acoesContextoShopee}
+            />
+          ) : (
+            barraVersao
+          )}
+          {shopeeApi && <FaixaEtapas etapas={etapasDoPainel} proxima={false} />}
           {conteudo}
           {conciliacaoAvulsa}
         </div>
@@ -1256,7 +1429,21 @@ export function MesaFechamento({
           }
         >
           <div className="vf-stack">
-            {(f.marketplace === "meli" || f.marketplace === "shopee") && (
+            {f.marketplace === "shopee" && !shopeeApi && (
+              <VFBanner
+                tone="warning"
+                role="status"
+                title="Importação por planilha (legado)"
+                actions={
+                  <VFButton size="sm" onClick={() => f.definirFonte("api")}>
+                    Voltar para a API Shopee
+                  </VFButton>
+                }
+              >
+                Fluxo antigo, mantido para refazer fechamentos de planilha. O padrão da Shopee é a API.
+              </VFBanner>
+            )}
+            {f.marketplace === "meli" && (
               <OrigemVendas
                 marketplace={f.marketplace}
                 valor={f.fonteVendas}
@@ -1269,7 +1456,7 @@ export function MesaFechamento({
             {shopeeApi ? (
               <section className="vf-stack vf-stack--sm">
                 <h4 className="vf-fin-mesa__rotulo-grupo">Conta na API Shopee</h4>
-                <StatusShopeeApi status={f.statusShopee} aviso={avisoDoCampo(f.validacao, "shopee")} />
+                <StatusShopeeApi status={f.statusShopee} aviso={avisoDoCampo(f.validacao, "shopee")} admin={ehAdmin()} />
                 <OrigemExtracaoShopee
                   origem={f.origemShopee}
                   ultimaExtracao={f.ultimaExtracaoShopee}
@@ -1371,9 +1558,29 @@ export function MesaFechamento({
                 </p>
               )}
             </section>
-            <p className="vf-field__hint">
-              Processar pelo motor antigo continua possível no <a href={legado}>Financeiro (legado) →</a>
-            </p>
+            {f.marketplace === "shopee" ? (
+              <details className="vf-fin-legado-planilha" open={!shopeeApi || !!f.fonteTrocaPendente} data-testid="legado-planilha">
+                <summary>Importação por planilha (legado)</summary>
+                <p className="vf-field__hint">
+                  Para refazer um fechamento antigo com Performance + Order.all. Os fechamentos novos usam a API Shopee.
+                </p>
+                <OrigemVendas
+                  marketplace={f.marketplace}
+                  valor={f.fonteVendas}
+                  onChange={f.definirFonte}
+                  pendente={f.fonteTrocaPendente}
+                  onConfirmar={f.confirmarTrocaFonte}
+                  onCancelar={f.cancelarTrocaFonte}
+                />
+                <p className="vf-field__hint">
+                  O motor antigo continua no <a href={legado}>Financeiro (legado) →</a>
+                </p>
+              </details>
+            ) : (
+              <p className="vf-field__hint">
+                Processar pelo motor antigo continua possível no <a href={legado}>Financeiro (legado) →</a>
+              </p>
+            )}
           </div>
         </VFDrawer>
       )}
@@ -1393,6 +1600,8 @@ export function MesaFechamento({
           onClose={fecharDrawer}
         />
       )}
+
+      {modalSim && modoSim && sim.dados ? <ModalProdutosSimulacao sim={sim} onClose={() => setModalSim(false)} /> : null}
 
       {drawer === "simular" && calculoParaSimular && (
         <PainelSimuladorShopee

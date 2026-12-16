@@ -10,6 +10,7 @@ import "./styles/financeiro.css";
 import "./styles/financeiro-mesa.css";
 import "./styles/financeiro-shopee-v3.css";
 import "./styles/financeiro-biblioteca.css";
+import "./styles/financeiro-refino.css";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

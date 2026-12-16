@@ -22,7 +22,8 @@ import { formatarDataHora } from "../../../utils/dates.js";
 import { GRUPOS_PENDENCIA_SHOPEE, classificarPendenciasShopee } from "../../../utils/financeiro/pendenciasShopeeApi.js";
 import { COMPONENTES_SHOPEE, ehMetodologia20, linhaNaVisaoShopee, visaoDoResumoShopee } from "../../../utils/financeiro/composicaoShopee.js";
 import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
-import { PainelResultadoShopee } from "./PainelResultadoShopee.jsx";
+import { PainelResultado } from "./PainelResultado.jsx";
+import { modeloDoResumo, ponteDoBrutoShopee } from "../../../utils/financeiro/resultadoUnificado.js";
 import { VFTabs } from "../../ui/VFTabs/index.js";
 
 
@@ -193,21 +194,70 @@ const CHEVRON = (
   </svg>
 );
 
+// Passo 1 da cascata: do bruto comercial à receita da visão, classe a classe.
+// Diferença de POPULAÇÃO de pedidos (neutra), não despesa.
+function PonteDoBruto({ ponte, aberto, onAlternar }) {
+  const total = ponte.passos[ponte.passos.length - 1];
+  const filhos = ponte.passos.slice(0, -1);
+  const escala = Math.max(1, ...ponte.passos.filter((p) => p.tipo === "total" || p.tipo === "marco").map((p) => Math.abs(p.valor)));
+  const qtdTxt = (n) => `${Number(n || 0).toLocaleString("pt-BR")} ped.`;
+  return (
+    <div className={`vf-fin-sv3-bloco${aberto ? " is-aberto" : ""}`} data-bloco="ponte" data-testid="ponte-bruto">
+      <div className="vf-fin-sv3-bloco__cabeca">
+        <button type="button" className="vf-fin-sv3-bloco__toggle" aria-expanded={aberto} aria-controls="vf-shopee-bloco-ponte" onClick={onAlternar}>
+          {CHEVRON}
+          <span className="vf-fin-sv3-bloco__passo">1</span>
+          <span className="vf-fin-sv3-bloco__nome">Vendas do mês → receita</span>
+          <span className="vf-fin-sv3-bloco__qtd">{filhos.filter((p) => p.tipo !== "total").length} recortes de pedidos</span>
+        </button>
+        <div role="list" className="vf-fin-sv3-bloco__total">
+          <div className="vf-fin-mesa-cascata__degrau is-soma is-sem-rotulo" role="listitem">
+            <span className="vf-fin-mesa-cascata__trilho" aria-hidden="true">
+              <span className="vf-fin-mesa-cascata__barra is-total" style={{ left: 0, width: `${(Math.abs(total.valor) / escala) * 100}%` }} />
+            </span>
+            <span className="vf-fin-mesa-cascata__valor">{formatarValor(total.valor, "moeda")}</span>
+          </div>
+        </div>
+      </div>
+      <div className="vf-fin-mesa-cascata__degraus vf-fin-sv3-bloco__filhos" role="list" id="vf-shopee-bloco-ponte" hidden={!aberto}>
+        {ponte.passos.map((p) => {
+          const largura = (Math.abs(p.valor) / escala) * 100;
+          return (
+            <div key={p.chave} className={`vf-fin-mesa-cascata__degrau vf-fin-ponte is-${p.tipo}${p.tipo === "total" ? " is-soma" : ""} is-recuo`} role="listitem" data-degrau={`ponte-${p.chave}`} title={p.nota || undefined}>
+              <span className="vf-fin-mesa-cascata__rotulo" title={p.nota ? `${p.rotulo} · ${p.nota}` : p.rotulo}>
+                {p.tipo === "fora" ? "fora: " : p.tipo === "marco" ? "= " : p.tipo === "conciliar" ? "± " : ""}
+                {p.rotulo}
+                <span className="vf-fin-ponte__qtd">{qtdTxt(Math.abs(p.pedidos))}</span>
+              </span>
+              <span className="vf-fin-mesa-cascata__trilho" aria-hidden="true">
+                <span className={`vf-fin-mesa-cascata__barra vf-fin-ponte__barra is-${p.tipo}`} style={{ left: 0, width: `${Math.max(largura, 0.5)}%` }} />
+              </span>
+              <span className={`vf-fin-mesa-cascata__valor${p.tipo === "conciliar" ? " is-pendente" : ""}`}>{formatarValor(p.valor, "moeda")}</span>
+            </div>
+          );
+        })}
+        <p className="vf-field__hint vf-fin-ponte__nota">Recortes de pedidos, não despesas: cada linha diz quantos pedidos e quanto do bruto ficaram fora da {ponte.projetado ? "projeção" : "receita concluída"}. Vendas pagas é a referência do motor (pedidos com pagamento confirmado).</p>
+      </div>
+    </div>
+  );
+}
+
 function CascataShopee({ summary, onAbrir = null }) {
   const { resultado, vendas, projetado } = visaoDoResumoShopee(summary);
   const degraus = useMemo(() => degrausShopee(summary), [summary]);
   const blocos = useMemo(() => blocosDaCascataShopee(degraus), [degraus]);
   const [abertos, setAbertos] = useState(() => new Set());
   const alternar = (k) => setAbertos((a) => { const n = new Set(a); if (n.has(k)) n.delete(k); else n.add(k); return n; });
-  const comFilhos = blocos.filter((b) => b.filhos.length);
+  const ponte = useMemo(() => ponteDoBrutoShopee(summary), [summary]);
+  const comFilhos = [...(ponte ? [{ chave: "ponte" }] : []), ...blocos.filter((b) => b.filhos.length)];
   const todos = comFilhos.length > 0 && comFilhos.every((b) => abertos.has(b.chave));
   return (
     <section className="vf-card vf-fin-mesa-cascata vf-fin-sv3-cascata" aria-labelledby="vf-shopee-api-cascata" data-testid="cascata-shopee-api">
       <header className="vf-fin-mesa-cascata__cabecalho">
         <div>
-          <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-cascata">Da receita ao resultado · {vendas}</h3>
+          <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-cascata">Do faturamento bruto ao resultado · {vendas}</h3>
           <p className="vf-fin-mesa__descricao">
-            {blocos.length} passos com o total à vista. Abra um passo para ver os componentes; clique num componente para ver os pedidos e a origem.
+            {blocos.length + (ponte ? 1 : 0)} passos com o total à vista. Abra um passo para ver os componentes e os pedidos.
           </p>
         </div>
         {comFilhos.length > 0 && (
@@ -219,7 +269,9 @@ function CascataShopee({ summary, onAbrir = null }) {
         )}
       </header>
       <div className="vf-fin-sv3-blocos">
-        {blocos.map((b, i) => {
+        {ponte && <PonteDoBruto ponte={ponte} aberto={abertos.has("ponte")} onAlternar={() => alternar("ponte")} />}
+        {blocos.map((b, i0) => {
+          const i = i0 + (ponte ? 1 : 0);
           const aberto = abertos.has(b.chave);
           const idFilhos = `vf-shopee-bloco-${b.chave}`;
           return (
@@ -525,7 +577,7 @@ function RegrasDeCobranca({ regras, projetado }) {
   );
 }
 
-export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, outraVisao = null, abaDetalhe = null, onAbaDetalhe = null }) {
+export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, outraVisao = null, abaDetalhe = null, onAbaDetalhe = null, simulacao = null, acoesPainel = null }) {
   const s = processamento?.summary || {};
   const x = s.shopee || {};
   const { resultado: c, composicao: k, vendas, projetado } = visaoDoResumoShopee(s);
@@ -591,7 +643,14 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         </div>
       )}
 
-      <PainelResultadoShopee summary={s} periodoLabel={periodoLabel} origem={origem} outraVisao={outraVisao} />
+      <PainelResultado
+        modelo={simulacao?.modelo || modeloDoResumo(s, { origemTexto: origem })}
+        original={simulacao?.original || null}
+        periodoLabel={periodoLabel}
+        outraVisao={!simulacao && outraVisao ? { rotulo: projetado ? "concluídas" : "vendas válidas", resultado: outraVisao.finalResult } : null}
+        acoes={acoesPainel}
+        testId="kpis-shopee-api"
+      />
 
       <CascataShopee summary={s} onAbrir={processamento?.orderRows ? setComponente : null} />
       {componente && (
@@ -709,7 +768,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
   );
 }
 
-export function StatusShopeeApi({ status, aviso = null }) {
+export function StatusShopeeApi({ status, aviso = null, admin = false }) {
   if (status.status === "carregando" || status.status === "inativo") {
     return (
       <div className="vf-fin-base is-carregando">
@@ -774,6 +833,18 @@ export function StatusShopeeApi({ status, aviso = null }) {
               {i.ok ? "✓" : i.aviso ? "!" : "✕"} {i.texto}
             </p>
           ))}
+          {!status.autorizada ? (
+            <p className="vf-fin-base__nota" data-testid="orientacao-autorizacao">
+              {admin ? (
+                <>
+                  Gere o link unificado de autorização da loja em <a href="shopee-admin.html">Shopee LIVE →</a> e envie ao lojista. Ele autoriza ERP, Marketing e Product
+                  em sequência; depois, volte aqui e processe.
+                </>
+              ) : (
+                "Peça a um administrador o link unificado de autorização desta loja (Shopee LIVE). Até lá, dá para usar uma extração já gravada, se houver."
+              )}
+            </p>
+          ) : null}
           <p className="vf-fin-base__nota">Abrir a página não extrai nada. A extração só acontece quando você pede uma nova extração e processa.</p>
           {aviso && <p className="vf-field__hint" role="status">{aviso}</p>}
         </div>

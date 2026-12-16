@@ -16,19 +16,15 @@
 // OrigemExtracaoShopee (extração gravada × nova extração) do drawer Preparar.
 
 import { useMemo, useState } from "react";
-import { formatarValor, tomDoValor } from "../shared/ValorFinanceiro.jsx";
+import { formatarValor } from "../shared/ValorFinanceiro.jsx";
 import { VFButton } from "../../ui/VFButton/index.js";
 import { formatarDataHora } from "../../../utils/dates.js";
 import { GRUPOS_PENDENCIA_SHOPEE, classificarPendenciasShopee } from "../../../utils/financeiro/pendenciasShopeeApi.js";
 import { COMPONENTES_SHOPEE, ehMetodologia20, linhaNaVisaoShopee, visaoDoResumoShopee } from "../../../utils/financeiro/composicaoShopee.js";
 import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
+import { PainelResultadoShopee } from "./PainelResultadoShopee.jsx";
+import { VFTabs } from "../../ui/VFTabs/index.js";
 
-const FAIXA = {
-  utilizavel: { rotulo: "Utilizável", tom: "is-success" },
-  parcial: { rotulo: "Parcial", tom: "is-warning" },
-  nao_representativa: { rotulo: "NÃO representativa", tom: "is-danger" },
-  sem_receita: { rotulo: "Sem receita concluída", tom: "is-warning" },
-};
 
 const ORDEM_CLASSES = ["concluida", "emAndamento", "canceladaPaga", "canceladaNaoPaga", "naoPaga", "devolucaoIntegral", "devolucaoEmAndamento"];
 const ROTULO_TIPO_REGRA = { comissao: "Comissão", servico: "Taxa de serviço", transacao: "Taxa de transação" };
@@ -41,15 +37,6 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const mc2 = (v) => (vazio(v) ? "—" : `${(Number(v) * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`);
 const pct = (v) => (vazio(v) ? "—" : `${Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`);
 
-function Kpi({ rotulo, valor, tipo = "moeda", apoio = null, chave, texto = null, tom = null }) {
-  return (
-    <div className={`vf-fin-mesa-kpi${tom ? ` is-${tom}` : ""}`} data-kpi={chave}>
-      <span className="vf-fin-mesa-kpi__rotulo">{rotulo}</span>
-      <span className="vf-fin-mesa-kpi__valor">{texto ?? formatarValor(valor, tipo)}</span>
-      {apoio && <span className="vf-fin-mesa-kpi__apoio">{apoio}</span>}
-    </div>
-  );
-}
 
 function Linha({ rotulo, valor, tipo = "moeda", nota = null, forte = false }) {
   return (
@@ -145,69 +132,131 @@ export function degrausShopee(summary) {
   return passos;
 }
 
-function CascataShopee({ summary, onBaixarExcel, onAbrir = null }) {
-  const { resultado, vendas } = visaoDoResumoShopee(summary);
-  const degraus = useMemo(() => degrausShopee(summary), [summary]);
+// Linha da cascata: a linha inteira abre a composição (clique); o rótulo é o
+// botão acessível (teclado/leitor de tela) — mesmo comportamento.
+function DegrauShopee({ d, onAbrir, recuo = false, semRotulo = false }) {
+  const negativo = d.valor !== null && d.valor < 0;
+  const clicavel = !!onAbrir && !!COMPONENTES_SHOPEE[d.chave];
+  const classe = d.tipo === "saida" ? "is-saida" : d.tipo === "entrada" ? "is-entrada" : d.final ? (negativo ? "is-final is-negativo" : "is-final") : negativo ? "is-negativo" : "is-total";
   return (
-    <section className="vf-card vf-fin-mesa-cascata" aria-labelledby="vf-shopee-api-cascata" data-testid="cascata-shopee-api">
+    <div
+      className={`vf-fin-mesa-cascata__degrau${d.soma ? " is-soma" : ""}${clicavel ? " is-clicavel" : ""}${recuo ? " is-recuo" : ""}${semRotulo ? " is-sem-rotulo" : ""}`}
+      data-degrau={semRotulo ? undefined : d.chave}
+      role="listitem"
+      title={d.nota || undefined}
+      onClick={clicavel ? () => onAbrir(d.chave) : undefined}
+    >
+      {semRotulo ? null : clicavel ? (
+        <button
+          type="button"
+          className="vf-fin-mesa-cascata__rotulo is-botao"
+          title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}
+          aria-label={`${d.rotulo}: ver composição`}
+          onClick={(e) => { e.stopPropagation(); onAbrir(d.chave); }}
+        >
+          {d.rotulo}
+        </button>
+      ) : (
+        <span className="vf-fin-mesa-cascata__rotulo" title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}>
+          {d.rotulo}
+        </span>
+      )}
+      <span className="vf-fin-mesa-cascata__trilho" aria-hidden="true">
+        {d.barra && <span className={`vf-fin-mesa-cascata__barra ${classe}`} style={{ left: `${d.barra.inicio}%`, width: `${Math.max(d.barra.largura, 0.5)}%` }} />}
+      </span>
+      <span className={`vf-fin-mesa-cascata__valor${d.tipo === "pendente" || (d.final && vazio(d.valor)) ? " is-pendente" : d.tipo === "saida" ? " is-negativo" : d.final ? (negativo ? " is-negativo" : " is-positivo") : ""}`}>
+        {d.tipo === "pendente" || (d.final && vazio(d.valor)) ? "Pendente" : formatarValor(d.valor, "moeda")}
+      </span>
+    </div>
+  );
+}
+
+// Passos da cascata: cada total (degrau "soma") fecha um bloco com os
+// componentes que o formam. Só organiza — os valores são os do motor.
+const NOME_BLOCO = { receitaApos: "Receita", repasse: "Repasse Shopee", repasseComCusto: "Repasse com custo", lc: "Lucro de contribuição", final: "Resultado" };
+export function blocosDaCascataShopee(degraus) {
+  const blocos = [];
+  let filhos = [];
+  for (const d of degraus) {
+    if (d.soma) {
+      blocos.push({ chave: d.chave, total: d, filhos, nome: NOME_BLOCO[d.chave] || d.rotulo });
+      filhos = [];
+    } else filhos.push(d);
+  }
+  if (filhos.length) blocos.push({ chave: "outros", total: null, filhos, nome: "Outros" });
+  return blocos;
+}
+
+const CHEVRON = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="vf-fin-sv3-bloco__chevron">
+    <path d="m9 18 6-6-6-6" />
+  </svg>
+);
+
+function CascataShopee({ summary, onAbrir = null }) {
+  const { resultado, vendas, projetado } = visaoDoResumoShopee(summary);
+  const degraus = useMemo(() => degrausShopee(summary), [summary]);
+  const blocos = useMemo(() => blocosDaCascataShopee(degraus), [degraus]);
+  const [abertos, setAbertos] = useState(() => new Set());
+  const alternar = (k) => setAbertos((a) => { const n = new Set(a); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const comFilhos = blocos.filter((b) => b.filhos.length);
+  const todos = comFilhos.length > 0 && comFilhos.every((b) => abertos.has(b.chave));
+  return (
+    <section className="vf-card vf-fin-mesa-cascata vf-fin-sv3-cascata" aria-labelledby="vf-shopee-api-cascata" data-testid="cascata-shopee-api">
       <header className="vf-fin-mesa-cascata__cabecalho">
         <div>
           <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-cascata">Da receita ao resultado · {vendas}</h3>
           <p className="vf-fin-mesa__descricao">
-            Comissão, taxas e frete já estão dentro do repasse da Shopee — aparecem aqui para explicar o repasse, não são deduzidos de novo.
+            {blocos.length} passos com o total à vista. Abra um passo para ver os componentes; clique num componente para ver os pedidos e a origem.
           </p>
         </div>
-        {onBaixarExcel && (
+        {comFilhos.length > 0 && (
           <div className="vf-cluster">
-            <VFButton size="sm" onClick={onBaixarExcel}>Baixar Excel</VFButton>
+            <VFButton size="sm" variant="ghost" onClick={() => setAbertos(todos ? new Set() : new Set(comFilhos.map((b) => b.chave)))}>
+              {todos ? "Recolher tudo" : "Expandir tudo"}
+            </VFButton>
           </div>
         )}
       </header>
-      <div className="vf-fin-mesa-cascata__degraus" role="list">
-        {degraus.map((d) => {
-          const negativo = d.valor !== null && d.valor < 0;
-          const classe = d.tipo === "saida" ? "is-saida" : d.tipo === "entrada" ? "is-entrada" : d.final ? (negativo ? "is-final is-negativo" : "is-final") : negativo ? "is-negativo" : "is-total";
+      <div className="vf-fin-sv3-blocos">
+        {blocos.map((b, i) => {
+          const aberto = abertos.has(b.chave);
+          const idFilhos = `vf-shopee-bloco-${b.chave}`;
           return (
-            // A linha inteira abre a composição (clique); o rótulo é o botão
-            // acessível (teclado/leitor de tela) — mesmo comportamento.
-            <div
-              key={d.chave}
-              className={`vf-fin-mesa-cascata__degrau${d.soma ? " is-soma" : ""}${onAbrir && COMPONENTES_SHOPEE[d.chave] ? " is-clicavel" : ""}`}
-              data-degrau={d.chave}
-              role="listitem"
-              title={d.nota || undefined}
-              onClick={onAbrir && COMPONENTES_SHOPEE[d.chave] ? () => onAbrir(d.chave) : undefined}
-            >
-              {onAbrir && COMPONENTES_SHOPEE[d.chave] ? (
+            <div key={b.chave} className={`vf-fin-sv3-bloco${aberto ? " is-aberto" : ""}${b.total?.final ? " is-final" : ""}`} data-bloco={b.chave}>
+              <div className="vf-fin-sv3-bloco__cabeca">
                 <button
                   type="button"
-                  className="vf-fin-mesa-cascata__rotulo is-botao"
-                  title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}
-                  aria-label={`${d.rotulo}: ver composição`}
-                  onClick={(e) => { e.stopPropagation(); onAbrir(d.chave); }}
+                  className="vf-fin-sv3-bloco__toggle"
+                  aria-expanded={b.filhos.length ? aberto : undefined}
+                  aria-controls={b.filhos.length ? idFilhos : undefined}
+                  disabled={!b.filhos.length}
+                  onClick={() => alternar(b.chave)}
                 >
-                  {d.rotulo}
+                  {CHEVRON}
+                  <span className="vf-fin-sv3-bloco__passo">{i + 1}</span>
+                  <span className="vf-fin-sv3-bloco__nome">{b.nome}</span>
+                  {b.filhos.length > 0 && <span className="vf-fin-sv3-bloco__qtd">{b.filhos.length} {b.filhos.length === 1 ? "componente" : "componentes"}</span>}
                 </button>
-              ) : (
-                <span className="vf-fin-mesa-cascata__rotulo" title={d.nota ? `${d.rotulo} · ${d.nota}` : d.rotulo}>
-                  {d.rotulo}
-                </span>
-              )}
-              <span className="vf-fin-mesa-cascata__trilho" aria-hidden="true">
-                {d.barra && <span className={`vf-fin-mesa-cascata__barra ${classe}`} style={{ left: `${d.barra.inicio}%`, width: `${Math.max(d.barra.largura, 0.5)}%` }} />}
-              </span>
-              <span className={`vf-fin-mesa-cascata__valor${d.tipo === "pendente" || (d.final && vazio(d.valor)) ? " is-pendente" : d.tipo === "saida" ? " is-negativo" : d.final ? (negativo ? " is-negativo" : " is-positivo") : ""}`}>
-                {d.tipo === "pendente" || (d.final && vazio(d.valor)) ? "Pendente" : formatarValor(d.valor, "moeda")}
-              </span>
+                {b.total && b.filhos.length > 0 && (
+                  <div role="list" className="vf-fin-sv3-bloco__total">
+                    <DegrauShopee d={b.total} onAbrir={null} semRotulo />
+                  </div>
+                )}
+              </div>
+              <div className="vf-fin-mesa-cascata__degraus vf-fin-sv3-bloco__filhos" role="list" id={idFilhos} hidden={b.filhos.length > 0 && !aberto}>
+                {b.filhos.map((d) => <DegrauShopee key={d.chave} d={d} onAbrir={onAbrir} recuo />)}
+                {b.total && <DegrauShopee d={b.total} onAbrir={onAbrir} recuo />}
+              </div>
             </div>
           );
         })}
       </div>
       <p className="vf-field__hint" data-testid="legenda-cascata">
         {onAbrir ? "Clique em uma linha para ver a composição, os pedidos e a origem do valor. " : ""}
-        Comissão e taxa de serviço brutas (antes dos incentivos da Shopee) · repasse liquidado{" "}
+        Comissão, taxas e frete já estão dentro do repasse da Shopee — explicam o repasse, não são deduzidos de novo. Comissão e taxa de serviço brutas (antes dos incentivos da Shopee) · repasse liquidado{" "}
         {formatarValor(resultado.repasseLiquidado, "moeda")}, previsto {formatarValor(resultado.repassePrevisto, "moeda")} ·
-        MC {mc2(resultado.mc)} sobre a receita com custo. Despesas vazias não são descontadas.
+        MC {mc2(resultado.mc)} sobre a receita com custo. Despesas vazias não são descontadas.{projetado ? " Projeção: não é o fechamento salvo." : ""}
       </p>
     </section>
   );
@@ -225,9 +274,9 @@ function DesempenhoComercial({ summary }) {
   const perdasPedidos = CLASSES_PERDA.reduce((t, k) => t + num(pc[k]?.pedidos), 0);
   const perdas = r2(num(pc.canceladaPaga?.aposCupons) + num(pc.canceladaNaoPaga?.aposCupons) + num(pc.naoPaga?.aposCupons) + num(pc.devolucaoIntegral?.aposCupons) + num(pc.devolucaoEmAndamento?.aposCupons));
   return (
-    <section className="vf-card vf-stack vf-stack--sm" aria-labelledby="vf-shopee-api-comercial" data-testid="comercial-shopee-api">
+    <section className="vf-stack vf-stack--sm" aria-labelledby="vf-shopee-api-comercial" data-testid="comercial-shopee-api">
       <header>
-        <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-comercial">Desempenho comercial</h3>
+        <h4 className="vf-visually-hidden" id="vf-shopee-api-comercial">Desempenho comercial</h4>
         <p className="vf-fin-mesa__descricao">
           {projetado
             ? "Volume comercial de todos os pedidos do mês. A projeção usa as vendas válidas."
@@ -476,24 +525,19 @@ function RegrasDeCobranca({ regras, projetado }) {
   );
 }
 
-export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, onBaixarExcel = null, onPendencias = null }) {
+export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, outraVisao = null, abaDetalhe = null, onAbaDetalhe = null }) {
   const s = processamento?.summary || {};
   const x = s.shopee || {};
-  const { resultado: c, composicao: k, vendas, receita, projetado } = visaoDoResumoShopee(s);
+  const { resultado: c, composicao: k, vendas, projetado } = visaoDoResumoShopee(s);
   const bc = x.faturamentoBrutoComercial || {};
-  const bp = x.faturamentoPago || {};
-  const faixa = FAIXA[s.coberturaCustos] || FAIXA.sem_receita;
   const provisorio = s.statusResultado === "provisorio";
   const naoRepresentativa = s.coberturaCustos === "nao_representativa";
   const pendencias = processamento?.pendencias || [];
   const bloqueantes = pendencias.filter((p) => p.severidade === "bloqueante");
   const { grupos } = classificarPendenciasShopee(pendencias);
-  const pendentes = x.despesasPendentes || [];
   const cob = s.cobertura || {};
   const ext = processamento?.extracao || null;
   const semVendas = (bc.pedidos ?? 0) === 0 && bloqueantes.length === 0;
-  const tom = tomDoValor(s.finalResult);
-  const finalPendente = vazio(s.finalResult);
   const origem = [
     salvoEm ? `fechamento salvo em ${formatarDataHora(salvoEm)}` : null,
     "vendas: API Shopee",
@@ -503,6 +547,9 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
   ].filter(Boolean).join(" · ");
   const pedidos = processamento?.orderRows || [];
   const [componente, setComponente] = useState(null);
+  const [abaInterna, setAbaInterna] = useState("comercial");
+  const aba = abaDetalhe ?? abaInterna;
+  const trocarAba = (v) => (onAbaDetalhe ? onAbaDetalhe(v) : setAbaInterna(v));
   const degrauAberto = useMemo(() => (componente ? degrausShopee(s).find((d) => d.chave === componente) || null : null), [componente, s]);
 
   return (
@@ -544,54 +591,9 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         </div>
       )}
 
-      <section className="vf-card vf-fin-mesa-destaque" aria-label="Resultado do fechamento Shopee pela API" data-testid="kpis-shopee-api">
-        {finalPendente ? (
-          // Despesas não informadas: o destaque é o LC já calculado; o
-          // resultado final aparece na grade como pendente (vazio não é zero).
-          <div className={`vf-fin-mesa-destaque__resultado is-${tomDoValor(c.lc)}`} data-kpi="destaque-lc">
-            <span className="vf-fin-mesa-destaque__rotulo">Lucro de contribuição · {periodoLabel}</span>
-            <span className="vf-fin-mesa-destaque__valor">{formatarValor(c.lc, "moeda")}</span>
-            <span className="vf-fin-mesa-destaque__apoio">
-              MC <strong>{mc2(c.mc)}</strong> · {vendas}{naoRepresentativa ? " · parcial, não representativo" : ""}
-            </span>
-            <span className="vf-fin-mesa-destaque__origem">{origem}</span>
-          </div>
-        ) : (
-          <div className={`vf-fin-mesa-destaque__resultado is-${tom}`} data-kpi="destaque-final">
-            <span className="vf-fin-mesa-destaque__rotulo">{projetado ? "Resultado projetado" : "Resultado final"} · {periodoLabel}</span>
-            <span className="vf-fin-mesa-destaque__valor">{formatarValor(s.finalResult, "moeda")}</span>
-            <span className="vf-fin-mesa-destaque__apoio">
-              MC final <strong>{mc2(s.finalMarginCalculated)}</strong> · LC {formatarValor(c.lc, "moeda")} − Ads{ehMetodologia20(s) ? " − Venforce" : ""} − afiliados complementares − FULL
-            </span>
-            <span className="vf-fin-mesa-destaque__origem">{origem}</span>
-          </div>
-        )}
-        <div className="vf-fin-mesa-destaque__grade">
-          <Kpi chave="brutoComercial" rotulo="Faturamento bruto comercial" valor={bc.aposCupons} apoio={`${bc.pedidos ?? 0} pedidos · após cupons`} />
-          <Kpi chave="faturamentoPago" rotulo="Faturamento pago" valor={bp.aposCupons} apoio={`${bp.pedidos ?? 0} pedidos pagos · após cupons`} />
-          <Kpi chave="receitaConcluida" rotulo={receita} valor={c.receitaAposCupons} apoio={`${c.pedidos ?? 0} ${vendas}`} />
-          {finalPendente ? (
-            <Kpi
-              chave="finalResult"
-              rotulo="Resultado final"
-              texto="Pendente"
-              tom="pendente"
-              apoio={projetado ? "Dados insuficientes para apurar o LC" : `falta ${pendentes.join(", ") || "despesas"} (vazio não é zero)`}
-            />
-          ) : (
-            <Kpi chave="lc" rotulo="Lucro de contribuição" valor={c.lc} apoio={naoRepresentativa ? "parcial — não representativo" : vendas} />
-          )}
-          <Kpi chave="mc" rotulo="Margem de contribuição" texto={mc2(c.mc)} apoio={`sobre ${formatarValor(c.receitaComCusto, "moeda")} com custo`} />
-          <div className="vf-fin-mesa-kpi" data-kpi="cobertura">
-            <span className="vf-fin-mesa-kpi__rotulo">Cobertura de custos</span>
-            <span className="vf-fin-mesa-kpi__valor">{pct(c.coberturaCustosPercent)}</span>
-            <span className={`vf-status ${faixa.tom}`}>{projetado && s.coberturaCustos === "sem_receita" ? "Sem receita apurada" : faixa.rotulo}</span>
-            {num(c.receitaSemCusto) > 0 && <span className="vf-fin-mesa-kpi__apoio">{formatarValor(c.receitaSemCusto, "moeda")} sem custo</span>}
-          </div>
-        </div>
-      </section>
+      <PainelResultadoShopee summary={s} periodoLabel={periodoLabel} origem={origem} outraVisao={outraVisao} />
 
-      <CascataShopee summary={s} onBaixarExcel={onBaixarExcel} onAbrir={processamento?.orderRows ? setComponente : null} />
+      <CascataShopee summary={s} onAbrir={processamento?.orderRows ? setComponente : null} />
       {componente && (
         <PainelComposicaoShopee
           chave={componente}
@@ -603,33 +605,37 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         />
       )}
 
-      <DesempenhoComercial summary={s} />
-
-      <section className="vf-card vf-stack vf-stack--sm" aria-labelledby="vf-shopee-api-detalhe">
+      <section className="vf-card vf-stack vf-stack--sm vf-fin-sv3-detalhamento" id="vf-shopee-api-detalhamento" aria-labelledby="vf-shopee-api-detalhe">
         <header className="vf-fin-mesa-cascata__cabecalho">
           <div>
             <h3 className="vf-fin-mesa__titulo" id="vf-shopee-api-detalhe">Detalhamento</h3>
-            <p className="vf-fin-mesa__descricao">Pedido a pedido, regras de cobrança e evidências — o Excel traz tudo, com os componentes crus da API.</p>
-          </div>
-          <div className="vf-cluster">
-            {onPendencias && pendencias.length > 0 && (
-              <VFButton size="sm" variant="ghost" onClick={onPendencias}>Pendências ({pendencias.length})</VFButton>
-            )}
+            <p className="vf-fin-mesa__descricao">Volume comercial, pedido a pedido, regras de cobrança e evidências — o Excel traz tudo, com os componentes crus da API.</p>
           </div>
         </header>
-
-        <details className="vf-fin-disclosure" data-testid="detalhe-pedidos">
-          <summary>Pedidos ({pedidos.length.toLocaleString("pt-BR")}) — classe, repasse, custo e LC de cada um</summary>
+        <VFTabs
+          ariaLabel="Detalhamento do fechamento"
+          value={aba}
+          onValueChange={(v) => trocarAba(String(v))}
+          tabs={[
+            { value: "comercial", label: "Comercial", panelId: "vf-shopee-aba-comercial" },
+            { value: "pedidos", label: `Pedidos (${pedidos.length.toLocaleString("pt-BR")})`, panelId: "vf-shopee-aba-pedidos" },
+            { value: "regras", label: "Regras de cobrança", panelId: "vf-shopee-aba-regras" },
+            { value: "evidencias", label: "Evidências", panelId: "vf-shopee-aba-evidencias" },
+            { value: "cobertura", label: "Cobertura", panelId: "vf-shopee-aba-cobertura" },
+            { value: "pendencias", label: `Pendências (${pendencias.length})`, panelId: "pendencias-shopee-api" },
+          ]}
+        />
+        <div role="tabpanel" id="vf-shopee-aba-comercial" hidden={aba !== "comercial"} className="vf-fin-sv3-aba">
+          <DesempenhoComercial summary={s} />
+        </div>
+        <div role="tabpanel" id="vf-shopee-aba-pedidos" hidden={aba !== "pedidos"} className="vf-fin-sv3-aba" data-testid="detalhe-pedidos">
           <PedidosShopee pedidos={pedidos} projetado={projetado} />
-        </details>
-
-        <details className="vf-fin-disclosure">
-          <summary>Regras de cobrança da Shopee</summary>
+        </div>
+        <div role="tabpanel" id="vf-shopee-aba-regras" hidden={aba !== "regras"} className="vf-fin-sv3-aba">
           <RegrasDeCobranca regras={processamento?.ruleRows} projetado={projetado} />
-        </details>
-
-        <details className="vf-fin-disclosure">
-          <summary>Evidências do repasse ({vendas})</summary>
+        </div>
+        <div role="tabpanel" id="vf-shopee-aba-evidencias" hidden={aba !== "evidencias"} className="vf-fin-sv3-aba">
+          <p className="vf-field__hint">Evidências do repasse ({vendas}) — componentes do escrow da Shopee.</p>
           <table className="vf-table vf-table--compact">
             <tbody>
               <Linha rotulo="Comissão bruta / líquida" valor={k.comissaoBruta} nota={`líquida ${formatarValor(k.comissao, "moeda")} (após incentivos da Shopee)`} />
@@ -654,20 +660,16 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
               <Linha rotulo="Repasse previsto" valor={c.repassePrevisto} nota={`${c.pedidosPrevistos ?? 0} pedidos · escrow ainda não liberado`} />
             </tbody>
           </table>
-        </details>
-
-        <details className="vf-fin-disclosure">
-          <summary>Cobertura da extração</summary>
+        </div>
+        <div role="tabpanel" id="vf-shopee-aba-cobertura" hidden={aba !== "cobertura"} className="vf-fin-sv3-aba">
           <p className="vf-field__hint">
             {cob.pedidosListados ?? "—"} pedidos listados · {cob.comDetalhe ?? "—"} com detalhe · {cob.comEscrow ?? "—"} com financeiro · {(cob.pedidosComErro || []).length} com erro ·
             liberações {cob.liberacoesDisponiveis ? "disponíveis" : "INDISPONÍVEIS (todo repasse é previsto)"}
             {ext ? ` · extração #${ext.id} de ${formatarDataHora(ext.extraidoEm)}${ext.integral ? " (integral)" : " (INCOMPLETA)"}` : ""}
           </p>
           <p className="vf-field__hint">Cobertura da extração (pedidos com dados) é independente da cobertura de custos (receita com custo).</p>
-        </details>
-
-        <details className="vf-fin-disclosure" id="pendencias-shopee-api" data-testid="pendencias-shopee-api">
-          <summary>Pendências ({pendencias.length}) e homologação</summary>
+        </div>
+        <div role="tabpanel" id="pendencias-shopee-api" data-testid="pendencias-shopee-api" hidden={aba !== "pendencias"} className="vf-fin-sv3-aba">
           <div className="vf-stack vf-stack--sm">
             {GRUPOS_PENDENCIA_SHOPEE.map((g) => {
               const itens = grupos[g.id];
@@ -701,7 +703,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
               </p>
             </div>
           </div>
-        </details>
+        </div>
       </section>
     </div>
   );

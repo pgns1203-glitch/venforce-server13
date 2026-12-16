@@ -68,6 +68,8 @@ vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   listarCenariosShopeeApi: shopeeApi.listarCenarios,
   abrirCenarioShopeeApi: shopeeApi.abrirCenario,
   atualizarCenarioShopeeApi: shopeeApi.atualizarCenario,
+  // Ads automático (#510): a mesa consulta ao abrir; aqui sem histórico.
+  obterAdsShopeeApi: () => Promise.resolve({ disponivel: false, codigo: "SEM_HISTORICO" }),
 }));
 
 const bases = vi.hoisted(() => ({ importar: vi.fn() }));
@@ -195,7 +197,10 @@ async function processarPeloPreparo(usuario, { custos = false, nome } = {}) {
   if (custos) await subirCustos(usuario);
   await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
 }
-const painel = () => screen.getByRole("complementary", { name: "Etapas do fechamento" });
+// Mercado Livre: painel de etapas à direita. Shopee via API (mesa V3): faixa de
+// etapas + painel de ferramentas — o "painel" é o topo da mesa, que tem os dois.
+const painel = () =>
+  screen.queryByRole("complementary", { name: "Etapas do fechamento" }) || document.querySelector(".vf-fin-mesa--shopee-v3 .vf-fin-mesa__topo");
 
 describe("fechamentoPayload", () => {
   it("parseMoedaBR entende pt-BR, vazio e número simples", () => {
@@ -1524,7 +1529,7 @@ describe("Mesa · origem API Shopee", () => {
     const [args] = shopeeApi.processar.mock.calls[0];
     expect(args).toMatchObject({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08" });
     const kpis = screen.getByTestId("kpis-shopee-api");
-    expect(within(kpis).getByText("Faturamento bruto comercial")).toBeInTheDocument();
+    expect(kpis.querySelector('[data-kpi="brutoComercial"]')).toHaveTextContent("Bruto comercial");
     expect(within(kpis).getByText("Pendente")).toBeInTheDocument();
     // Publicar ao cliente segue em homologação; salvar o rascunho não.
     expect(screen.queryByRole("button", { name: /Salvar e publicar/ })).not.toBeInTheDocument();
@@ -1568,6 +1573,7 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     const pedidos = await screen.findByTestId("pedidos-shopee-api");
+    await usuario.click(screen.getByRole("tab", { name: /^Pedidos/ }));
     expect(within(pedidos).getByRole("button", { name: "A1" })).toBeInTheDocument();
     await usuario.click(within(pedidos).getByRole("button", { name: /Cancelamentos/ }));
     expect(within(pedidos).queryByRole("button", { name: "A1" })).not.toBeInTheDocument();
@@ -1591,7 +1597,7 @@ describe("Mesa · origem API Shopee", () => {
     const drawer = await escolherApiShopee(usuario);
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
-    await usuario.selectOptions(await screen.findByLabelText("Visão financeira"), "vendas_validas");
+    await usuario.click(await screen.findByRole("radio", { name: /Vendas válidas/ }));
     await screen.findByRole("heading", { name: "Da receita ao resultado · vendas válidas" });
     expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({
       origem: "salva", extracaoId: 501, ajustes: { visaoFinanceira: "vendas_validas" },
@@ -1757,10 +1763,10 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     const kpis = await screen.findByTestId("kpis-shopee-api");
-    const destaque = kpis.querySelector('[data-kpi="destaque-lc"]');
+    // LC e MC são os protagonistas do resultado operacional; o final, pendente.
+    const destaque = kpis.querySelector('[data-kpi="lc"]');
     expect(destaque).toHaveTextContent("Lucro de contribuição");
     expect(destaque).toHaveTextContent("R$ 6.354,85");
-    expect(destaque).toHaveTextContent("13,64%");
     expect(kpis.querySelector('[data-kpi="finalResult"]')).toHaveTextContent("Pendente");
     expect(kpis.querySelector('[data-kpi="mc"]')).toHaveTextContent("13,64%");
   });
@@ -1945,7 +1951,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
     await within(barra).findByText(/salva por Gestor B/);
-    await usuario.click(within(barra).getByRole("button", { name: "Simular" }));
+    await usuario.click(screen.getByRole("button", { name: "Simular cenário" }));
     const painelS = await screen.findByTestId("painel-simulador-shopee");
     await waitFor(() => expect(shopeeApi.simular).toHaveBeenCalledWith(expect.objectContaining({ clienteContaId: 42, periodo: "2026-08", calculoId: 12, parametros: {} })));
     expect(screen.getByText(/v2 \(vigente\)/)).toBeInTheDocument();
@@ -1978,7 +1984,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
     await within(barra).findByText(/salva por Gestor B/);
-    await usuario.click(within(barra).getByRole("button", { name: "Simular" }));
+    await usuario.click(screen.getByRole("button", { name: "Simular cenário" }));
     const painelS = await screen.findByTestId("painel-simulador-shopee");
     const lista = await within(painelS).findByTestId("tabela-cenarios");
     await usuario.click(within(lista).getAllByRole("button", { name: "Abrir" })[1]);
@@ -2061,7 +2067,7 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await screen.findByTestId("resultado-shopee-api");
-    await usuario.click(within(screen.getByTestId("barra-versao-shopee")).getByRole("button", { name: /^Custos/ }));
+    await usuario.click(screen.getByRole("button", { name: "Custos" }));
     const painelCustos = await screen.findByTestId("painel-custos-shopee");
     await within(painelCustos).findByText("R$ 20,00");
     return painelCustos;

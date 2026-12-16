@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import FinanceiroPage from "./pages/FinanceiroPage.jsx";
 import "./styles/financeiro.css";
 import "./styles/financeiro-mesa.css";
+import "./styles/financeiro-shopee-v3.css";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>

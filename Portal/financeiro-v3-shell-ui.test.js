@@ -250,7 +250,10 @@ class Cdp {
 }
 async function waitFor(cdp, expression, message) {
   for (let i = 0; i < 160; i++) {
-    if (await cdp.evaluate(`Boolean(${expression})`)) return;
+    // durante uma navegação o contexto some por um instante: tenta de novo
+    let ok = false;
+    try { ok = await cdp.evaluate(`Boolean(${expression})`); } catch { ok = false; }
+    if (ok) return;
     await sleep(50);
   }
   throw new Error(message || `Timeout: ${expression}`);
@@ -565,7 +568,9 @@ async function run() {
       const escolhida = await cdp.evaluate(`(function(){
         var g = document.querySelector(${JSON.stringify(`${DRAWER} [role="group"][aria-label="Origem das vendas"]`)});
         if (!g) return null;
-        var b = Array.prototype.find.call(g.querySelectorAll('button'), function(x){ return x.textContent.trim() === ${JSON.stringify(origem)}; });
+        // Shopee chama a mesma origem de "Importação de planilhas" (área de legado).
+        var aceitas = ${JSON.stringify(origem === "Planilha de vendas" ? ["Planilha de vendas", "Importação de planilhas"] : [origem])};
+        var b = Array.prototype.find.call(g.querySelectorAll('button'), function(x){ return aceitas.indexOf(x.textContent.trim()) >= 0; });
         if (!b) return false; b.click(); return true; })()`);
       if (escolhida === false) throw new Error(`origem "${origem}" ausente no preparo`);
       if (escolhida) await sleep(120);
@@ -589,6 +594,20 @@ async function run() {
       await sleep(80);
     };
     const ESPERA_MESA = `document.querySelector(${JSON.stringify(ETAPAS)}) !== null`;
+    // Shopee abre pela API (padrão aprovado no refino). Os cenários de planilha
+    // entram no fluxo LEGADO como o usuário: Preparar → área de legado → planilhas.
+    async function entrarNoLegadoPlanilhaShopee(rotuloErro) {
+      await waitFor(cdp, "document.querySelector('[data-ferramenta=\"preparar\"]') !== null", `${rotuloErro}: a mesa Shopee (API) não abriu`);
+      await cdp.evaluate("document.querySelector('[data-ferramenta=\"preparar\"]').click()");
+      await esperarDrawer("Preparar fechamento");
+      const trocou = await cdp.evaluate(`(function(){
+        var d = document.querySelector('[data-testid="legado-planilha"]'); if (!d) return false; d.open = true;
+        var b = Array.prototype.find.call(d.querySelectorAll('button'), function(x){ return /^(Importação de planilhas|Planilha de vendas)$/.test(x.textContent.trim()); });
+        if (!b) return false; b.click(); return true; })()`);
+      assert.ok(trocou, `${rotuloErro}: a área de legado deveria oferecer a importação por planilha`);
+      await fecharDrawer();
+      await waitFor(cdp, ESPERA_MESA, `${rotuloErro}: a mesa do legado (planilha) não renderizou`);
+    }
 
     // O bundle que a página TEM que carregar é o que o build gravou em
     // financeiro-v3.html — o teste lê do disco, nunca de um hash fixo.
@@ -1037,7 +1056,7 @@ async function run() {
     baseVinculosFake = []; // Shopee ainda SEM base vinculada
     await navegar(`http://127.0.0.1:${serverPort}/financeiro-v3.html?cliente=n97&conta=42&periodo=2026-08&_r=shopee`);
     await waitFor(cdp, "window.VF && window.VF.context && window.VF.context.getState() === 'READY'", "reload não voltou a READY (cenário Shopee)");
-    await waitFor(cdp, ESPERA_MESA, "a mesa não renderizou (cenário Shopee)");
+    await entrarNoLegadoPlanilhaShopee("cenário Shopee");
     await sleep(200);
 
     await check("Missão FV3 §15 — Shopee sem base vinculada: o preparo pede planilha de custos e 'Processar' fica travado com o motivo", async () => {
@@ -1058,9 +1077,9 @@ async function run() {
       await subirArquivo('input[aria-label="Planilha de custos"]', planilhaFake);
       assert.strictEqual(await botaoDesabilitado("Processar fechamento", DRAWER), false, "com sales + costs, Shopee libera o processamento");
       const semCamposMeli = await cdp.evaluate(
-        "Array.prototype.every.call(document.querySelectorAll('.vf-fin-ajuste__label'), function(l){ return !/FULL|Custos adicionais/.test(l.textContent); })"
+        "Array.prototype.every.call(document.querySelectorAll('.vf-fin-ajuste__label'), function(l){ return !/Custos adicionais/.test(l.textContent); })"
       );
-      assert.ok(semCamposMeli, "campos exclusivos de MELI (FULL/custos adicionais) não podem aparecer no fluxo Shopee");
+      assert.ok(semCamposMeli, "campos exclusivos de MELI (custos adicionais) não podem aparecer no fluxo Shopee — o FULL manual da Shopee existe desde o #501");
       await processarNoPreparo();
       assert.strictEqual(fechamentoRequestCount, 1, "o processamento nativo do Shopee deveria ter chamado o backend uma vez");
     });
@@ -1075,7 +1094,7 @@ async function run() {
       ];
       await navegar(`http://127.0.0.1:${serverPort}/financeiro-v3.html?cliente=n97&conta=42&periodo=2026-08&_r=shopee-base`);
       await waitFor(cdp, "window.VF && window.VF.context && window.VF.context.getState() === 'READY'", "reload não voltou a READY (Shopee c/ base)");
-      await waitFor(cdp, ESPERA_MESA, "a mesa não renderizou (Shopee c/ base)");
+      await entrarNoLegadoPlanilhaShopee("Shopee c/ base");
       await waitFor(cdp, `(document.querySelector(${JSON.stringify(ETAPAS)}) || {innerText:''}).innerText.indexOf('Comprou_chegou_shopee1 · vinculada') >= 0`, "o painel deveria nomear a base Shopee vinculada");
       await abrirPreparo();
       await waitFor(cdp, "document.querySelector('.vf-fin-base.is-encontrada') !== null", "a base Shopee vinculada não foi reconhecida");
@@ -1136,12 +1155,13 @@ async function run() {
     ];
     await navegar(`http://127.0.0.1:${serverPort}/financeiro-v3.html?cliente=n97&conta=42&periodo=2026-08&_r=shopee-leitura`);
     await waitFor(cdp, "window.VF && window.VF.context && window.VF.context.getState() === 'READY'", "reload não voltou a READY (Shopee leitura)");
-    await waitFor(cdp, ESPERA_MESA, "a mesa não renderizou (Shopee leitura)");
+    // Shopee abre pela API; o documento antigo aparece pela camada de legado (sem recálculo).
+    await waitFor(cdp, "document.querySelector('[data-ferramenta=\"preparar\"]') !== null", "a mesa não renderizou (Shopee leitura)");
     await sleep(200);
 
     await check("Convergência #4 §10 — Shopee: Fechamento salvo renderiza a composição da fixture, sem R$0 fabricado e sem conciliação MP", async () => {
-      await waitFor(cdp, `document.querySelector(${JSON.stringify(`${MESA} .vf-fin-mesa-vazio.is-legado`)}) !== null`, "o Fechamento salvo Shopee não apareceu");
-      const texto = await textoDe(`${MESA} .vf-fin-mesa-vazio.is-legado`);
+      await waitFor(cdp, `document.querySelector(${JSON.stringify(`${MESA} [data-testid="resultado-legado"]`)}) !== null`, "o Fechamento salvo Shopee não apareceu");
+      const texto = await textoDe(`${MESA} [data-testid="resultado-legado"]`);
       assert.ok(texto.includes("Faturamento bruto"), `composição Shopee ausente: ${texto}`);
       assert.ok(/Custo de produto[\s\S]*—/.test(texto), `custo ausente deveria mostrar '—' também no Shopee: ${texto}`);
       assert.ok(!texto.includes("R$ 0,00"), `nenhum valor ausente pode virar R$ 0,00 no Shopee: ${texto}`);
@@ -1352,14 +1372,15 @@ async function run() {
     fechamentoRequestCount = 0;
     await navegar(`http://127.0.0.1:${serverPort}/financeiro-v3.html?cliente=n97&conta=42&periodo=2026-08&_r=ux-shopee`);
     await waitFor(cdp, "window.VF && window.VF.context && window.VF.context.getState() === 'READY'", "reload não voltou a READY (UX Shopee)");
-    await waitFor(cdp, ESPERA_MESA, "a mesa não renderizou (UX Shopee)");
+    await entrarNoLegadoPlanilhaShopee("UX Shopee");
     await abrirPreparo();
     await waitFor(cdp, "document.querySelector('.vf-fin-base.is-encontrada') !== null", "base vinculada Shopee não reconhecida (UX Shopee)");
     await subirArquivo('input[aria-label^="Planilha de vendas"]', planilhaFake);
     await processarNoPreparo();
 
     await check("UX — Shopee: em Detalhes, a reconciliação vem logo depois da leitura, como no legado (Performance → Reconciliação + um cartão por status)", async () => {
-      assert.ok(await clicarBotao(".vf-fin-mesa-cascata", "Detalhes"), "botão Detalhes ausente na cascata");
+      // Shopee por planilha (legado): o "Detalhes" fica no cabeçalho do painel de resultado.
+      assert.ok(await clicarBotao('[data-testid="resultado-legado"]', "Detalhes"), "botão Detalhes ausente no resultado Shopee");
       await esperarDrawer("Detalhes do fechamento");
       const secoes = await cdp.evaluate(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(`${DRAWER} [data-secao]`)}), function(e){ return e.dataset.secao; })`);
       assert.deepStrictEqual(secoes, ["leitura", "reconciliacao", "composicao", "cobertura"]);

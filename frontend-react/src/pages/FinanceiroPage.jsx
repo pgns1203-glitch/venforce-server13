@@ -46,6 +46,15 @@ export default function FinanceiroPage() {
   // Biblioteca: documentos salvos do cliente (todas as contas). A mesa fica
   // montada por baixo (só escondida) para não perder trabalho em andamento.
   const [vista, setVista] = useState(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vista") === "biblioteca" ? "biblioteca" : "mesa"));
+  // Pedido vindo da Biblioteca pela URL: &ferramenta=versoes | &cenario=<id>.
+  const [pedidoMesa] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const q = new URLSearchParams(window.location.search);
+    const cenario = q.get("cenario");
+    if (cenario && /^\d{1,12}$/.test(cenario)) return { id: `cenario:${cenario}`, tipo: "cenario", cenarioId: Number(cenario) };
+    if (q.get("ferramenta") === "versoes") return { id: "versoes", tipo: "versoes" };
+    return null;
+  });
   const [trabalho, setTrabalho] = useState(SEM_TRABALHO);
   const [trocaPendente, setTrocaPendente] = useState(null);
 
@@ -184,6 +193,8 @@ export default function FinanceiroPage() {
             carregandoLeitura={!dados && carregando}
             onSalvo={aoSalvarFechamento}
             onTrabalho={setTrabalho}
+            onAbrirBiblioteca={() => setVista("biblioteca")}
+            pedidoInicial={pedidoMesa}
           />
         </section>
       </div>

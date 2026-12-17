@@ -64,33 +64,64 @@ export function SeletorVisao({ valor, valores = {}, onTrocar, desabilitado = fal
   );
 }
 
-export function FaixaEtapas({ etapas }) {
+export function FaixaEtapas({ etapas, proxima = null }) {
   const feitas = etapas.filter((e) => e.estado === "feita").length;
+  const atual = etapas.find((e) => e.estado === "atencao") || etapas.find((e) => e.estado === "atual") || null;
+  const acaoProxima = proxima === false ? null : proxima || (atual?.acao ? { ...atual.acao, rotulo: `${atual.acao.rotulo}: ${atual.titulo.toLowerCase()}` } : null);
   return (
-    <nav className="vf-fin-sv3-etapas" aria-label="Etapas do fechamento">
-      <span className="vf-fin-sv3-etapas__progresso">
-        <strong>{feitas}/{etapas.length}</strong> etapas
+    <nav className="vf-fin-sv3-etapas vf-fin-etapas2" aria-label="Etapas do fechamento">
+      <details className="vf-fin-etapas2__resumo">
+        <summary>
+          <strong>{feitas}/{etapas.length}</strong>
+          {atual ? <span> · {atual.estado === "atencao" ? "atenção" : "próximo"}: {atual.titulo}</span> : <span> · tudo pronto</span>}
+        </summary>
+      </details>
+      <span className="vf-fin-sv3-etapas__progresso vf-fin-etapas2__progresso" aria-hidden="true">
+        <span className="vf-fin-etapas2__barra"><span style={{ width: `${(feitas / Math.max(etapas.length, 1)) * 100}%` }} /></span>
+        <strong>{feitas}/{etapas.length}</strong>
       </span>
-      <ol className="vf-fin-sv3-etapas__lista">
-        {etapas.map((e, i) => (
-          <li key={e.id} className={`vf-fin-sv3-etapa is-${e.estado}`} data-etapa={e.id} data-estado={e.estado}>
-            <span className="vf-fin-sv3-etapa__marca" aria-hidden="true">{e.estado === "feita" ? CHECK : e.estado === "atencao" ? "!" : i + 1}</span>
-            <span className="vf-fin-sv3-etapa__texto" title={e.detalhe ? `${e.titulo} — ${e.detalhe}` : e.titulo}>
-              <span className="vf-fin-sv3-etapa__titulo">
-                {e.titulo}
-                <span className="vf-visually-hidden"> ({ROTULO_ESTADO[e.estado]})</span>
+      <ol className="vf-fin-sv3-etapas__lista vf-fin-etapas2__lista">
+        {etapas.map((e, i) => {
+          const conteudo = (
+            <>
+              <span className="vf-fin-sv3-etapa__marca" aria-hidden="true">{e.estado === "feita" ? CHECK : e.estado === "atencao" ? "!" : i + 1}</span>
+              <span className="vf-fin-sv3-etapa__texto">
+                <span className="vf-fin-sv3-etapa__titulo">
+                  {e.titulo}
+                  <span className="vf-visually-hidden"> ({ROTULO_ESTADO[e.estado]})</span>
+                </span>
+                {e.detalhe && <span className="vf-fin-sv3-etapa__detalhe">{e.detalhe}</span>}
               </span>
-              {e.detalhe && e.estado !== "feita" && <span className="vf-fin-sv3-etapa__detalhe">{e.detalhe}</span>}
-              {e.detalhe && e.estado === "feita" && <span className="vf-visually-hidden"> — {e.detalhe}</span>}
-            </span>
-            {e.acao && (
-              <button type="button" className="vf-fin-sv3-etapa__acao" onClick={e.acao.onClick} disabled={e.acao.disabled} aria-label={`${e.acao.rotulo}: ${e.titulo}`}>
-                {e.acao.rotulo}
-              </button>
-            )}
-          </li>
-        ))}
+            </>
+          );
+          const dica = e.detalhe ? `${e.titulo} — ${e.detalhe}` : e.titulo;
+          return (
+            <li key={e.id} className={`vf-fin-sv3-etapa is-${e.estado}`} data-etapa={e.id} data-estado={e.estado}>
+              {e.acao ? (
+                <button
+                  type="button"
+                  className="vf-fin-etapas2__item"
+                  onClick={e.acao.onClick}
+                  disabled={e.acao.disabled}
+                  title={`${dica} · ${e.acao.rotulo}`}
+                  aria-label={`${e.acao.rotulo}: ${e.titulo}`}
+                >
+                  {conteudo}
+                </button>
+              ) : (
+                <span className="vf-fin-etapas2__item" title={dica}>
+                  {conteudo}
+                </span>
+              )}
+            </li>
+          );
+        })}
       </ol>
+      {acaoProxima ? (
+        <button type="button" className="vf-btn vf-btn--primary vf-btn--sm vf-fin-etapas2__proxima" onClick={acaoProxima.onClick} disabled={acaoProxima.disabled}>
+          {acaoProxima.rotulo}
+        </button>
+      ) : null}
     </nav>
   );
 }
@@ -126,6 +157,12 @@ export const ICONES_FERRAMENTA = {
       <path d="M21 4v5h-5M3 20v-5h5" />
     </svg>
   ),
+  exportar: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v12M7 10l5 5 5-5" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </svg>
+  ),
   biblioteca: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -138,12 +175,46 @@ export const ICONES_FERRAMENTA = {
  * @param {Array<{id: string, titulo: string, apoio?: string, tom?: "warning"|"success"|null, onClick?: () => void, disabled?: boolean, motivo?: string}>} props.ferramentas
  * @param {import("react").ReactNode} [props.children]  ação do próximo passo (salvar, Excel, entrega)
  */
-export function PainelFerramentas({ titulo, subtitulo, ferramentas, children }) {
+export function PainelFerramentas({ titulo, subtitulo, ferramentas, etapas = null, children }) {
   return (
     <aside className="vf-card vf-fin-sv3-ferramentas" aria-label="Ferramentas do fechamento">
       <header className="vf-fin-sv3-ferramentas__cabecalho">
         <h3 className="vf-fin-mesa__titulo">{titulo}</h3>
-        {subtitulo && <p className="vf-fin-mesa__descricao">{subtitulo}</p>}
+        {etapas?.length ? (
+          // As etapas ficam recolhidas aqui (revisão 17/12): fora da coluna do resultado.
+          <details className="vf-fin-ferr-etapas">
+            <summary className="vf-fin-mesa__descricao">{subtitulo}</summary>
+            <ol aria-label="Etapas do fechamento">
+              {etapas.map((e, i) => {
+                const conteudo = (
+                  <>
+                    <span className={`vf-fin-ferr-etapas__marca is-${e.estado}`} aria-hidden="true">{e.estado === "feita" ? "✓" : e.estado === "atencao" ? "!" : i + 1}</span>
+                    <span className="vf-fin-ferr-etapas__texto">
+                      <strong>
+                        {e.titulo}
+                        <span className="vf-visually-hidden"> ({ROTULO_ESTADO[e.estado]})</span>
+                      </strong>
+                      {e.detalhe && <span>{e.detalhe}</span>}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={e.id} data-etapa={e.id} data-estado={e.estado}>
+                    {e.acao ? (
+                      <button type="button" onClick={e.acao.onClick} disabled={e.acao.disabled} aria-label={`${e.acao.rotulo}: ${e.titulo}`}>
+                        {conteudo}
+                      </button>
+                    ) : (
+                      <span>{conteudo}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        ) : (
+          subtitulo && <p className="vf-fin-mesa__descricao">{subtitulo}</p>
+        )}
       </header>
       <ul className="vf-fin-sv3-ferramentas__lista">
         {ferramentas.map((f) => (

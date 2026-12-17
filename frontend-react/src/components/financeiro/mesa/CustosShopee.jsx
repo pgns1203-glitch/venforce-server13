@@ -56,6 +56,9 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
   const [massa, setMassa] = useState({ modo: "valor", valor: "" });
   const [confirmando, setConfirmando] = useState(false);
   const [gravacao, setGravacao] = useState({ estado: "idle", erro: null, resultado: null });
+  // Ordenação: "padrao" = sem custo primeiro e, depois, pela receita (impacto).
+  const [ordem, setOrdem] = useState({ col: "padrao", dir: "desc" });
+  const tabelaRef = useRef(null);
 
   const identidades = useMemo(() => linhas.filter((l) => l.editavel).map((l) => ({ item: l.item, model: l.model })), [linhas]);
 
@@ -115,6 +118,20 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
     if (!termo) return true;
     return [l.produto, l.variacao, l.item, l.model, ...l.skus].some((t) => String(t || "").toLowerCase().includes(termo));
   });
+  if (ordem.col !== "padrao") {
+    const val = {
+      produto: (l) => String(l.produto || "").toLowerCase(),
+      quantidade: (l) => Number(l.quantidade) || 0,
+      receita: (l) => Number(l.receitaAposCupons) || 0,
+      custo: (l) => Number(custoEmUso(l, atuais.get(l.chave))?.custo ?? -1),
+    }[ordem.col];
+    const sinal = ordem.dir === "asc" ? 1 : -1;
+    visiveis.sort((a, b) => {
+      const x = val(a);
+      const y = val(b);
+      return (x < y ? -1 : x > y ? 1 : 0) * sinal;
+    });
+  }
   const paginas = Math.max(1, Math.ceil(visiveis.length / POR_PAGINA));
   const pag = Math.min(pagina, paginas - 1);
   const daPagina = visiveis.slice(pag * POR_PAGINA, (pag + 1) * POR_PAGINA);
@@ -133,6 +150,50 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
       for (const l of visiveis) if (l.editavel) (todasVisiveisSelecionadas ? n.delete(l.chave) : n.add(l.chave));
       return n;
     });
+  const ordenarPor = (col) =>
+    setOrdem((o) => (o.col === col ? (o.dir === "desc" ? { col, dir: "asc" } : { col: "padrao", dir: "desc" }) : { col, dir: col === "produto" ? "asc" : "desc" }));
+  const ariaSort = (col) => (ordem.col === col ? (ordem.dir === "asc" ? "ascending" : "descending") : "none");
+  // Teclado: Enter/↓ desce para o próximo custo, ↑ sobe (como numa planilha).
+  const focarLinha = (idx) => {
+    const alvo = tabelaRef.current?.querySelector(`input[data-linha="${idx}"]:not(:disabled)`);
+    if (alvo) {
+      alvo.focus();
+      alvo.select?.();
+    }
+  };
+  const teclaNoCusto = (e, idx) => {
+    if (e.key === "Enter" || e.key === "ArrowDown") {
+      e.preventDefault();
+      focarLinha(idx + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focarLinha(idx - 1);
+    } else if (e.key === "Escape" && edicoes[daPagina[idx]?.chave] !== undefined) {
+      e.stopPropagation();
+      const chave = daPagina[idx].chave;
+      setEdicoes((ed) => {
+        const n = { ...ed };
+        delete n[chave];
+        return n;
+      });
+    }
+  };
+  // Colar uma coluna copiada de planilha: um valor por linha, a partir desta.
+  const colarNoCusto = (e, idx) => {
+    const texto = e.clipboardData?.getData("text") ?? "";
+    const valores = texto.replace(/\r/g, "").split("\n").map((v) => v.split("\t")[0].trim());
+    while (valores.length && valores[valores.length - 1] === "") valores.pop();
+    if (valores.length < 2) return;
+    e.preventDefault();
+    const alvos = daPagina.slice(idx).filter((l) => l.editavel);
+    setEdicoes((ed) => {
+      const n = { ...ed };
+      alvos.slice(0, valores.length).forEach((l, i) => {
+        if (valores[i] !== "") n[l.chave] = valores[i];
+      });
+      return n;
+    });
+  };
   const aplicarMassa = () => setEdicoes((e) => ({ ...e, ...preencherEmMassa(linhas, selecionadas, massa, atuais) }));
 
   const gravar = useCallback(async () => {
@@ -192,7 +253,7 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
           : "Base oficial vinculada à conta"
       }
       size="lg"
-      className="vf-fin-composicao vf-fin-custos"
+      className="vf-fin-composicao vf-fin-custos vf-fin-modal"
       onClose={onClose}
     >
       <div data-testid="painel-custos-shopee">
@@ -202,7 +263,9 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
         </p>
 
         <ResumoNumeros itens={impacto} ariaLabel="Impacto dos custos no fechamento" testId="impacto-custos" />
-        <p className="vf-field__hint">Ordenado pelo que falta custo e, depois, pela receita do produto.</p>
+        <p className="vf-field__hint">
+          {ordem.col === "padrao" ? "Ordenado pelo que falta custo e, depois, pela receita do produto." : "Clique no cabeçalho para ordenar; de novo inverte; a terceira vez volta ao padrão."} Enter ou ↓ vai para o próximo custo; colar uma coluna de planilha preenche as linhas abaixo; Esc desfaz a linha.
+        </p>
 
         {consulta.erro ? (
           <VFBanner tone="danger" role="alert">
@@ -350,22 +413,31 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
 
         {consulta.carregando && !consulta.dados ? <p className="vf-field__hint">Lendo os custos atuais da base…</p> : null}
         <div className="vf-table-wrap">
-          <table className="vf-table vf-table--compact" data-testid="tabela-custos-shopee">
+          <table className="vf-table vf-table--compact" data-testid="tabela-custos-shopee" ref={tabelaRef}>
             <thead>
               <tr>
                 <th scope="col">
                   <input type="checkbox" aria-label="Selecionar os produtos visíveis" checked={todasVisiveisSelecionadas} onChange={alternarVisiveis} />
                 </th>
-                <th scope="col">Produto · Item · Model · SKU</th>
-                <th scope="col" className="vf-num">Qtd</th>
-                <th scope="col" className="vf-num">Receita</th>
-                <th scope="col" className="vf-num">Custo na base</th>
+                <th scope="col" aria-sort={ariaSort("produto")}>
+                  <button type="button" className="vf-fin-ordenar" onClick={() => ordenarPor("produto")}>Produto · Item · Model · SKU</button>
+                </th>
+                <th scope="col" className="vf-num" aria-sort={ariaSort("quantidade")}>
+                  <button type="button" className="vf-fin-ordenar" onClick={() => ordenarPor("quantidade")}>Qtd</button>
+                </th>
+                <th scope="col" className="vf-num" aria-sort={ariaSort("receita")}>
+                  <button type="button" className="vf-fin-ordenar" onClick={() => ordenarPor("receita")}>Receita</button>
+                </th>
+                <th scope="col" className="vf-num" aria-sort={ariaSort("custo")}>
+                  <button type="button" className="vf-fin-ordenar" onClick={() => ordenarPor("custo")}>Custo na base</button>
+                </th>
                 <th scope="col" className="vf-num">Novo custo</th>
               </tr>
             </thead>
             <tbody>
-              {daPagina.map((l) => {
+              {daPagina.map((l, idx) => {
                 const atual = atuais.get(l.chave);
+                const pend = pendentes.find((x) => x.chave === l.chave) || null;
                 const invalida = invalidas.has(l.chave);
                 const conflito = conflitos.get(l.chave);
                 return (
@@ -410,8 +482,17 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
                         disabled={!l.editavel}
                         placeholder={custoEmUso(l, atual) ? String(custoEmUso(l, atual).custo).replace(".", ",") : "—"}
                         value={edicoes[l.chave] ?? ""}
+                        data-linha={idx}
+                        onKeyDown={(e) => teclaNoCusto(e, idx)}
+                        onPaste={(e) => colarNoCusto(e, idx)}
                         onChange={(e) => setEdicoes((ed) => ({ ...ed, [l.chave]: e.target.value }))}
                       />
+                      {pend ? (
+                        <span className={`vf-fin-versoes__meta vf-fin-custos__var${pend.variacao !== null && Math.abs(pend.variacao) > LIMITE_VARIACAO_SUSPEITA ? " is-negativo" : ""}`} data-testid="variacao-linha">
+                          {pend.custoEmUso ? `${brl(pend.custoEmUso.custo)} → ${brl(pend.custo)}` : `sem custo → ${brl(pend.custo)}`}
+                          {pend.variacao !== null ? ` (${pct(pend.variacao)})` : ""}
+                        </span>
+                      ) : null}
                     </td>
                   </tr>
                 );

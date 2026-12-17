@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { buscarEntrega } from "../services/entregasApi.js";
 
-const VAZIO = { carregando: false, summary: null, detailedRows: [], detailedRowsCompletas: false, unmatchedIds: [], metadados: null, erro: null };
+const VAZIO = { carregando: false, summary: null, detailedRows: [], detailedRowsCompletas: false, unmatchedIds: [], metadados: null, cards: [], erro: null };
 
 // `versao` (ex.: updated_at da entrega) relê quando a MESMA entrega muda.
 export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) {
@@ -34,6 +34,8 @@ export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) 
           detailedRows: Array.isArray(payload.detailedRows) ? payload.detailedRows : [],
           detailedRowsCompletas: payload.detailedRowsCompletas === true,
           unmatchedIds: Array.isArray(payload.unmatchedIds) ? payload.unmatchedIds : [],
+          // Documento antigo sem summary: os cards gravados são a composição.
+          cards: Array.isArray(payload.cards) ? payload.cards : [],
           // De onde saiu o fechamento (ex.: API Shopee → metadados.shopeeApi.calculoId).
           metadados: payload.metadados && typeof payload.metadados === "object" ? payload.metadados : null,
           erro: null,

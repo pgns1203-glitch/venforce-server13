@@ -16,7 +16,7 @@ vi.mock("../../../services/bibliotecaFinanceiraApi.js", () => ({
 }));
 
 import { BibliotecaFinanceira } from "./BibliotecaFinanceira.jsx";
-import { montarBiblioteca, conteudoDaPasta, opcoesDePasta, linkDoFinanceiro, infoPasta } from "../../../utils/financeiro/biblioteca.js";
+import { montarBiblioteca, conteudoDaPasta, opcoesDePasta, linkDoFinanceiro, infoPasta, ordenarDocs, linkDoDocumento, podeCompararVersoes, podeAbrirCenario } from "../../../utils/financeiro/biblioteca.js";
 
 const DADOS = {
   ok: true,
@@ -91,7 +91,9 @@ describe("BibliotecaFinanceira", () => {
     expect(await within(bib()).findByRole("button", { name: /Shopee Loja/ })).toBeInTheDocument();
     expect(within(bib()).getByRole("button", { name: /ML Loja/ })).toBeInTheDocument();
     expect(within(bib()).getByRole("button", { name: /Reunião trimestral/ })).toBeInTheDocument();
-    expect(within(bib()).getByRole("button", { name: /Arquivados/ })).toBeInTheDocument();
+    expect(bib().querySelector('[data-pasta="arquivados"]')).toBeInTheDocument();
+    // Atalhos Início / Recentes / Arquivados ao lado da trilha.
+    expect(within(bib()).getByRole("button", { name: "Recentes", pressed: false })).toBeInTheDocument();
     const recentes = within(bib()).getByRole("region", { name: "Recentes" });
     expect(within(recentes).getAllByRole("article")).toHaveLength(4);
     expect(api.listar).toHaveBeenCalledWith("loja", expect.any(Object));
@@ -165,5 +167,59 @@ describe("BibliotecaFinanceira", () => {
     await waitFor(() => expect(api.atualizar).toHaveBeenLastCalledWith("loja", 1, { nome: "Reunião Q4" }));
     await u.click(await screen.findByRole("button", { name: "Arquivar pasta" }));
     await waitFor(() => expect(api.atualizar).toHaveBeenLastCalledWith("loja", 1, { arquivada: true }));
+  });
+});
+
+describe("Biblioteca · ações de documento (menu ⋯, lote, atalhos)", () => {
+  const DADOS2 = {
+    ...DADOS,
+    documentos: DADOS.documentos.map((d) => (d.id === 101 ? { ...d, tokenPublico: "tok-101" } : d.id === 100 ? { ...d, fonteVendas: "api-shopee", calculoId: 9 } : d)),
+  };
+  beforeEach(() => api.listar.mockResolvedValue(DADOS2));
+
+  it("menu ⋯ só oferece ações reais: versões para Shopee via API, cenário para cenário, link só se publicado", async () => {
+    const u = userEvent.setup();
+    render(<BibliotecaFinanceira clienteSlug="loja" clienteNome="Loja" />);
+    const recentes = await within(bib()).findByRole("region", { name: "Recentes" });
+    const docShopee = recentes.querySelector('[data-doc="entrega:100"]');
+    await u.click(within(docShopee).getByRole("button", { name: /^Ações de/ }));
+    const itens = within(docShopee).getAllByRole("menuitem").map((b) => b.textContent);
+    expect(itens).toEqual(["Abrir", "Detalhes", "Mover…", "Comparar versões", "Arquivar"]);
+    await u.keyboard("{Escape}");
+    const docMl = recentes.querySelector('[data-doc="entrega:101"]');
+    await u.click(within(docMl).getByRole("button", { name: /^Ações de/ }));
+    expect(within(docMl).getAllByRole("menuitem").map((b) => b.textContent)).toEqual(["Abrir", "Detalhes", "Mover…", "Copiar link do cliente", "Arquivar"]);
+  });
+
+  it("seleção múltipla: arquivar em lote grava cada documento e oferece desfazer", async () => {
+    const u = userEvent.setup();
+    render(<BibliotecaFinanceira clienteSlug="loja" clienteNome="Loja" />);
+    await abrir(u, "Recentes");
+    const docs = await within(bib()).findByRole("region", { name: "Documentos" });
+    const marcas = within(docs).getAllByRole("checkbox");
+    await u.click(marcas[0]);
+    await u.click(marcas[1]);
+    const lote = within(bib()).getByTestId("biblioteca-lote");
+    expect(lote).toHaveTextContent("2 selecionado(s)");
+    await u.click(within(lote).getByRole("button", { name: "Arquivar" }));
+    await waitFor(() => expect(api.organizar).toHaveBeenCalledTimes(2));
+    expect(api.organizar.mock.calls.every(([, , m]) => m.arquivado === true)).toBe(true);
+    expect(await within(bib()).findByText(/2 documentos arquivado\(s\)\. Nada foi apagado nem despublicado/)).toBeInTheDocument();
+    await u.click(within(bib()).getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(api.organizar).toHaveBeenCalledTimes(4));
+    expect(api.organizar.mock.calls.slice(2).every(([, , m]) => m.arquivado === false)).toBe(true);
+  });
+
+  it("utils: ordenação e links profundos sem inventar ação", () => {
+    const b = montarBiblioteca(DADOS2);
+    expect(ordenarDocs(b.docs, "resultado").map((d) => d.chave)[0]).toBe("cenario:300");
+    expect(ordenarDocs(b.docs, "nome").map((d) => d.nome)[0]).toMatch(/^Ads 1000|^Fechamento/);
+    const cen = b.docs.find((d) => d.chave === "cenario:300");
+    expect(podeAbrirCenario(cen)).toBe(true);
+    expect(linkDoDocumento("loja", cen, "cenario")).toBe("financeiro-v3.html?cliente=loja&conta=10&periodo=2026-11&cenario=300");
+    const api100 = b.docs.find((d) => d.chave === "entrega:100");
+    expect(podeCompararVersoes(api100)).toBe(true);
+    expect(podeCompararVersoes(b.docs.find((d) => d.chave === "entrega:101"))).toBe(false);
+    expect(linkDoDocumento("loja", api100, "versoes")).toBe("financeiro-v3.html?cliente=loja&conta=10&periodo=2026-11&ferramenta=versoes");
   });
 });

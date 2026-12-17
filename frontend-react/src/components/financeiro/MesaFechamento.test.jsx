@@ -147,6 +147,9 @@ const props = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Shopee abre pela API (padrão): a mesa só LÊ o status e as versões ao abrir.
+  shopeeApi.status.mockResolvedValue({ ok: true, marketplace: "shopee", app: { configurado: false, faltando: ["partner"] }, grant: null, base: null, pronto: false });
+  shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [], entregaAtual: null });
   rede.requisitar.mockResolvedValue(semVinculos);
   rede.ehAdmin.mockReturnValue(false);
   viaApi.status.mockResolvedValue(STATUS_SINCRONIZADO);
@@ -468,7 +471,9 @@ describe("Mesa · caixa-preta (incidente FIN-xxx) + base vinculada", () => {
 
     expect(await screen.findByText("FIN-777")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copiar código" })).toBeInTheDocument();
-    expect(screen.getByTestId("kpis-processamento")).toHaveTextContent("custos: base Comprou_chegou_shopee1");
+    // a base usada fica na dica do selo de origem (a linha de texto saiu na revisão visual)
+    await usuario.hover(within(screen.getByTestId("kpis-processamento")).getByTestId("origem-documento"));
+    expect(await screen.findByText(/custos: base Comprou_chegou_shopee1/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Abrir diagnóstico" })).not.toBeInTheDocument();
   });
 
@@ -1056,19 +1061,24 @@ describe("Mesa · origem API do Mercado Livre (padrão em MELI)", () => {
     expect(viaApi.status).toHaveBeenCalledWith({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08" }, expect.any(Object));
   });
 
-  it("Shopee: seletor API Shopee | Importação de planilhas, planilha é o padrão e nada da API é consultado", async () => {
+  it("Shopee: a API é o padrão; a importação por planilha fica na área de legado; abrir só lê o status", async () => {
     rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    shopeeApi.status.mockResolvedValue({ ok: true, marketplace: "shopee", app: { configurado: true, faltando: [] }, grant: { status: "active", shopId: "555", vencido: false }, base: { vinculada: true, slug: "base-zenite", nome: "Base Zenite" }, pronto: true });
     const usuario = userEvent.setup();
     render(<MesaFechamento {...props} marketplace="shopee" />);
+    expect(await screen.findByTestId("contexto-shopee")).toBeInTheDocument();
     await within(painel()).findByText("Base Zenite · vinculada");
     const drawer = await abrirPreparo(usuario, { origem: null });
-    const grupo = within(drawer).getByRole("group", { name: "Origem das vendas" });
-    expect(within(grupo).getByRole("button", { name: "Importação de planilhas" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(grupo).getByRole("button", { name: "API Shopee" })).toHaveAttribute("aria-pressed", "false");
-    expect(within(drawer).getByLabelText(/Planilha de vendas/)).toBeInTheDocument();
-    expect(viaApi.status).not.toHaveBeenCalled();
-    expect(shopeeApi.status).not.toHaveBeenCalled();
+    const legado = within(drawer).getByTestId("legado-planilha");
+    expect(legado).not.toHaveAttribute("open");
+    const grupo = within(legado).getByRole("group", { name: "Origem das vendas" });
+    expect(within(grupo).getByRole("button", { name: "API Shopee" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(grupo).getByRole("button", { name: "Importação de planilhas" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(drawer).queryByLabelText(/Planilha de vendas/)).not.toBeInTheDocument();
+    // Abrir a página e o preparo só LÊ o status: nada é extraído.
+    expect(shopeeApi.status).toHaveBeenCalled();
     expect(shopeeApi.processar).not.toHaveBeenCalled();
+    expect(viaApi.status).not.toHaveBeenCalled();
   });
 
   it("mês sem sync: a mesa diz que falta sincronizar, não deixa processar e não chama o processamento", async () => {
@@ -1529,7 +1539,7 @@ describe("Mesa · origem API Shopee", () => {
     const [args] = shopeeApi.processar.mock.calls[0];
     expect(args).toMatchObject({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08" });
     const kpis = screen.getByTestId("kpis-shopee-api");
-    expect(kpis.querySelector('[data-kpi="brutoComercial"]')).toHaveTextContent("Bruto comercial");
+    expect(kpis.querySelector('[data-kpi="bruto"]')).toHaveTextContent("Faturamento bruto comercial");
     expect(within(kpis).getByText("Pendente")).toBeInTheDocument();
     // Publicar ao cliente segue em homologação; salvar o rascunho não.
     expect(screen.queryByRole("button", { name: /Salvar e publicar/ })).not.toBeInTheDocument();
@@ -1598,7 +1608,7 @@ describe("Mesa · origem API Shopee", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await usuario.click(await screen.findByRole("radio", { name: /Vendas válidas/ }));
-    await screen.findByRole("heading", { name: "Da receita ao resultado · vendas válidas" });
+    await screen.findByRole("heading", { name: "Do faturamento bruto ao resultado · vendas válidas" });
     expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({
       origem: "salva", extracaoId: 501, ajustes: { visaoFinanceira: "vendas_validas" },
     });
@@ -1664,7 +1674,8 @@ describe("Mesa · origem API Shopee", () => {
     expect(await screen.findByTestId("resultado-shopee-api")).toBeInTheDocument();
     expect(shopeeApi.calculo).toHaveBeenCalledWith(expect.objectContaining({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08", calculoId: 9 }), expect.any(Object));
     expect(shopeeApi.processar).not.toHaveBeenCalled();
-    expect(screen.getByText(/fechamento salvo em/)).toBeInTheDocument();
+    // a origem do documento fica na dica do selo (a linha de texto saiu na revisão visual)
+    expect(screen.getByTestId("origem-documento")).toBeInTheDocument();
     expect(within(painel()).getByRole("button", { name: /Baixar Excel/ })).toBeEnabled();
     expect(within(painel()).queryByRole("button", { name: /^Publicar/ })).not.toBeInTheDocument();
   });
@@ -1836,7 +1847,11 @@ describe("Mesa · origem API Shopee", () => {
   it("conta fora do piloto: mostra o motivo e não deixa processar", async () => {
     shopeeApi.status.mockRejectedValue(new FechamentoApiError("Conta #42 fora do piloto.", { status: 403, codigo: "FECHAMENTO_API_FORA_DO_PILOTO" }));
     const usuario = userEvent.setup();
-    const drawer = await escolherApiShopee(usuario);
+    rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    render(<MesaFechamento {...props} marketplace="shopee" />);
+    expect(await screen.findByTestId("ctx-conexao")).toHaveTextContent("sem acesso");
+    await within(painel()).findByText("Sem acesso à conta na API Shopee");
+    const drawer = await abrirPreparo(usuario, { origem: null });
     expect(await within(drawer).findByText("Conta fora do piloto da API Shopee")).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: "Processar fechamento" })).toBeDisabled();
   });
@@ -1865,7 +1880,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     ajustes: {},
   };
 
-  function renderSalvo() {
+  function renderSalvo(extra = {}) {
     shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
     shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [V2, V1], entregaAtual: ENTREGA_API });
     shopeeApi.comparar.mockResolvedValue(COMPARACAO);
@@ -1881,16 +1896,17 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
         : vinculosCom({ marketplace: "shopee", contaId: 42 })
     );
     const entrega = { id: 7, periodo: "2026-08", cliente_conta_id: 42, publicado: false, token_publico: null, created_at: "2026-12-12T10:02:00Z", updated_at: "2026-12-14T19:40:00Z" };
-    render(<MesaFechamento {...props} marketplace="shopee" entrega={entrega} />);
+    render(<MesaFechamento {...props} marketplace="shopee" entrega={entrega} {...extra} />);
   }
 
   it("o chip mostra a versão vigente e o histórico compara v1 → v2 (vendas, custos, ajustes) sem Shopee", async () => {
     const usuario = userEvent.setup();
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
-    expect(await within(barra).findByText(/salva por Gestor B/)).toBeInTheDocument();
+    // chip curto na faixa; o texto completo fica no nome acessível e na dica
+    expect(await within(barra).findByRole("button", { name: /salva por Gestor B/ })).toBeInTheDocument();
     expect(within(barra).getByText(/vigente/)).toBeInTheDocument();
-    await usuario.click(within(barra).getByRole("button", { name: /^Versões \(/ }));
+    await usuario.click(within(barra).getByRole("button", { name: /^Versões do fechamento/ }));
     const painelV = await screen.findByTestId("painel-versoes-shopee");
     const itens = within(painelV).getByTestId("lista-versoes").querySelectorAll("li");
     expect([...itens].map((li) => li.dataset.versao)).toEqual(["2", "1"]);
@@ -1906,7 +1922,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     shopeeApi.restaurar.mockResolvedValue({ ok: true, calculo: { id: 11 }, entrega: { id: 7 } });
     const usuario = userEvent.setup();
     renderSalvo();
-    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões \(/ }));
+    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões do fechamento/ }));
     await usuario.click(await screen.findByRole("button", { name: "Abrir a versão 1" }));
     await waitFor(() => expect(shopeeApi.calculo).toHaveBeenCalledWith(expect.objectContaining({ calculoId: 11 }), expect.any(Object)));
     expect(await screen.findByText(/Você está vendo a v1, salva por Gestora A/)).toBeInTheDocument();
@@ -1925,7 +1941,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
       .mockResolvedValueOnce({ ok: true, entrega: { id: 7 } });
     const usuario = userEvent.setup();
     renderSalvo();
-    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões \(/ }));
+    await usuario.click(within(await screen.findByTestId("barra-versao-shopee")).getByRole("button", { name: /^Versões do fechamento/ }));
     await usuario.click(await screen.findByRole("button", { name: "Abrir a versão 1" }));
     await usuario.click(await screen.findByRole("button", { name: "Tornar esta a versão vigente" }));
     const substituir = await screen.findByRole("button", { name: "Substituir rascunho legado" });
@@ -1941,8 +1957,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     return { ok: true, versaoSimulador: "shopee-simulador/1", metodologia: "shopee-api-calculo/2.1", parametros, premissas: parametros.custoEmMassaPercent ? ["Custos da base × 110% (ajuste geral de 10%), exceto produtos com custo individual."] : [], referencia: { resumo: RESUMO_REF, produtos: PRODUTOS }, cenario: { resumo, produtos: PRODUTOS }, resultadoSha256: sha };
   }
 
-  it("Simular (E3): roda no servidor sobre a versão aberta, compara versão × cenário e salva o cenário com a impressão vista", async () => {
-    shopeeApi.listarCenarios.mockResolvedValue({ ok: true, cenarios: [] });
+  it("Modo simulação: roda no servidor sobre a versão aberta, mostra simulado × original no painel e salva o cenário com a impressão vista", async () => {
     shopeeApi.simular.mockImplementation(async ({ parametros }) =>
       Object.keys(parametros).length ? simulacao({ ...RESUMO_REF, cmv: -440, lc: 260, mc: 0.26, resultadoFinal: 250, margemFinal: 0.25 }, { custoEmMassaPercent: 10 }, "e".repeat(64)) : simulacao(RESUMO_REF)
     );
@@ -1950,54 +1965,46 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     const usuario = userEvent.setup();
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
-    await within(barra).findByText(/salva por Gestor B/);
-    await usuario.click(screen.getByRole("button", { name: "Simular cenário" }));
-    const painelS = await screen.findByTestId("painel-simulador-shopee");
-    await waitFor(() => expect(shopeeApi.simular).toHaveBeenCalledWith(expect.objectContaining({ clienteContaId: 42, periodo: "2026-08", calculoId: 12, parametros: {} })));
-    expect(screen.getByText(/v2 \(vigente\)/)).toBeInTheDocument();
-    await usuario.type(within(painelS).getByRole("textbox", { name: "Ajuste geral de custos (%)" }), "10");
-    expect(within(painelS).getByRole("button", { name: "Salvar cenário" })).toBeDisabled();
-    await usuario.click(within(painelS).getByRole("button", { name: "Simular" }));
-    await waitFor(() => expect(shopeeApi.simular).toHaveBeenLastCalledWith(expect.objectContaining({ calculoId: 12, parametros: { custoEmMassaPercent: "10" } })));
-    const tabela = await within(painelS).findByTestId("tabela-simulacao");
-    await waitFor(() => expect(tabela.querySelector('[data-linha="lc"]')).toHaveTextContent(/R\$\s?300,00.*R\$\s?260,00/));
-    expect(within(painelS).getByText(/ajuste geral de 10%/)).toBeInTheDocument();
-    expect(tabela.querySelector('[data-linha="lc"] td:last-child')).toHaveClass("is-negativo");
-    await usuario.type(within(painelS).getByRole("textbox", { name: "Nome do cenário" }), "Fornecedor +10%");
-    await usuario.click(within(painelS).getByRole("button", { name: "Salvar cenário" }));
+    await within(barra).findByRole("button", { name: /salva por Gestor B/ });
+    await usuario.click(screen.getByRole("button", { name: "Modo simulação" }));
+    const modo = await screen.findByTestId("modo-simulacao");
+    await waitFor(() => expect(shopeeApi.simular).toHaveBeenCalledWith(expect.objectContaining({ clienteContaId: 42, periodo: "2026-08", calculoId: 12, parametros: {} }), expect.any(Object)));
+    expect(modo).toHaveTextContent(/v2 \(vigente\)/);
+    expect(modo).toHaveTextContent(/nada é gravado no fechamento, na base ou na Shopee/);
+    expect(within(modo).getByRole("button", { name: "Salvar cenário" })).toBeDisabled();
+    await usuario.type(within(modo).getByRole("textbox", { name: /Custos em lote/ }), "10");
+    // Recalcula sozinho (com espera curta), sem botão "Simular".
+    await waitFor(() => expect(shopeeApi.simular).toHaveBeenLastCalledWith(expect.objectContaining({ calculoId: 12, parametros: { custoEmMassaPercent: "10" } }), expect.any(Object)), { timeout: 2000 });
+    const kpis = await screen.findByTestId("kpis-shopee-api");
+    await waitFor(() => expect(kpis).toHaveTextContent("Cenário simulado"));
+    expect(kpis.querySelector('[data-kpi="lc"]')).toHaveTextContent(/R\$\s?260,00/);
+    expect(kpis.querySelector('[data-kpi="lc"]')).toHaveTextContent(/R\$\s?40,00/);
+    expect(within(modo).getByText(/ajuste geral de 10%/)).toBeInTheDocument();
+    await usuario.type(within(modo).getByRole("textbox", { name: "Nome do cenário" }), "Fornecedor +10%");
+    await usuario.click(within(modo).getByRole("button", { name: "Salvar cenário" }));
     await waitFor(() => expect(shopeeApi.salvarCenario).toHaveBeenCalledTimes(1));
     expect(shopeeApi.salvarCenario.mock.calls[0][0]).toMatchObject({ calculoId: 12, nome: "Fornecedor +10%", parametros: { custoEmMassaPercent: "10" }, resultadoSha256: "e".repeat(64) });
-    await waitFor(() => expect(shopeeApi.listarCenarios).toHaveBeenCalledTimes(2));
+    expect(await within(modo).findByText("Cenário salvo na Biblioteca")).toBeInTheDocument();
+    // Restaurar volta aos números da versão, sem nova chamada (cache).
+    const chamadas = shopeeApi.simular.mock.calls.length;
+    await usuario.click(within(modo).getByRole("button", { name: "Restaurar original" }));
+    await waitFor(() => expect(within(modo).getByRole("textbox", { name: /Custos em lote/ })).toHaveValue(""));
+    expect(shopeeApi.simular.mock.calls.length).toBe(chamadas);
     expect(shopeeApi.processar).not.toHaveBeenCalled();
     expect(shopeeApi.aplicarCustos).not.toHaveBeenCalled();
     expect(shopeeApi.salvar).not.toHaveBeenCalled();
   });
 
-  it("cenários salvos: abrir recarrega os parâmetros, arquivar e comparar com a versão", async () => {
+  it("cenário aberto pela Biblioteca (&cenario=ID) entra no Modo simulação com os parâmetros dele", async () => {
     const C1 = { id: 1, calculoId: 12, nome: "Fornecedor +10%", criadoPor: { id: 6, nome: "Gestor B" }, criadoEm: "2026-12-15T12:00:00Z", parametros: { custoEmMassaPercent: 10 }, resumo: { ...RESUMO_REF, lc: 260, resultadoFinal: 250 }, arquivado: false };
-    const C2 = { ...C1, id: 2, nome: "Ads 50", parametros: { ads: 50 }, resumo: { ...RESUMO_REF, ads: 50, resultadoFinal: 250 } };
-    shopeeApi.listarCenarios.mockResolvedValue({ ok: true, cenarios: [C2, C1] });
     shopeeApi.simular.mockResolvedValue(simulacao(RESUMO_REF));
     shopeeApi.abrirCenario.mockResolvedValue({ ...simulacao(C1.resumo, C1.parametros), salvo: C1, integro: true });
-    shopeeApi.atualizarCenario.mockResolvedValue({ ok: true, cenario: { ...C2, arquivado: true } });
-    const usuario = userEvent.setup();
-    renderSalvo();
-    const barra = await screen.findByTestId("barra-versao-shopee");
-    await within(barra).findByText(/salva por Gestor B/);
-    await usuario.click(screen.getByRole("button", { name: "Simular cenário" }));
-    const painelS = await screen.findByTestId("painel-simulador-shopee");
-    const lista = await within(painelS).findByTestId("tabela-cenarios");
-    await usuario.click(within(lista).getAllByRole("button", { name: "Abrir" })[1]);
-    await waitFor(() => expect(shopeeApi.abrirCenario).toHaveBeenCalledWith(expect.objectContaining({ cenarioId: 1 })));
-    expect(await within(painelS).findByText("Cenário aberto: Fornecedor +10%")).toBeInTheDocument();
-    expect(within(painelS).getByRole("textbox", { name: "Ajuste geral de custos (%)" })).toHaveValue("10");
-    await usuario.click(within(lista).getByRole("checkbox", { name: "Comparar Fornecedor +10%" }));
-    await usuario.click(within(lista).getByRole("checkbox", { name: "Comparar Ads 50" }));
-    const cmp = within(painelS).getByTestId("tabela-comparar-cenarios");
-    expect(cmp).toHaveTextContent("Ads 50");
-    expect(cmp).toHaveTextContent("Fornecedor +10%");
-    await usuario.click(within(lista).getAllByRole("button", { name: "Arquivar" })[0]);
-    await waitFor(() => expect(shopeeApi.atualizarCenario).toHaveBeenCalledWith(expect.objectContaining({ cenarioId: 2, arquivado: true })));
+    renderSalvo({ pedidoInicial: { id: "cenario:1", tipo: "cenario", cenarioId: 1 } });
+    const modo = await screen.findByTestId("modo-simulacao");
+    await waitFor(() => expect(shopeeApi.abrirCenario).toHaveBeenCalledWith(expect.objectContaining({ cenarioId: 1, clienteContaId: 42, periodo: "2026-08" })));
+    expect(await within(modo).findByText("Cenário: Fornecedor +10%")).toBeInTheDocument();
+    expect(within(modo).getByRole("textbox", { name: /Custos em lote/ })).toHaveValue("10");
+    expect(shopeeApi.salvarCenario).not.toHaveBeenCalled();
   });
 
   async function processarComVersoes(usuario, entregaAtual) {
@@ -2067,7 +2074,7 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
     await screen.findByTestId("resultado-shopee-api");
-    await usuario.click(screen.getByRole("button", { name: "Custos" }));
+    await usuario.click(screen.getByRole("button", { name: "Gestão de custos" }));
     const painelCustos = await screen.findByTestId("painel-custos-shopee");
     await within(painelCustos).findByText("R$ 20,00");
     return painelCustos;
@@ -2122,7 +2129,7 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     const usuario = userEvent.setup();
     render(<MesaFechamento {...props} marketplace="shopee" entrega={entrega} />);
     await screen.findByTestId("resultado-shopee-api");
-    await usuario.click(screen.getByRole("button", { name: "Custos" }));
+    await usuario.click(screen.getByRole("button", { name: "Gestão de custos" }));
     const p = await screen.findByTestId("painel-custos-shopee");
     await within(p).findByText("R$ 20,00");
     await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");

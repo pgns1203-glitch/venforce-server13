@@ -41,7 +41,7 @@ export function rotuloEntregaAtual(entregaAtual) {
 }
 
 // ── Chip da versão aberta ──────────────────────────────────────────────────
-export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoNaoSalvo = false, onAbrirVersoes, children = null }) {
+export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoNaoSalvo = false, onAbrirVersoes, children = null, compacta = false }) {
   const lista = versoes?.versoes || [];
   const entregaAtual = versoes?.entregaAtual || null;
   const aberta = calculoAbertoId ? lista.find((v) => v.id === calculoAbertoId) : null;
@@ -51,25 +51,36 @@ export function BarraVersaoShopee({ versoes, calculoAbertoId = null, processadoN
   } else if (aberta) {
     texto = `v${aberta.numero} · salva por ${quem(aberta.criadoPor)} · ${formatarDataHora(aberta.criadoEm)}${aberta.vigente ? " · vigente" : " · versão anterior"}`;
   } else if (entregaAtual?.legado) {
-    texto = `Rascunho legado (planilha) · ${rotuloEntregaAtual(entregaAtual)}`;
+    texto = `${entregaAtual.publicado ? "Fechamento legado (planilha) · publicado" : "Rascunho legado (planilha)"} · ${rotuloEntregaAtual(entregaAtual)}`;
   } else {
     texto = lista.length ? `${lista.length} versão(ões) salva(s)` : "Nenhuma versão salva";
   }
+  // Na faixa de contexto o chip é curto: o detalhe fica na dica e em "Versões e comparações".
+  const curto = !compacta || processadoNaoSalvo
+    ? null
+    : aberta
+      ? (aberta.vigente ? "vigente" : "versão anterior")
+      : entregaAtual?.legado
+        ? (entregaAtual.publicado ? "Legado (planilha) · publicado" : "Legado (planilha) · rascunho")
+        : null;
   return (
-    <div className="vf-fin-versao" data-testid="barra-versao-shopee">
+    <div className={`vf-fin-versao${compacta ? " is-compacta" : ""}`} data-testid="barra-versao-shopee">
       <button
         type="button"
         className={`vf-fin-versao__chip${aberta && !aberta.vigente ? " is-anterior" : ""}`}
         onClick={onAbrirVersoes}
         aria-label={`Versões do fechamento: ${texto}`}
+        title={texto}
       >
         {aberta ? <span className="vf-fin-versao__n">v{aberta.numero}</span> : null}
-        <span>{aberta ? texto.replace(/^v\d+ · /, "") : texto}</span>
+        <span>{curto || (aberta ? texto.replace(/^v\d+ · /, "") : texto)}</span>
         <span aria-hidden="true">▾</span>
       </button>
-      <VFButton size="sm" variant="ghost" onClick={onAbrirVersoes}>
-        Versões{lista.length ? ` (${lista.length})` : ""}
-      </VFButton>
+      {compacta ? null : (
+        <VFButton size="sm" variant="ghost" onClick={onAbrirVersoes}>
+          Versões{lista.length ? ` (${lista.length})` : ""}
+        </VFButton>
+      )}
       {children}
     </div>
   );

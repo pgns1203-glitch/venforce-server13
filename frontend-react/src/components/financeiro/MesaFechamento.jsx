@@ -614,7 +614,7 @@ export function MesaFechamento({
       : { rotulo: nomesDosArquivos.length || p ? "Trocar" : "Enviar", onClick: abrirPreparar },
     ajustes: { rotulo: "Editar", onClick: abrirPreparar },
     processar: p
-      ? { rotulo: shopeeApi ? "Recalcular com a base atual" : "Refazer", onClick: f.reprocessar, disabled: processando || salvando }
+      ? { rotulo: shopeeApi ? "Recalcular com a base atual" : "Refazer", onClick: shopeeApi ? recalcularComBaseAtual : f.reprocessar, disabled: processando || salvando }
       : salvoSemProcessar
         ? { rotulo: entregaShopeeApi ? "Recalcular com a base atual" : "Reprocessar", onClick: abrirPreparar }
         : f.validacao.ok
@@ -713,7 +713,7 @@ export function MesaFechamento({
           titulo={salvando ? "Salvando…" : "Salvar nova versão"}
           apoio={nVersoes ? `Grava a v${nVersoes + 1}; as anteriores continuam no histórico` : "Grava a v1 desta competência"}
           icone={ICONES.enviar}
-          disabled={salvando || !salvavel}
+          disabled={salvando || !salvavel || f.custosDesatualizados}
           aria-busy={salvando ? "true" : undefined}
           onClick={() => f.salvar(novaVersaoDireta ? { substituir: true } : undefined)}
         />
@@ -722,9 +722,11 @@ export function MesaFechamento({
         </VFButton>
         {erroExcel ? <p className="vf-field__hint" role="alert">{erroExcel}</p> : null}
         <p className="vf-fin-mesa-painel__nota">
-          {salvavel
-            ? "Salvo, abre de novo sem consultar a Shopee. O link para o cliente (API Shopee) ainda está em homologação."
-            : p.avisoPersistencia?.mensagem || "Este resultado não tem extração gravada: processe de novo para poder salvar."}
+          {f.custosDesatualizados
+            ? "Os custos mudaram depois deste cálculo: recalcule com a base atual para salvar."
+            : salvavel
+              ? "Salvo, abre de novo sem consultar a Shopee. O link para o cliente (API Shopee) ainda está em homologação."
+              : p.avisoPersistencia?.mensagem || "Este resultado não tem extração gravada: processe de novo para poder salvar."}
         </p>
       </>
     );
@@ -1255,6 +1257,28 @@ export function MesaFechamento({
               {f.erro.mensagem}
             </VFBanner>
           )}
+          {shopeeApi && processando && p ? (
+            <VFBanner tone="info" role="status" title="Atualizando o fechamento…" data-testid="aviso-atualizando-shopee">
+              {f.origemShopee === "shopee" && !f.custosDesatualizados
+                ? "Extraindo os pedidos do mês na API Shopee (pode levar alguns minutos). Os números abaixo são do cálculo anterior até a resposta chegar."
+                : "Calculando com a base de custos atual. Os números abaixo são do cálculo anterior até a resposta chegar."}
+            </VFBanner>
+          ) : null}
+          {shopeeApi && !processando && p && f.custosDesatualizados ? (
+            <VFBanner
+              tone="warning"
+              role="status"
+              title="Custos alterados depois deste cálculo"
+              data-testid="aviso-custos-desatualizados"
+              actions={
+                <VFButton size="sm" variant="primary" disabled={processando || salvando} onClick={recalcularComBaseAtual}>
+                  Recalcular com a base atual
+                </VFButton>
+              }
+            >
+              Os números abaixo ainda usam os custos anteriores. Recalcule com a base atual (mesmas vendas, sem consultar a Shopee) antes de salvar.
+            </VFBanner>
+          ) : null}
 
           {p && f.divergente && (
             <div className="vf-banner is-warning" role="alert">
@@ -1408,6 +1432,7 @@ export function MesaFechamento({
           baseDeCustos={baseParaCustoRapido}
           onAbrirPendencias={p ? () => setDrawer("pendencias") : null}
           onReprocessar={p || pSalvoShopee ? recalcularComBaseAtual : null}
+          onCustosAlterados={f.marcarCustosAlterados}
           reprocessando={processando}
         />}
 
@@ -1425,8 +1450,8 @@ export function MesaFechamento({
               <VFButton variant="ghost" onClick={fecharDrawer}>
                 Cancelar
               </VFButton>
-              <VFButton variant="primary" disabled={!f.validacao.ok || processando} onClick={processarAgora}>
-                {p || salvoSemProcessar
+              <VFButton variant="primary" disabled={!f.validacao.ok || processando} aria-busy={processando ? "true" : undefined} onClick={processarAgora}>
+                {processando ? "Processando…" : p || salvoSemProcessar
                   ? shopeeApi
                     ? f.origemShopee === "shopee" ? "Atualizar vendas pela Shopee" : "Recalcular com a base atual"
                     : "Reprocessar"
@@ -1599,6 +1624,7 @@ export function MesaFechamento({
           clienteContaId={clienteContaId}
           periodo={periodo}
           reprocessando={processando}
+          onCustosGravados={f.marcarCustosAlterados}
           onRecalcular={() => {
             setDrawer(null);
             setVersaoVista(null);
@@ -1664,6 +1690,7 @@ export function MesaFechamento({
               setDrawer(null);
               recalcularComBaseAtual();
             }}
+            onCustosAlterados={f.marcarCustosAlterados}
             reprocessando={processando}
           />
         </VFDrawer>

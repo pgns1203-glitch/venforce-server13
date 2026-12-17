@@ -1376,7 +1376,6 @@ export function MesaFechamento({
           ) : (
             barraVersao
           )}
-          {shopeeApi && <FaixaEtapas etapas={etapasDoPainel} proxima={false} />}
           {conteudo}
           {conciliacaoAvulsa}
         </div>
@@ -1385,6 +1384,7 @@ export function MesaFechamento({
           <PainelFerramentas
             titulo={`Fechamento de ${periodoLabel}`}
             subtitulo={`${feitas} de ${etapas.length} etapas concluídas`}
+            etapas={etapasDoPainel}
             ferramentas={ferramentasShopee}
           >
             {rodape}

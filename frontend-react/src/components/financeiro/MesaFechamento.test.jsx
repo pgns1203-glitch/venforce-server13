@@ -471,7 +471,9 @@ describe("Mesa · caixa-preta (incidente FIN-xxx) + base vinculada", () => {
 
     expect(await screen.findByText("FIN-777")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copiar código" })).toBeInTheDocument();
-    expect(screen.getByTestId("kpis-processamento")).toHaveTextContent("custos: base Comprou_chegou_shopee1");
+    // a base usada fica na dica do selo de origem (a linha de texto saiu na revisão visual)
+    await usuario.hover(within(screen.getByTestId("kpis-processamento")).getByTestId("origem-documento"));
+    expect(await screen.findByText(/custos: base Comprou_chegou_shopee1/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Abrir diagnóstico" })).not.toBeInTheDocument();
   });
 
@@ -1672,7 +1674,8 @@ describe("Mesa · origem API Shopee", () => {
     expect(await screen.findByTestId("resultado-shopee-api")).toBeInTheDocument();
     expect(shopeeApi.calculo).toHaveBeenCalledWith(expect.objectContaining({ clienteSlug: "zenite", clienteContaId: 42, periodo: "2026-08", calculoId: 9 }), expect.any(Object));
     expect(shopeeApi.processar).not.toHaveBeenCalled();
-    expect(screen.getByText(/fechamento salvo em/)).toBeInTheDocument();
+    // a origem do documento fica na dica do selo (a linha de texto saiu na revisão visual)
+    expect(screen.getByTestId("origem-documento")).toBeInTheDocument();
     expect(within(painel()).getByRole("button", { name: /Baixar Excel/ })).toBeEnabled();
     expect(within(painel()).queryByRole("button", { name: /^Publicar/ })).not.toBeInTheDocument();
   });
@@ -1900,7 +1903,8 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     const usuario = userEvent.setup();
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
-    expect(await within(barra).findByText(/salva por Gestor B/)).toBeInTheDocument();
+    // chip curto na faixa; o texto completo fica no nome acessível e na dica
+    expect(await within(barra).findByRole("button", { name: /salva por Gestor B/ })).toBeInTheDocument();
     expect(within(barra).getByText(/vigente/)).toBeInTheDocument();
     await usuario.click(within(barra).getByRole("button", { name: /^Versões do fechamento/ }));
     const painelV = await screen.findByTestId("painel-versoes-shopee");
@@ -1961,7 +1965,7 @@ describe("Mesa · versões do fechamento Shopee (E2)", () => {
     const usuario = userEvent.setup();
     renderSalvo();
     const barra = await screen.findByTestId("barra-versao-shopee");
-    await within(barra).findByText(/salva por Gestor B/);
+    await within(barra).findByRole("button", { name: /salva por Gestor B/ });
     await usuario.click(screen.getByRole("button", { name: "Modo simulação" }));
     const modo = await screen.findByTestId("modo-simulacao");
     await waitFor(() => expect(shopeeApi.simular).toHaveBeenCalledWith(expect.objectContaining({ clienteContaId: 42, periodo: "2026-08", calculoId: 12, parametros: {} }), expect.any(Object)));

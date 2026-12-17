@@ -175,12 +175,46 @@ export const ICONES_FERRAMENTA = {
  * @param {Array<{id: string, titulo: string, apoio?: string, tom?: "warning"|"success"|null, onClick?: () => void, disabled?: boolean, motivo?: string}>} props.ferramentas
  * @param {import("react").ReactNode} [props.children]  ação do próximo passo (salvar, Excel, entrega)
  */
-export function PainelFerramentas({ titulo, subtitulo, ferramentas, children }) {
+export function PainelFerramentas({ titulo, subtitulo, ferramentas, etapas = null, children }) {
   return (
     <aside className="vf-card vf-fin-sv3-ferramentas" aria-label="Ferramentas do fechamento">
       <header className="vf-fin-sv3-ferramentas__cabecalho">
         <h3 className="vf-fin-mesa__titulo">{titulo}</h3>
-        {subtitulo && <p className="vf-fin-mesa__descricao">{subtitulo}</p>}
+        {etapas?.length ? (
+          // As etapas ficam recolhidas aqui (revisão 17/12): fora da coluna do resultado.
+          <details className="vf-fin-ferr-etapas">
+            <summary className="vf-fin-mesa__descricao">{subtitulo}</summary>
+            <ol aria-label="Etapas do fechamento">
+              {etapas.map((e, i) => {
+                const conteudo = (
+                  <>
+                    <span className={`vf-fin-ferr-etapas__marca is-${e.estado}`} aria-hidden="true">{e.estado === "feita" ? "✓" : e.estado === "atencao" ? "!" : i + 1}</span>
+                    <span className="vf-fin-ferr-etapas__texto">
+                      <strong>
+                        {e.titulo}
+                        <span className="vf-visually-hidden"> ({ROTULO_ESTADO[e.estado]})</span>
+                      </strong>
+                      {e.detalhe && <span>{e.detalhe}</span>}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={e.id} data-etapa={e.id} data-estado={e.estado}>
+                    {e.acao ? (
+                      <button type="button" onClick={e.acao.onClick} disabled={e.acao.disabled} aria-label={`${e.acao.rotulo}: ${e.titulo}`}>
+                        {conteudo}
+                      </button>
+                    ) : (
+                      <span>{conteudo}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </details>
+        ) : (
+          subtitulo && <p className="vf-fin-mesa__descricao">{subtitulo}</p>
+        )}
       </header>
       <ul className="vf-fin-sv3-ferramentas__lista">
         {ferramentas.map((f) => (

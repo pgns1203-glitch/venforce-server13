@@ -100,11 +100,6 @@ export function PainelResultado({ modelo, original = null, periodoLabel, outraVi
             {modelo.origem?.tipo !== "api" ? <span className="vf-fin-pr__origem-met"> · {modelo.origem?.metodologia}</span> : null}
           </span>
         </VFTooltip>
-        {modelo.origem?.detalhe ? (
-          <span className="vf-fin-pr__fonte" title={modelo.origem.detalhe}>
-            {modelo.origem.detalhe}
-          </span>
-        ) : null}
         {acoes ? <span className="vf-fin-pr__acoes">{acoes}</span> : null}
       </header>
 
@@ -118,7 +113,7 @@ export function PainelResultado({ modelo, original = null, periodoLabel, outraVi
               valor={i.lc}
               delta={d.lc}
               ausente={aus}
-              tom={tomDoValor(i.lc) === "negativo" ? "negativo" : "destaque"}
+              tom={tomDoValor(i.lc)}
             />
             <Indicador
               chave="mc"
@@ -128,7 +123,7 @@ export function PainelResultado({ modelo, original = null, periodoLabel, outraVi
               tipo="fracao"
               delta={d.mc}
               ausente={aus}
-              tom="destaque"
+              tom={tomDoValor(i.mc)}
             />
           </div>
           <div className={`vf-fin-pr__final is-${resultadoPendente ? "pendente" : tomFinal}`} data-ind="resultado" data-kpi="finalResult">

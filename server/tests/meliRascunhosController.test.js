@@ -31,6 +31,10 @@ const stubs = {
     custosPadrao: async () => ({ ok: true, base: { slug: "b1", nome: "Base 1" }, aliquota: 0.085, taxaFixa: 2 }),
     cotarMargem: async (a) => ({ ok: true, faltando: [], resultados: [{ preco: a.precos[0], aliquota: a.aliquota }] }),
     promocoesDaConta: async () => ({ ok: true, promocoes: [{ id: "P1", tipo: "SELLER_CAMPAIGN" }] }),
+    cotarOpcoesVenda: async (a) => {
+      eventos.push(["opcoes", a.clienteId, a.categoryId, a.preco, a.listingTypeId]);
+      return { ok: true, faltando: [], tipos: { gold_special: { comissao: null } }, frete: { gratis: { frete: null }, comprador: { frete: null, bloqueio: null } } };
+    },
   },
   "meliRascunhosService": {
     lerRascunho: async ({ id, clienteId }) => {
@@ -149,6 +153,21 @@ function resFake() {
     await ctrl.promocoes({ query: { clienteSlug: "loja-a" } }, res);
     assert.strictEqual(res.corpo.promocoes[0].id, "P1");
     console.log("ok — custos padrão, margem e promoções");
+  }
+
+  // 3d) Opções de venda: repassa categoria/preço e devolve a resposta do serviço.
+  {
+    eventos.length = 0;
+    let res = resFake();
+    await ctrl.opcoesVenda({ query: {}, body: { clienteSlug: "loja-a", category_id: "MLB1", preco: 50, listing_type_id: "gold_pro" } }, res);
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual(eventos.find((e) => e[0] === "opcoes"), ["opcoes", 1, "MLB1", 50, "gold_pro"]);
+    assert.strictEqual(res.corpo.ok, true);
+    assert.ok(res.corpo.tipos);
+    res = resFake();
+    await ctrl.opcoesVenda({ query: {}, body: { clienteSlug: "nao-existe", category_id: "MLB1", preco: 50 } }, res);
+    assert.strictEqual(res.statusCode, 404);
+    console.log("ok — opções de venda no controller");
   }
 
   // 4) ML recusa: o rascunho volta a ser editável com o erro guardado.

@@ -235,6 +235,134 @@ function baseDados(overrides) {
   console.log("ok — sale_terms");
 }
 
+// Fotos do rascunho: {id} (upload) ou {source} (legado/clone) na validação e no payload.
+{
+  assert.ok(!validarDadosPublicacao(baseDados({ pictures: [{ id: "P1" }] })).some((e) => e.campo === "pictures"));
+  assert.ok(!validarDadosPublicacao(baseDados({ pictures: [{ source: "https://x" }] })).some((e) => e.campo === "pictures"));
+  const semFoto = validarDadosPublicacao(baseDados({ pictures: [] }));
+  const erroSemFoto = semFoto.find((e) => e.campo === "pictures");
+  assert.strictEqual(erroSemFoto.mensagem, "Envie ao menos uma foto.");
+  assert.strictEqual(erroSemFoto.sugestao, "Arraste ou escolha as fotos do produto na seção Fotos.");
+  const invalida = validarDadosPublicacao(baseDados({ pictures: [{}] }));
+  const erroInvalida = invalida.find((e) => e.campo === "pictures");
+  assert.strictEqual(erroInvalida.mensagem, "Foto #1 inválida.");
+  assert.ok(!/URL/i.test(erroInvalida.mensagem), "mensagem não fala em URL");
+  assert.ok(validarDadosPublicacao(baseDados({ pictures: [{ id: "P1" }, { source: "ftp://x" }] })).some((e) => e.campo === "pictures" && e.mensagem === "Foto #2 inválida."));
+
+  const payload = montarPayloadItem(baseDados({
+    pictures: [
+      { id: "P1", url: "https://u" },
+      { source: "https://http2.mlstatic.com/exemplo.jpg" },
+      {},
+      { id: "", source: " " },
+    ],
+  }));
+  assert.deepStrictEqual(payload.pictures, [
+    { id: "P1" },
+    { source: "https://http2.mlstatic.com/exemplo.jpg" },
+  ]);
+  console.log("ok — fotos no rascunho: validação aceita id/source e payload usa {id}/{source}");
+}
+
+// sale_terms: ao ML só vão garantia (WARRANTY_TYPE) e tempo de garantia (WARRANTY_TIME).
+{
+  const payload = montarPayloadItem(baseDados({
+    sale_terms: [
+      { id: "WARRANTY_TYPE", value_id: "1", value_name: "Garantia do vendedor" },
+      { id: "WARRANTY_TIME", value_id: "2", value_name: "90 dias" },
+      { id: "EFFECTIVE_DISCOUNT", value_name: "Preço do desconto efetivo" },
+      { id: "VOLUME_DISCOUNT", value_name: "Desconto por volume" },
+    ],
+  }));
+  assert.deepStrictEqual(payload.sale_terms.map((t) => t.id), ["WARRANTY_TYPE", "WARRANTY_TIME"]);
+  console.log("ok — sale_terms filtrados para só garantia");
+}
+
+// Combinação de variação com nome próprio: value_base_name fica só no rascunho
+// e name não vai ao ML (modelo clássico, via montarPayloadItem).
+{
+  const payload = montarPayloadItem(baseDados({
+    variations: [{
+      attribute_combinations: [
+        { id: "COLOR", name: "Cor", value_id: "52028", value_name: "Azul petróleo", value_base_name: "Azul" },
+      ],
+    }],
+  }));
+  const combo = payload.variations[0].attribute_combinations[0];
+  assert.deepStrictEqual(combo, { id: "COLOR", value_id: "52028", value_name: "Azul petróleo" });
+  assert.strictEqual("value_base_name" in combo, false);
+  assert.strictEqual("name" in combo, false);
+  console.log("ok — combinação vai sem value_base_name e sem name");
+}
+
+// Variações na família User Products: fotos {id}/{source} e combinação sem value_base_name.
+{
+  const fam = require("../services/meliAnuncios/meliVariacoesFamilia");
+  const d = fam.dadosDaVariacao({
+    title: "Camiseta",
+    attributes: [{ id: "BRAND", value_name: "Genérica" }],
+  }, {
+    id: "v1",
+    price: 99.9,
+    available_quantity: 2,
+    attribute_combinations: [
+      { id: "COLOR", name: "Cor", value_id: "52028", value_name: "Azul petróleo", value_base_name: "Azul" },
+    ],
+    pictures: [
+      { id: "P1", url: "https://u" },
+      { source: "https://http2.mlstatic.com/v.jpg" },
+      {},
+      { id: "", source: " " },
+    ],
+  });
+  assert.deepStrictEqual(d.pictures, [{ id: "P1" }, { source: "https://http2.mlstatic.com/v.jpg" }]);
+  const cor = d.attributes.find((a) => a.id === "COLOR");
+  assert.deepStrictEqual(cor, { id: "COLOR", value_id: "52028", value_name: "Azul petróleo" });
+  assert.strictEqual("value_base_name" in cor, false);
+  assert.strictEqual("name" in cor, false);
+  const semProprias = fam.dadosDaVariacao({ pictures: [{ source: "https://anuncio.jpg" }] }, {
+    attribute_combinations: [{ id: "COLOR", value_name: "Preto" }],
+  });
+  assert.deepStrictEqual(semProprias.pictures, [{ source: "https://anuncio.jpg" }], "sem fotos próprias, mantém as do anúncio");
+  console.log("ok — variação User Products: fotos com id/source e sem value_base_name");
+}
+
+// Modelo clássico: foto {id} da variação entra em pictures como {id} (sem
+// duplicar) e vira picture_ids; {source} segue como URL.
+{
+  const fam = require("../services/meliAnuncios/meliVariacoesFamilia");
+  const cl = fam.dadosClassicosComVariacoes({
+    pictures: [
+      { id: "P1", url: "https://u" },
+      { source: "https://http2.mlstatic.com/main.jpg" },
+    ],
+    variations: [
+      {
+        attribute_combinations: [{ id: "COLOR", value_id: "1", value_name: "Azul" }],
+        pictures: [{ id: "P1" }, { id: "P2", url: "https://u2" }, { source: "https://http2.mlstatic.com/azul.jpg" }],
+      },
+      {
+        attribute_combinations: [{ id: "COLOR", value_id: "2", value_name: "Preto" }],
+        pictures: [{ id: "P2" }],
+      },
+      {
+        attribute_combinations: [{ id: "COLOR", value_id: "3", value_name: "Branco" }],
+      },
+    ],
+  });
+  assert.deepStrictEqual(cl.pictures, [
+    { id: "P1" },
+    { source: "https://http2.mlstatic.com/main.jpg" },
+    { id: "P2" },
+    { source: "https://http2.mlstatic.com/azul.jpg" },
+  ]);
+  assert.deepStrictEqual(cl.variations[0].picture_ids, ["P1", "P2", "https://http2.mlstatic.com/azul.jpg"]);
+  assert.deepStrictEqual(cl.variations[1].picture_ids, ["P2"]);
+  assert.strictEqual(cl.variations[2].picture_ids, undefined);
+  assert.deepStrictEqual(montarPayloadItem(cl).pictures, cl.pictures);
+  console.log("ok — clássico: fotos por variação com id entram como {id} e picture_ids");
+}
+
 // Preço de atacado: regras locais e ordenação.
 {
   const config = {

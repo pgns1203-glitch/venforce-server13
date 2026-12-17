@@ -439,6 +439,30 @@ async function margem(req, res) {
   }
 }
 
+// POST /criacao/opcoes-venda { clienteSlug, clienteContaId, category_id, condition,
+//   attributes, preco }
+// Só leitura: comissão Clássico/Premium e frete do vendedor na categoria.
+async function opcoesVenda(req, res) {
+  try {
+    const cliente = await resolverClienteOu404(req, res);
+    if (!cliente) return;
+    const b = req.body || {};
+    const mlUserId = await mlUserIdDa(cliente, contaDe(req));
+    const r = await extras.cotarOpcoesVenda({
+      clienteId: cliente.id,
+      mlUserId,
+      categoryId: b.category_id,
+      condicao: b.condition,
+      atributos: b.attributes,
+      preco: b.preco,
+      listingTypeId: b.listing_type_id,
+    });
+    return res.json(r);
+  } catch (err) {
+    return tratarErro(res, err, "criacao.opcoesVenda");
+  }
+}
+
 // GET /criacao/promocoes?clienteSlug&clienteContaId
 // Promoções em que o vendedor define o preço (para entrar logo após publicar).
 async function promocoes(req, res) {
@@ -461,6 +485,7 @@ module.exports = {
   tentarPromocao,
   custosPadrao,
   margem,
+  opcoesVenda,
   promocoes,
   listar,
   criar,

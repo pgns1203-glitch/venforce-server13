@@ -182,6 +182,28 @@ function linha(over) {
     console.log("ok — listar rascunhos");
   }
 
+  // 9b) Capa: foto do upload ({ id, url }) vale como capa; { source } continua igual.
+  {
+    respostaDb = (sql) => (sql.includes("ORDER BY updated_at DESC")
+      ? { rows: [linha({ dados_json: { title: "Fone", pictures: [{ id: "P1", url: "https://u/1.jpg" }] } })] }
+      : { rows: [] });
+    const lista = await svc.listarRascunhos({ clienteId: 1 });
+    assert.strictEqual(lista[0].capa, "https://u/1.jpg");
+
+    respostaDb = (sql) => (sql.includes("ORDER BY updated_at DESC")
+      ? { rows: [linha({ dados_json: { title: "Fone", pictures: [{ source: "https://u/2.jpg" }] } })] }
+      : { rows: [] });
+    const listaSource = await svc.listarRascunhos({ clienteId: 1 });
+    assert.strictEqual(listaSource[0].capa, "https://u/2.jpg");
+
+    respostaDb = (sql) => (sql.includes("ORDER BY updated_at DESC")
+      ? { rows: [linha({ dados_json: { pictures: [{ id: "P1" }, { source: "https://u/3.jpg" }] } })] }
+      : { rows: [] });
+    const listaMista = await svc.listarRascunhos({ clienteId: 1 });
+    assert.strictEqual(listaMista[0].capa, "https://u/3.jpg", "foto sem url/source é pulada");
+    console.log("ok — capa usa p.url || p.source");
+  }
+
   console.log("\nTodos os testes de meliRascunhosService passaram.");
 })().catch((err) => {
   console.error(err);

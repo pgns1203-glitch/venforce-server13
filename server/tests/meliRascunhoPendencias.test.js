@@ -104,6 +104,18 @@ function completo(over) {
   console.log("ok — fotos: aviso e bloqueio");
 }
 
+// 5b) Foto do upload ({ id, url }, sem source) conta como foto: não gera "fotos".
+{
+  const uma = calcularPendencias(completo({ pictures: [{ id: "X", url: "https://u" }] }), { atributosCategoria: ATRIBUTOS });
+  assert.ok(!uma.itens.some((i) => i.id === "fotos"), "foto com id não gera pendência de fotos");
+  const tres = calcularPendencias(
+    completo({ pictures: [{ id: "X", url: "https://u" }, { id: "Y", url: "https://v" }, { id: "Z", url: "https://w" }] }),
+    { atributosCategoria: ATRIBUTOS }
+  );
+  assert.ok(!tres.itens.some((i) => i.id === "fotos" || i.id === "fotos_poucas"), "três fotos com id satisfazem o recomendado");
+  console.log("ok — fotos com id contam como foto");
+}
+
 // 6) Modelo User Products: nome do produto basta (sem title) e variações são
 //    aceitas (cada uma vira um anúncio da família). Variação sem o que muda bloqueia.
 {

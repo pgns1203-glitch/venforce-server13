@@ -36,7 +36,14 @@ const TIPOS_ANUNCIO = Object.freeze([
 const TIPOS_ANUNCIO_IDS = new Set(TIPOS_ANUNCIO.map((t) => t.id));
 // A partir deste preço o ML obriga o frete grátis (Mercado Envios).
 const LIMITE_FRETE_GRATIS = 79;
+// Sem preço informado, cota a comissão só para mostrar o % (a tarifa fixa não é a real).
+const PRECO_REFERENCIA = 100;
 const MAX_PRECOS = 12;
+// Diferença aceita entre o total do ML e preço × percentual + fixa (arredondamento).
+const TOLERANCIA_TARIFA = 0.02;
+// Diferença aceita entre promoted_amount × (1 − rate) e list_cost (arredondamento).
+const TOLERANCIA_DESCONTO = 0.02;
+const BLOQUEIO_FRETE_COMPRADOR = "O Mercado Livre exige frete grátis neste anúncio (a partir de R$ 79 é obrigatório).";
 const STATUS_PROMOCAO = new Set(["started", "pending"]);
 const LOGISTICAS_FORA = new Set(["fulfillment", "not_specified", "custom", ""]);
 const LOGISTICA_PADRAO = "drop_off";
@@ -111,14 +118,21 @@ function medida(atributos, id) {
   return Math.round(n * UNIDADES[unidade] * 1000) / 1000;
 }
 
+/** Medidas da embalagem em cm e g; cada medida ausente fica null. */
+function embalagemDaEmbalagem(atributos) {
+  return {
+    alturaCm: medida(atributos, "SELLER_PACKAGE_HEIGHT"),
+    larguraCm: medida(atributos, "SELLER_PACKAGE_WIDTH"),
+    comprimentoCm: medida(atributos, "SELLER_PACKAGE_LENGTH"),
+    pesoG: medida(atributos, "SELLER_PACKAGE_WEIGHT"),
+  };
+}
+
 /** "AxLxC,peso" (cm e g) das medidas declaradas, ou null se falta alguma. */
 function dimensoesDaEmbalagem(atributos) {
-  const h = medida(atributos, "SELLER_PACKAGE_HEIGHT");
-  const w = medida(atributos, "SELLER_PACKAGE_WIDTH");
-  const l = medida(atributos, "SELLER_PACKAGE_LENGTH");
-  const p = medida(atributos, "SELLER_PACKAGE_WEIGHT");
-  if (h === null || w === null || l === null || p === null) return null;
-  return `${h}x${w}x${l},${p}`;
+  const e = embalagemDaEmbalagem(atributos);
+  if (e.alturaCm === null || e.larguraCm === null || e.comprimentoCm === null || e.pesoG === null) return null;
+  return `${e.alturaCm}x${e.larguraCm}x${e.comprimentoCm},${e.pesoG}`;
 }
 
 /** Logística mais usada pelos anúncios ativos da conta (fora Full); sem dado, coleta (drop_off). */
@@ -141,40 +155,61 @@ async function logisticaDaConta(d, { clienteId, mlUserId }) {
 
 // ─── Cotação da margem ──────────────────────────────────────────────────────
 
-async function cotarComissao(d, { clienteId, mlUserId, preco, listingTypeId, categoryId }) {
+async function cotarComissao(d, { clienteId, mlUserId, preco, listingTypeId, categoryId, logistica }) {
+  const precoN = num(preco);
   const url = `/sites/${SITE_ID}/listing_prices?price=${encodeURIComponent(preco)}` +
-    `&listing_type_id=${encodeURIComponent(listingTypeId)}&category_id=${encodeURIComponent(categoryId)}`;
+    `&listing_type_id=${encodeURIComponent(listingTypeId)}&category_id=${encodeURIComponent(categoryId)}` +
+    (logistica ? `&logistic_type=${encodeURIComponent(logistica)}&shipping_mode=me2` : "");
+  const vazio = (motivo) => ({ valor: null, percentual: null, fixa: null, motivo });
   try {
     const r = await d.mlFetch(clienteId, url, { mlUserId });
-    if (!r || !r.ok) return { valor: null, motivo: r && r.status === 429 ? "ml_rate_limit" : "ml_indisponivel" };
+    if (!r || !r.ok) return vazio(r && r.status === 429 ? "ml_rate_limit" : "ml_indisponivel");
     const data = r.data;
-    const root = Array.isArray(data) ? data[0] : Array.isArray(data && data.results) ? data.results[0] : data;
-    const valor = num(root && root.sale_fee_amount);
-    if (valor === null) return { valor: null, motivo: "ml_sem_tarifa" };
+    const lista = Array.isArray(data) ? data : Array.isArray(data && data.results) ? data.results : null;
+    // Em lista, só vale o elemento do tipo pedido: sem ele, não dá para saber
+    // de que tipo é a tarifa devolvida.
+    const root = lista
+      ? lista.find((x) => x && String(x.listing_type_id || "") === String(listingTypeId || ""))
+      : data;
+    if (lista && !root) return vazio("ml_resposta_incompleta");
     const det = (root && root.sale_fee_details) || {};
-    return {
-      valor,
-      percentual: num(det.percentage_fee),
-      fixa: num(det.fixed_fee),
-      motivo: null,
-    };
+    const valor = num(root && root.sale_fee_amount);
+    const pct = num(det.percentage_fee);
+    const fixa = num(det.fixed_fee) ?? 0;
+    const fecha = precoN !== null && valor !== null && pct !== null && pct >= 0 && pct <= 100 && fixa >= 0
+      && Math.abs(precoN * pct / 100 + fixa - valor) <= TOLERANCIA_TARIFA;
+    if (!fecha) return vazio("ml_resposta_incompleta");
+    return { valor, percentual: pct, fixa, motivo: null };
   } catch (_) {
-    return { valor: null, motivo: "ml_indisponivel" };
+    return vazio("ml_indisponivel");
   }
 }
 
-async function cotarFrete(d, { clienteId, mlUserId, preco, listingTypeId, dimensoes, logistica, condicao }) {
+async function cotarFrete(d, { clienteId, mlUserId, preco, listingTypeId, dimensoes, logistica, condicao, freteGratis }) {
   const url = `/users/${encodeURIComponent(mlUserId)}/shipping_options/free?dimensions=${encodeURIComponent(dimensoes)}` +
     `&verbose=true&item_price=${encodeURIComponent(preco)}&listing_type_id=${encodeURIComponent(listingTypeId)}` +
-    `&mode=me2&condition=${encodeURIComponent(condicao || "new")}&logistic_type=${encodeURIComponent(logistica)}`;
+    `&mode=me2&condition=${encodeURIComponent(condicao || "new")}&logistic_type=${encodeURIComponent(logistica)}` +
+    `&free_shipping=${freteGratis === true ? "true" : "false"}`;
+  const vazio = (motivo) => ({ valor: null, freteSemDesconto: null, descontoPct: null, motivo });
   try {
     const r = await d.mlFetch(clienteId, url, { mlUserId });
-    if (!r || !r.ok) return { valor: null, motivo: r && r.status === 429 ? "ml_rate_limit" : "ml_sem_frete" };
+    if (!r || !r.ok) return vazio(r && r.status === 429 ? "ml_rate_limit" : "ml_sem_frete");
     const todo = r.data && r.data.coverage ? r.data.coverage.all_country : null;
     const valor = num(todo && todo.list_cost);
-    return valor === null ? { valor: null, motivo: "ml_sem_frete" } : { valor, motivo: null };
+    if (valor === null || valor < 0) return vazio("ml_sem_frete");
+    const disc = (todo && todo.discount) || {};
+    const rate = num(disc.rate);
+    const base = num(disc.promoted_amount);
+    const temDesconto = rate !== null && rate > 0 && rate < 1 && base !== null && base > valor
+      && Math.abs(base * (1 - rate) - valor) <= TOLERANCIA_DESCONTO;
+    return {
+      valor,
+      freteSemDesconto: temDesconto ? base : null,
+      descontoPct: temDesconto ? Math.round(rate * 1000) / 10 : null,
+      motivo: null,
+    };
   } catch (_) {
-    return { valor: null, motivo: "ml_indisponivel" };
+    return vazio("ml_indisponivel");
   }
 }
 
@@ -201,9 +236,8 @@ async function cotarMargem({ clienteId, mlUserId, categoryId, listingTypeId, fre
   if (aliquotaN === null || aliquotaN < 0 || aliquotaN >= 1) faltando.push("imposto");
   const dimensoes = dimensoesDaEmbalagem(atributos);
   const modoFrete = frete === "comprador" ? "comprador" : "gratis";
-  // Frete entra quando o vendedor oferece ou o preço passa do limite.
-  const precisaFrete = lista.some((p) => modoFrete === "gratis" || p >= LIMITE_FRETE_GRATIS);
-  if (precisaFrete && !dimensoes) faltando.push("medidas_embalagem");
+  // O frete é sempre cotado (nas duas opções o vendedor paga a parte dele).
+  if (!dimensoes) faltando.push("medidas_embalagem");
   if (!mlUserId) faltando.push("conta");
 
   // Sem custo/imposto ainda dá para cotar comissão e frete: a tela mostra o
@@ -211,15 +245,15 @@ async function cotarMargem({ clienteId, mlUserId, categoryId, listingTypeId, fre
   const podeCotar = !faltando.includes("categoria") && !faltando.includes("tipo_anuncio") && !faltando.includes("preco") && !faltando.includes("conta");
   if (!podeCotar) return { ok: true, faltando, resultados: [], limiteFreteGratis: LIMITE_FRETE_GRATIS };
 
-  const logistica = dimensoes ? await logisticaDaConta(d, { clienteId, mlUserId }) : null;
+  const logistica = await logisticaDaConta(d, { clienteId, mlUserId });
   const resultados = [];
   for (const preco of lista) {
     const freteGratis = modoFrete === "gratis" || preco >= LIMITE_FRETE_GRATIS;
     const [comissao, freteCot] = await Promise.all([
-      cotarComissao(d, { clienteId, mlUserId, preco, listingTypeId, categoryId }),
-      freteGratis && dimensoes
-        ? cotarFrete(d, { clienteId, mlUserId, preco, listingTypeId, dimensoes, logistica, condicao })
-        : Promise.resolve(freteGratis ? { valor: null, motivo: "medidas_embalagem" } : { valor: 0, motivo: null }),
+      cotarComissao(d, { clienteId, mlUserId, preco, listingTypeId, categoryId, logistica }),
+      dimensoes
+        ? cotarFrete(d, { clienteId, mlUserId, preco, listingTypeId, dimensoes, logistica, condicao, freteGratis })
+        : Promise.resolve({ valor: null, freteSemDesconto: null, descontoPct: null, motivo: "medidas_embalagem" }),
     ]);
     const temInsumos = custoN !== null && custoN > 0 && aliquotaN !== null && aliquotaN >= 0 && aliquotaN < 1;
     let lucro = null;
@@ -251,6 +285,104 @@ async function cotarMargem({ clienteId, mlUserId, categoryId, listingTypeId, fre
     });
   }
   return { ok: true, faltando, resultados, logistica, limiteFreteGratis: LIMITE_FRETE_GRATIS };
+}
+
+function opcaoFreteVazia(motivo) {
+  return { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo };
+}
+
+function opcaoFreteDe(cot) {
+  return {
+    frete: cot.valor,
+    freteSemDesconto: cot.freteSemDesconto ?? null,
+    descontoFretePct: cot.descontoPct ?? null,
+    motivo: cot.motivo,
+  };
+}
+
+/**
+ * Opções de venda da tela: comissão de Clássico e Premium na categoria e o
+ * frete que o vendedor paga nas duas opções (grátis e por conta do comprador),
+ * cotadas no tipo escolhido. Só leitura no ML.
+ */
+async function cotarOpcoesVenda({ clienteId, mlUserId, categoryId, condicao, atributos, preco, listingTypeId }, deps = {}) {
+  const d = defaults(deps);
+  const precoN = num(preco);
+  const precoValido = precoN !== null && precoN > 0;
+  const temCategoria = !!String(categoryId || "").trim();
+  const temConta = !!mlUserId;
+  const tipoFrete = tipoAnuncioPermitido(listingTypeId) ? String(listingTypeId).trim() : "gold_special";
+  const embalagem = embalagemDaEmbalagem(atributos);
+  const dimensoes = dimensoesDaEmbalagem(atributos);
+  const faltando = [];
+  if (!temCategoria) faltando.push("categoria");
+  if (!precoValido) faltando.push("preco");
+  if (!temConta) faltando.push("conta");
+  if (!dimensoes) faltando.push("medidas_embalagem");
+
+  // Sem categoria ou sem conta não há o que cotar no ML.
+  if (!temCategoria || !temConta) {
+    const nulo = () => ({ comissao: null, comissaoPct: null, comissaoFixa: null, motivo: "sem_dados" });
+    const motivo = dimensoes ? "sem_dados" : "medidas_embalagem";
+    return {
+      ok: true,
+      faltando,
+      tipos: { gold_special: nulo(), gold_pro: nulo() },
+      frete: {
+        gratis: opcaoFreteVazia(motivo),
+        comprador: { ...opcaoFreteVazia(motivo), bloqueio: null },
+      },
+      embalagem,
+      logistica: null,
+      limiteFreteGratis: LIMITE_FRETE_GRATIS,
+    };
+  }
+
+  const logistica = await logisticaDaConta(d, { clienteId, mlUserId });
+  const precoCot = precoValido ? precoN : PRECO_REFERENCIA;
+  const [cotEsp, cotPro] = await Promise.all([
+    cotarComissao(d, { clienteId, mlUserId, preco: precoCot, listingTypeId: "gold_special", categoryId, logistica }),
+    cotarComissao(d, { clienteId, mlUserId, preco: precoCot, listingTypeId: "gold_pro", categoryId, logistica }),
+  ]);
+  const opcao = (cot) => {
+    if (cot.motivo) return { comissao: null, comissaoPct: null, comissaoFixa: null, motivo: cot.motivo };
+    return {
+      comissao: precoValido ? cot.valor : null,
+      comissaoPct: cot.percentual ?? null,
+      comissaoFixa: precoValido ? (cot.fixa ?? 0) : null,
+      motivo: null,
+    };
+  };
+  const tipos = { gold_special: opcao(cotEsp), gold_pro: opcao(cotPro) };
+
+  let gratis;
+  let comprador;
+  if (!dimensoes || !precoValido) {
+    const motivo = !dimensoes ? "medidas_embalagem" : "preco";
+    gratis = opcaoFreteVazia(motivo);
+    comprador = { ...opcaoFreteVazia(motivo), bloqueio: null };
+  } else {
+    const bloqueio = precoN >= LIMITE_FRETE_GRATIS ? BLOQUEIO_FRETE_COMPRADOR : null;
+    const base = { clienteId, mlUserId, preco: precoN, listingTypeId: tipoFrete, dimensoes, logistica, condicao };
+    const [cotGratis, cotComprador] = await Promise.all([
+      cotarFrete(d, { ...base, freteGratis: true }),
+      bloqueio ? Promise.resolve(null) : cotarFrete(d, { ...base, freteGratis: false }),
+    ]);
+    gratis = opcaoFreteDe(cotGratis);
+    comprador = bloqueio
+      ? { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: null, bloqueio }
+      : { ...opcaoFreteDe(cotComprador), bloqueio: null };
+  }
+
+  return {
+    ok: true,
+    faltando,
+    tipos,
+    frete: { gratis, comprador },
+    embalagem,
+    logistica,
+    limiteFreteGratis: LIMITE_FRETE_GRATIS,
+  };
 }
 
 // ─── Promoções ──────────────────────────────────────────────────────────────
@@ -378,6 +510,7 @@ module.exports = {
   custosPadrao,
   dimensoesDaEmbalagem,
   cotarMargem,
+  cotarOpcoesVenda,
   promocoesDaConta,
   precoPromocaoDoItem,
   aplicarPromocaoNosItens,

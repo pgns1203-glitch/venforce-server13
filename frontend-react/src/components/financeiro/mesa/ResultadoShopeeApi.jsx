@@ -577,6 +577,14 @@ function RegrasDeCobranca({ regras, projetado }) {
   );
 }
 
+// Texto da pendência como a mesa mostra. A mensagem gravada vem do motor e
+// faz parte da impressão das versões salvas (não muda no servidor): aqui só a
+// leitura — "sem custo na base" é, na verdade, sem custo NESTE fechamento.
+export function textoPendenciaShopee(p) {
+  const m = String(p?.mensagem || "");
+  return p?.codigo === "CUSTO_AUSENTE" ? m.replace("sem custo na base", "sem custo neste fechamento") : m;
+}
+
 export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null, outraVisao = null, abaDetalhe = null, onAbaDetalhe = null, simulacao = null, acoesPainel = null }) {
   const s = processamento?.summary || {};
   const x = s.shopee || {};
@@ -618,7 +626,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
               {naoRepresentativa
                 ? "O LC e a MC abaixo cobrem apenas as vendas com custo cadastrado e não representam a operação do mês. Corrija os custos na base e recalcule. "
                 : ""}
-              {bloqueantes.length > 0 ? `${bloqueantes.length} pendência(s) bloqueante(s): ${bloqueantes[0].mensagem}` : ""}
+              {bloqueantes.length > 0 ? `${bloqueantes.length} pendência(s) bloqueante(s): ${textoPendenciaShopee(bloqueantes[0])}` : ""}
             </p>
           </div>
         </div>
@@ -746,7 +754,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
                       {itens.slice(0, 20).map((p, i) => (
                         <li key={`${p.codigo}-${p.pedido || i}`} className="vf-field__hint">
                           {p.severidade === "bloqueante" && <strong>Bloqueante: </strong>}
-                          {p.mensagem}
+                          {textoPendenciaShopee(p)}
                         </li>
                       ))}
                       {itens.length > 20 && <li className="vf-field__hint">E mais {itens.length - 20} — veja a aba 12 do Excel.</li>}

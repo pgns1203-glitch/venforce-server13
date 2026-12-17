@@ -17,6 +17,13 @@
   var STORAGE_KEY = "vf-token";
   var SALVAR_APOS_MS = 1200;
   var TITULO_MAX = 60;
+  var EMBALAGEM = ["SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WEIGHT"];
+  var CAMPOS_EMBALAGEM = [
+    { elId: "cam-embalagem-comprimento", attrId: "SELLER_PACKAGE_LENGTH", unidade: "cm" },
+    { elId: "cam-embalagem-largura", attrId: "SELLER_PACKAGE_WIDTH", unidade: "cm" },
+    { elId: "cam-embalagem-altura", attrId: "SELLER_PACKAGE_HEIGHT", unidade: "cm" },
+    { elId: "cam-embalagem-peso", attrId: "SELLER_PACKAGE_WEIGHT", unidade: "kg" },
+  ];
 
   function getToken() {
     var t = localStorage.getItem(STORAGE_KEY);
@@ -46,12 +53,17 @@
     attrsCarregados: false,
     saleTermsCarregados: false,
     imagesForm: null,
+    varFotos: {},
     variations: [],
     atributosCategoria: [], // atributos da categoria (os de variação vêm daqui)
     varEixos: [], // ids dos atributos que mudam entre as variações
     margem: null, // última resposta de /criacao/margem
     margemSeq: 0,
     margemTimer: null,
+    opcoesVenda: null, // última resposta de /criacao/opcoes-venda
+    opcoesSeq: 0,
+    opcoesTimer: null,
+    opcoesCarregando: false,
     promocoes: null, // promoções da conta (carregadas ao ligar a promoção)
     custosPadrao: null,
     wholesaleRanges: [],
@@ -202,6 +214,40 @@
 
   function qsClienteConta() {
     return CAM.contaMlId ? "&clienteContaId=" + encodeURIComponent(CAM.contaMlId) : "";
+  }
+
+  function uploadFoto(file) {
+    if (!CAM.rascunho || !CAM.rascunho.id) {
+      return Promise.reject(new Error("Não foi possível enviar a foto."));
+    }
+    var token = getToken();
+    var url = API_BASE + "/anuncios-meli/criacao/rascunhos/" + encodeURIComponent(CAM.rascunho.id) +
+      "/fotos?" + qsCliente() + qsClienteConta();
+    var fd = new FormData();
+    fd.append("file", file);
+    return fetch(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+      body: fd,
+    }).then(
+      function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (res.ok && data && data.ok && data.picture) return data.picture;
+          throw new Error((data && data.motivo) || "Não foi possível enviar a foto.");
+        });
+      },
+      function () {
+        throw new Error("Não foi possível enviar a foto.");
+      }
+    );
+  }
+
+  function fotosEnviando() {
+    if (CAM.imagesForm && typeof CAM.imagesForm.isBusy === "function" && CAM.imagesForm.isBusy()) return true;
+    var insts = CAM.varFotos || {};
+    return Object.keys(insts).some(function (k) {
+      return !!(insts[k] && typeof insts[k].isBusy === "function" && insts[k].isBusy());
+    });
   }
 
   function modeloUP() {
@@ -531,6 +577,7 @@
     }
     if (el("cam-promo-enabled").checked) carregarPromocoes();
     calcularMargem();
+    agendarOpcoesVenda();
     carregarPendencias();
     // Padrões que a tela aplica (tipo de anúncio, condição, obrigatórios da
     // categoria) entram no rascunho já, para as pendências baterem com a tela.
@@ -730,11 +777,147 @@
         await Promise.all([carregarAtributos(CAM.categoryId, d.attributes), carregarSaleTerms(CAM.categoryId, d.sale_terms)]);
       } else {
         CAM.attrsForm = window.DynamicAttributesForm.mount(el("cam-attrs"), { atributos: [] });
+        el("cam-embalagem-box").hidden = true;
+        limparEmbalagem();
         el("cam-sale-terms").innerHTML = emptyState("Escolha a categoria para ver as opções de garantia.");
       }
     } finally {
       CAM.carregandoForm = false;
     }
+  }
+
+  function pctComissao(v) {
+    var n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    return n.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "%";
+  }
+
+  function textoComissaoTipo(tipo) {
+    if (!CAM.categoryId) return "Escolha a categoria";
+    if (CAM.opcoesCarregando) return "Calculando…";
+    if (!CAM.opcoesVenda || CAM.opcoesVenda.erro) return "Comissão indisponível";
+    var t = (CAM.opcoesVenda.tipos || {})[tipo];
+    if (!t || t.motivo != null || (t.comissaoPct == null && t.comissao == null)) return "Comissão indisponível";
+    var txt = "Comissão " + (t.comissaoPct != null ? pctComissao(t.comissaoPct) : formatValor(t.comissao));
+    if (t.comissaoPct != null && t.comissao != null) {
+      txt += " · " + formatValor(t.comissao);
+      if (Number(t.comissaoFixa) > 0) txt += " + tarifa fixa " + formatValor(t.comissaoFixa);
+    }
+    return txt;
+  }
+
+  function textoMotivoFrete(motivo) {
+    if (motivo === "medidas_embalagem") return "Informe as medidas da embalagem.";
+    if (motivo === "preco") return "Informe o preço.";
+    return "Sem cotação do Mercado Livre";
+  }
+
+  function htmlFreteOpcao(o) {
+    if (!o) return "Sem cotação do Mercado Livre";
+    if (o.frete == null) return escapeHtml(textoMotivoFrete(o.motivo));
+    var html = "Você paga";
+    if (o.freteSemDesconto != null) {
+      html += ' <s title="Sem o desconto do Mercado Livre">' + escapeHtml(formatValor(o.freteSemDesconto)) + "</s>";
+    }
+    html += " <strong>" + escapeHtml(formatValor(o.frete)) + "</strong> por envio";
+    return html;
+  }
+
+  function renderOpcoesVenda() {
+    document.querySelectorAll("[data-lt-valor]").forEach(function (span) {
+      span.textContent = textoComissaoTipo(span.getAttribute("data-lt-valor"));
+    });
+    var frete = CAM.opcoesVenda && CAM.opcoesVenda.frete ? CAM.opcoesVenda.frete : null;
+    var carregando = CAM.opcoesCarregando;
+    var selo = el("cam-frete-selo");
+    var pctSelo = null;
+    if (CAM.categoryId && !carregando && frete) {
+      var opcoes = [frete.gratis, frete.comprador];
+      var comDesconto = opcoes.find(function (o) { return o && o.descontoFretePct != null; });
+      if (comDesconto && Number.isFinite(Number(comDesconto.descontoFretePct))) pctSelo = Number(comDesconto.descontoFretePct);
+    }
+    if (selo) {
+      if (pctSelo != null) {
+        selo.hidden = false;
+        selo.textContent = "O Mercado Livre cobre " + pctSelo.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + "% do frete";
+      } else {
+        selo.hidden = true;
+        selo.textContent = "";
+      }
+    }
+    ["gratis", "comprador"].forEach(function (chave) {
+      var span = document.querySelector('.cam-frete-valor[data-frete="' + chave + '"]');
+      if (!span) return;
+      if (!CAM.categoryId) {
+        span.textContent = "Escolha a categoria";
+        return;
+      }
+      if (carregando) {
+        span.textContent = "Calculando…";
+        return;
+      }
+      span.innerHTML = htmlFreteOpcao(frete ? frete[chave] : null);
+    });
+    var comp = el("cam-frete-comprador");
+    var cardComp = comp ? comp.closest(".cam-tipo-card") : null;
+    var compOpcao = frete ? frete.comprador : null;
+    var bloqueio = CAM.categoryId && !carregando && compOpcao && compOpcao.bloqueio ? String(compOpcao.bloqueio) : "";
+    var smallComp = document.querySelector('[data-frete-bloqueio="comprador"]');
+    var smallGratis = document.querySelector('[data-frete-bloqueio="gratis"]');
+    if (comp) comp.disabled = !!bloqueio || somenteLeitura();
+    if (cardComp) cardComp.classList.toggle("is-disabled", !!bloqueio);
+    if (smallComp) {
+      smallComp.hidden = !bloqueio;
+      smallComp.textContent = bloqueio;
+    }
+    if (smallGratis) {
+      smallGratis.hidden = true;
+      smallGratis.textContent = "";
+    }
+    if (bloqueio && comp && comp.checked && !somenteLeitura()) {
+      var gratis = el("cam-frete-gratis");
+      if (gratis) {
+        gratis.checked = true;
+        gratis.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+  }
+
+  function agendarOpcoesVenda() {
+    clearTimeout(CAM.opcoesTimer);
+    CAM.opcoesTimer = setTimeout(carregarOpcoesVenda, 600);
+  }
+
+  async function carregarOpcoesVenda() {
+    if (!CAM.rascunho) return;
+    var d = coletarDados();
+    var seq = ++CAM.opcoesSeq;
+    if (!CAM.conta || !CAM.conta.tokenValido) {
+      CAM.opcoesVenda = { faltando: ["conta"], tipos: {}, frete: null };
+      CAM.opcoesCarregando = false;
+      renderOpcoesVenda();
+      return;
+    }
+    CAM.opcoesCarregando = true;
+    renderOpcoesVenda();
+    var resp = await api("/anuncios-meli/criacao/opcoes-venda", {
+      method: "POST",
+      body: {
+        clienteSlug: CAM.clienteSlug,
+        clienteContaId: CAM.contaMlId || undefined,
+        category_id: d.category_id,
+        condition: d.condition,
+        attributes: d.attributes || [],
+        preco: d.price != null ? d.price : null,
+        listing_type_id: tipoAnuncioEscolhido() || undefined,
+      },
+    });
+    if (seq !== CAM.opcoesSeq) return;
+    CAM.opcoesCarregando = false;
+    CAM.opcoesVenda = resp.ok && resp.data && resp.data.ok
+      ? resp.data
+      : { erro: (resp.data && resp.data.motivo) || "Não foi possível calcular a comissão e o frete agora.", faltando: [], tipos: {}, frete: null };
+    renderOpcoesVenda();
   }
 
   async function carregarListingTypes(atual) {
@@ -759,8 +942,10 @@
         '<input type="radio" name="cam-listing-type" id="' + id + '" value="' + escapeHtml(t.id) + '"' + (t.id === escolhido ? " checked" : "") + ">" +
         '<span class="cam-tipo-text"><strong>' + escapeHtml(t.name || t.id) + "</strong>" +
         (desc[t.id] ? "<span>" + escapeHtml(desc[t.id]) + "</span>" : '<span class="vf-mono">' + escapeHtml(t.id) + "</span>") +
+        '<span class="cam-tipo-valor" data-lt-valor="' + escapeHtml(t.id) + '">' + escapeHtml(textoComissaoTipo(t.id)) + "</span>" +
         "</span></label>";
     }).join("");
+    renderOpcoesVenda();
   }
 
   function tipoAnuncioEscolhido() {
@@ -820,7 +1005,126 @@
       var termosAnteriores = coletarSaleTerms();
       await Promise.all([carregarAtributos(categoryId, anteriores), carregarSaleTerms(categoryId, termosAnteriores)]);
     }
+    agendarOpcoesVenda();
     agendarSalvar();
+  }
+
+  function normalizarUnidade(v) {
+    return String(v == null ? "" : v).toLowerCase().replace(/[^a-z]/g, "");
+  }
+
+  function lerMedidaAtributo(attr, unidadePadrao) {
+    if (!attr) return null;
+    var num = null;
+    var unit = "";
+    if (attr.value_struct && attr.value_struct.number != null) {
+      num = Number(attr.value_struct.number);
+      unit = normalizarUnidade(attr.value_struct.unit);
+    }
+    if (num == null || !Number.isFinite(num)) {
+      var m = texto(attr.value_name).match(/^\s*(-?\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)/);
+      if (!m) return null;
+      num = Number(m[1].replace(",", "."));
+      unit = normalizarUnidade(m[2]);
+    }
+    if (!Number.isFinite(num)) return null;
+    if (!unit) unit = normalizarUnidade(unidadePadrao);
+    return { number: num, unit: unit };
+  }
+
+  function medidaEmCm(attr) {
+    var medida = lerMedidaAtributo(attr, "cm");
+    if (!medida) return null;
+    var n = medida.number;
+    if (medida.unit === "mm") n = n / 10;
+    else if (medida.unit === "m") n = n * 100;
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function medidaEmG(attr) {
+    var medida = lerMedidaAtributo(attr, "g");
+    if (!medida) return null;
+    var n = medida.number;
+    if (medida.unit === "kg") n = n * 1000;
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function numeroLimpo(n, casas) {
+    if (n == null || !Number.isFinite(n)) return "";
+    return String(Number(Number(n).toFixed(casas == null ? 3 : casas)));
+  }
+
+  function atualizarAvisoEmbalagem() {
+    var aviso = el("cam-embalagem-aviso");
+    if (!aviso) return;
+    var vals = {};
+    var completo = CAMPOS_EMBALAGEM.every(function (campo) {
+      var input = el(campo.elId);
+      var raw = input ? texto(input.value).replace(",", ".") : "";
+      vals[campo.attrId] = raw;
+      var n = Number(raw);
+      return raw !== "" && Number.isFinite(n) && n > 0;
+    });
+    if (!completo) {
+      aviso.textContent = "Informe as medidas da embalagem para o Mercado Livre cobrar o frete certo.";
+      return;
+    }
+    var c = Number(vals.SELLER_PACKAGE_LENGTH);
+    var l = Number(vals.SELLER_PACKAGE_WIDTH);
+    var a = Number(vals.SELLER_PACKAGE_HEIGHT);
+    var kg = Number(vals.SELLER_PACKAGE_WEIGHT);
+    var dim = function (n) { return n.toLocaleString("pt-BR", { maximumFractionDigits: 2 }); };
+    var peso = kg.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+    aviso.textContent = "Custo calculado para um pacote de " + dim(c) + "x" + dim(l) + "x" + dim(a) +
+      " cm e até " + peso + " kg. Medida errada é frete errado em cada venda.";
+  }
+
+  function limparEmbalagem() {
+    CAMPOS_EMBALAGEM.forEach(function (campo) {
+      var input = el(campo.elId);
+      if (input) input.value = "";
+    });
+    atualizarAvisoEmbalagem();
+  }
+
+  function preencherEmbalagem(valores) {
+    var porId = {};
+    (Array.isArray(valores) ? valores : []).forEach(function (a) {
+      if (a && a.id) porId[String(a.id).trim().toUpperCase()] = a;
+    });
+    CAMPOS_EMBALAGEM.forEach(function (campo) {
+      var input = el(campo.elId);
+      if (!input) return;
+      var attr = porId[campo.attrId];
+      if (campo.attrId === "SELLER_PACKAGE_WEIGHT") {
+        var g = medidaEmG(attr);
+        input.value = g != null ? numeroLimpo(g / 1000, 3) : "";
+      } else {
+        var cm = medidaEmCm(attr);
+        input.value = cm != null ? numeroLimpo(cm, 2) : "";
+      }
+    });
+    atualizarAvisoEmbalagem();
+  }
+
+  function coletarEmbalagemAtributos() {
+    var out = [];
+    CAMPOS_EMBALAGEM.forEach(function (campo) {
+      var input = el(campo.elId);
+      if (!input) return;
+      var raw = texto(input.value).replace(",", ".");
+      var n = Number(raw);
+      if (raw === "" || !Number.isFinite(n) || n <= 0) return;
+      if (campo.attrId === "SELLER_PACKAGE_WEIGHT") {
+        var g = Math.round(n * 1000);
+        if (g < 1) return;
+        out.push({ id: campo.attrId, value_name: g + " g", value_struct: { number: g, unit: "g" } });
+      } else {
+        var cm = Math.round(n * 100) / 100;
+        out.push({ id: campo.attrId, value_name: numeroLimpo(cm, 2) + " cm", value_struct: { number: cm, unit: "cm" } });
+      }
+    });
+    return out;
   }
 
   async function carregarAtributos(categoryId, valores) {
@@ -834,23 +1138,121 @@
       CAM.attrsForm = null;
       return;
     }
+    var atributos = resp.data.atributos || [];
     CAM.attrsForm = window.DynamicAttributesForm.mount(box, {
-      atributos: resp.data.atributos || [],
+      atributos: atributos,
       valoresIniciais: valoresIniciaisAtributos(valores),
+      excluirIds: EMBALAGEM,
     });
     CAM.attrsCarregados = true;
-    CAM.atributosCategoria = resp.data.atributos || [];
+    CAM.atributosCategoria = atributos;
+    var temEmbalagem = atributos.some(function (a) {
+      return a && EMBALAGEM.indexOf(String(a.id || "").trim().toUpperCase()) >= 0;
+    });
+    el("cam-embalagem-box").hidden = !temEmbalagem;
+    preencherEmbalagem(valores);
     if (!CAM.varEixos.length && CAM.variations.length) CAM.varEixos = eixosPadrao();
     renderVariations();
     if (somenteLeitura()) aplicarSomenteLeitura();
   }
 
   function coletarAtributos() {
-    if (CAM.attrsForm && CAM.attrsCarregados) return CAM.attrsForm.collect();
-    return Array.isArray(CAM.dados.attributes) ? CAM.dados.attributes : [];
+    var embalagem = coletarEmbalagemAtributos();
+    if (CAM.attrsForm && CAM.attrsCarregados) {
+      var ficha = CAM.attrsForm.collect().filter(function (a) {
+        return !(a && EMBALAGEM.indexOf(String(a.id || "").trim().toUpperCase()) >= 0);
+      });
+      return ficha.concat(embalagem);
+    }
+    var base = Array.isArray(CAM.dados.attributes) ? CAM.dados.attributes.slice() : [];
+    if (!embalagem.length) return base;
+    var substituidos = {};
+    embalagem.forEach(function (a) { substituidos[String(a.id).trim().toUpperCase()] = true; });
+    return base.filter(function (a) {
+      return !(a && substituidos[String(a.id || "").trim().toUpperCase()]);
+    }).concat(embalagem);
   }
 
   // ─── Garantia e condições (sale_terms) ─────────────────────────────────────
+  var IDS_GARANTIA = { WARRANTY_TYPE: true, WARRANTY_TIME: true };
+
+  function acharSaleTerm(terms, id) {
+    var alvo = String(id).toUpperCase();
+    return (terms || []).find(function (t) {
+      return t && shouldRenderSaleTerm(t) && String(t.id || "").trim().toUpperCase() === alvo;
+    }) || null;
+  }
+
+  function campoTipoGarantia(term) {
+    var label = escapeHtml(term && term.name ? term.name : "Tipo de garantia") +
+      (term && term.required ? ' <span class="vf-field__required">*</span>' : "");
+    var control;
+    if (term && Array.isArray(term.values) && term.values.length) {
+      control = '<select class="vf-select cam-st-input cam-st-tipo" data-st-id="WARRANTY_TYPE" id="cam-st-WARRANTY_TYPE"><option value="">Selecione...</option>' +
+        term.values.map(function (v) {
+          return '<option value="' + escapeHtml(v.id) + '" data-name="' + escapeHtml(v.name) + '">' + escapeHtml(v.name) + "</option>";
+        }).join("") + "</select>";
+    } else {
+      control = '<select id="cam-st-WARRANTY_TYPE" class="vf-select cam-st-input cam-st-tipo" data-st-id="WARRANTY_TYPE">' +
+        '<option value="">Não informar</option><option value="name:Garantia do vendedor">Garantia do vendedor</option>' +
+        '<option value="name:Garantia de fábrica">Garantia de fábrica</option><option value="name:Sem garantia">Sem garantia</option></select>';
+    }
+    return '<div class="vf-field"><label class="vf-field__label" for="cam-st-WARRANTY_TYPE">' + label + "</label>" + control + "</div>";
+  }
+
+  function campoTempoGarantia(term) {
+    var label = escapeHtml(term && term.name ? term.name : "Tempo de garantia") +
+      (term && term.required ? ' <span class="vf-field__required">*</span>' : "");
+    return '<div class="vf-field cam-st-tempo-field"><label class="vf-field__label" for="cam-st-WARRANTY_TIME">' + label + "</label>" +
+      '<div class="cam-st-tempo">' +
+      '<input type="number" min="1" step="1" class="vf-input cam-st-tempo-num" id="cam-st-WARRANTY_TIME" data-st-id="WARRANTY_TIME" placeholder="Ex.: 90">' +
+      '<select class="vf-select cam-st-tempo-unid" id="cam-st-WARRANTY_TIME-unid" aria-label="Unidade do tempo de garantia">' +
+      '<option value="dias">dias</option><option value="meses">meses</option><option value="anos">anos</option>' +
+      "</select></div></div>";
+  }
+
+  function syncGarantiaTempo() {
+    var sel = el("cam-st-WARRANTY_TYPE");
+    var num = el("cam-st-WARRANTY_TIME");
+    var unid = document.querySelector(".cam-st-tempo-unid");
+    if (!num) return;
+    var campo = num.closest(".vf-field") || num.parentNode;
+    var opt = sel && sel.options[sel.selectedIndex];
+    var nome = opt ? (opt.getAttribute("data-name") || opt.textContent || "") : "";
+    var semGarantia = normalizeSaleTermName(nome) === "sem garantia";
+    if (campo) {
+      if (semGarantia) campo.setAttribute("hidden", "");
+      else campo.removeAttribute("hidden");
+    }
+    if (semGarantia) {
+      num.value = "";
+      if (unid) unid.value = "dias";
+    }
+  }
+
+  function ajustarDoTempo(valor) {
+    var raw = texto(valor);
+    var num = el("cam-st-WARRANTY_TIME");
+    var unid = document.querySelector(".cam-st-tempo-unid");
+    if (!num) return;
+    if (!raw) {
+      num.value = "";
+      if (unid) unid.value = "dias";
+      return;
+    }
+    var m = raw.match(/^\s*(\d+)\s*(.*)$/);
+    if (!m) {
+      num.value = "";
+      return;
+    }
+    num.value = m[1];
+    if (!unid) return;
+    var u = normalizeSaleTermName(m[2] || "");
+    if (u.indexOf("mes") === 0) unid.value = "meses";
+    else if (u.indexOf("ano") === 0) unid.value = "anos";
+    else unid.value = "dias";
+  }
+
   async function carregarSaleTerms(categoryId, valores) {
     var box = el("cam-sale-terms");
     box.innerHTML = emptyState("Carregando opções de garantia...", true);
@@ -858,46 +1260,22 @@
     var resp = await api("/anuncios-meli/criacao/categorias/" + encodeURIComponent(categoryId) + "/sale-terms?" + qsCliente() + qsClienteConta());
     if (categoryId !== CAM.categoryId) return;
     var terms = resp.ok && resp.data && resp.data.ok ? resp.data.saleTerms || [] : [];
-    var visiveis = terms.filter(shouldRenderSaleTerm);
-    box.innerHTML = visiveis.length ? renderSaleTerms(visiveis) : renderSaleTermsFallback();
+    box.innerHTML = '<div class="cam-sale-grid">' +
+      campoTipoGarantia(acharSaleTerm(terms, "WARRANTY_TYPE")) +
+      campoTempoGarantia(acharSaleTerm(terms, "WARRANTY_TIME")) +
+      "</div>";
     aplicarValoresSaleTerms(valores);
     CAM.saleTermsCarregados = true;
     if (somenteLeitura()) aplicarSomenteLeitura();
   }
 
-  function renderSaleTerms(terms) {
-    return '<div class="cam-sale-grid">' + terms.map(function (t) {
-      var id = "cam-st-" + escapeHtml(t.id);
-      var label = escapeHtml(t.name || t.id) + (t.required ? ' <span class="vf-field__required">*</span>' : "");
-      var control;
-      if (Array.isArray(t.values) && t.values.length) {
-        control = '<select class="vf-select cam-st-input" data-st-id="' + escapeHtml(t.id) + '" id="' + id + '"><option value="">Selecione...</option>' +
-          t.values.map(function (v) {
-            return '<option value="' + escapeHtml(v.id) + '" data-name="' + escapeHtml(v.name) + '">' + escapeHtml(v.name) + "</option>";
-          }).join("") + "</select>";
-      } else {
-        control = '<input type="text" class="vf-input cam-st-input" data-st-id="' + escapeHtml(t.id) + '" id="' + id + '" placeholder="' + escapeHtml(t.name || "") + '">';
-      }
-      return '<div class="vf-field"><label class="vf-field__label" for="' + id + '">' + label + "</label>" + control + "</div>";
-    }).join("") + "</div>";
-  }
-
-  function renderSaleTermsFallback() {
-    return '<div class="cam-sale-grid">' +
-      '<div class="vf-field"><label class="vf-field__label" for="cam-st-WARRANTY_TYPE">Tipo de garantia</label>' +
-      '<select id="cam-st-WARRANTY_TYPE" class="vf-select cam-st-input" data-st-id="WARRANTY_TYPE">' +
-      '<option value="">Não informar</option><option value="name:Garantia do vendedor">Garantia do vendedor</option>' +
-      '<option value="name:Garantia de fábrica">Garantia de fábrica</option><option value="name:Sem garantia">Sem garantia</option></select></div>' +
-      '<div class="vf-field"><label class="vf-field__label" for="cam-st-WARRANTY_TIME">Tempo de garantia</label>' +
-      '<input type="text" id="cam-st-WARRANTY_TIME" class="vf-input cam-st-input" data-st-id="WARRANTY_TIME" placeholder="Ex.: 90 dias"></div></div>';
-  }
-
   function aplicarValoresSaleTerms(valores) {
     (Array.isArray(valores) ? valores : []).forEach(function (t) {
       if (!t || !t.id) return;
-      var input = el("cam-sale-terms").querySelector('[data-st-id="' + String(t.id).replace(/"/g, "") + '"]');
-      if (!input) return;
-      if (input.tagName === "SELECT") {
+      var id = String(t.id).trim().toUpperCase();
+      if (id === "WARRANTY_TYPE") {
+        var input = el("cam-st-WARRANTY_TYPE");
+        if (!input) return;
         var opts = Array.prototype.slice.call(input.options);
         var porId = t.value_id != null && opts.find(function (o) { return o.value === String(t.value_id); });
         var porNome = !porId && t.value_name && opts.find(function (o) {
@@ -905,30 +1283,42 @@
         });
         var escolhida = porId || porNome;
         if (escolhida) input.value = escolhida.value;
-        return;
+      } else if (id === "WARRANTY_TIME") {
+        ajustarDoTempo(t.value_name);
       }
-      input.value = t.value_name || "";
     });
+    syncGarantiaTempo();
   }
 
   function coletarSaleTerms() {
-    if (!CAM.saleTermsCarregados) return Array.isArray(CAM.dados.sale_terms) ? CAM.dados.sale_terms : [];
+    if (!CAM.saleTermsCarregados) {
+      return (Array.isArray(CAM.dados.sale_terms) ? CAM.dados.sale_terms : []).filter(function (t) {
+        return t && t.id && IDS_GARANTIA[String(t.id).trim().toUpperCase()];
+      });
+    }
     var out = [];
-    el("cam-sale-terms").querySelectorAll(".cam-st-input").forEach(function (input) {
-      var id = input.getAttribute("data-st-id");
-      var raw = texto(input.value);
-      if (!id || !raw) return;
-      if (input.tagName === "SELECT") {
-        if (raw.indexOf("name:") === 0) {
-          out.push({ id: id, value_name: raw.slice(5) });
-        } else {
-          var opt = input.options[input.selectedIndex];
-          out.push({ id: id, value_id: raw, value_name: opt ? opt.getAttribute("data-name") || opt.textContent : undefined });
-        }
-        return;
+    var sel = el("cam-st-WARRANTY_TYPE");
+    var raw = sel ? texto(sel.value) : "";
+    if (raw) {
+      if (raw.indexOf("name:") === 0) {
+        out.push({ id: "WARRANTY_TYPE", value_name: raw.slice(5) });
+      } else {
+        var opt = sel.options[sel.selectedIndex];
+        out.push({ id: "WARRANTY_TYPE", value_id: raw, value_name: opt ? opt.getAttribute("data-name") || opt.textContent : undefined });
       }
-      out.push({ id: id, value_name: raw });
-    });
+    }
+    var num = el("cam-st-WARRANTY_TIME");
+    var n = num ? texto(num.value) : "";
+    var campo = num && (num.closest(".vf-field") || num.parentNode);
+    var escondido = !!(campo && campo.hasAttribute && campo.hasAttribute("hidden"));
+    var qtd = Math.floor(Number(n));
+    if (n && Number.isFinite(qtd) && qtd >= 1 && !escondido) {
+      var unid = document.querySelector(".cam-st-tempo-unid");
+      var un = unid ? texto(unid.value) : "dias";
+      var plural = un === "meses" ? "meses" : un === "anos" ? "anos" : "dias";
+      var rotulo = qtd === 1 ? (plural === "meses" ? "mês" : plural === "anos" ? "ano" : "dia") : plural;
+      out.push({ id: "WARRANTY_TIME", value_name: qtd + " " + rotulo });
+    }
     return out;
   }
 
@@ -976,19 +1366,47 @@
     return texto(v).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   }
 
-  function comboDeTexto(attrId, valor) {
+  function comboDeTexto(attrId, valor, nomeProprio) {
     var nome = texto(valor);
     if (!nome) return null;
+    var proprio = texto(nomeProprio);
     var attr = atributoPorId(attrId);
     var achado = attr && (attr.values || []).find(function (v) { return normNome(v.name) === normNome(nome); });
-    var out = { id: attrId, name: attr ? attr.name : attrId, value_name: achado ? achado.name : nome };
+    var out = { id: attrId, name: attr ? attr.name : attrId };
+    var base = achado ? achado.name : nome;
     if (achado && achado.id != null) out.value_id = String(achado.id);
+    if (proprio && normNome(proprio) !== normNome(base)) {
+      out.value_name = proprio;
+      out.value_base_name = base;
+    } else {
+      out.value_name = base;
+    }
     return out;
   }
 
   function valorDoEixo(v, attrId) {
     var c = (v.attribute_combinations || []).find(function (x) { return x && x.id === attrId; });
-    return c ? texto(c.value_name) || texto(c.value_id) : "";
+    if (!c) return "";
+    return texto(c.value_base_name) || texto(c.value_name) || texto(c.value_id);
+  }
+
+  function nomeDoEixo(v, attrId) {
+    var c = (v.attribute_combinations || []).find(function (x) { return x && x.id === attrId; });
+    return c && texto(c.value_base_name) ? texto(c.value_name) : "";
+  }
+
+  function atualizarResumoVariacao(idx) {
+    var card = el("cam-variations").querySelector('.cam-var-card[data-idx="' + idx + '"]');
+    if (!card) return;
+    var resumoEl = card.querySelector(".cam-var-resumo");
+    if (!resumoEl) return;
+    var combos = CAM.varEixos.map(function (id) {
+      var chave = id.replace(/"/g, "");
+      var input = card.querySelector('.cam-var-attr[data-attr="' + chave + '"]');
+      var nomeInput = card.querySelector('.cam-var-nome[data-attr="' + chave + '"]');
+      return comboDeTexto(id, input ? input.value : "", nomeInput ? nomeInput.value : "");
+    }).filter(Boolean);
+    resumoEl.textContent = descreverCombinacao(combos);
   }
 
   function publicadasDaFamilia() {
@@ -996,7 +1414,40 @@
     return r.status === "rascunho" && Array.isArray(r.itens) ? r.itens.filter(function (i) { return i && i.item_id; }) : [];
   }
 
+  function destruirVarFotos() {
+    var insts = CAM.varFotos || {};
+    Object.keys(insts).forEach(function (k) {
+      var inst = insts[k];
+      try {
+        if (inst && typeof inst.destroy === "function") inst.destroy();
+      } catch (e) { /* componente já removido */ }
+    });
+    CAM.varFotos = {};
+  }
+
+  function montarVarFotos(box) {
+    CAM.varFotos = {};
+    CAM.variations.forEach(function (v, idx) {
+      var cont = box.querySelector('.cam-var-fotos-box[data-idx="' + idx + '"]');
+      if (!cont) return;
+      var inst = window.ProductImagesForm.mount(cont, {
+        uploadFn: uploadFoto,
+        max: 10,
+        compacto: true,
+        rotuloVazio: "Vazio = usa as fotos do anúncio.",
+        initial: Array.isArray(v.pictures) ? v.pictures : [],
+        onError: function (msg) { toast(msg, "warning"); },
+        onChange: function () {
+          if (CAM.carregandoForm) return;
+          agendarSalvar();
+        },
+      });
+      if (inst) CAM.varFotos[idx] = inst;
+    });
+  }
+
   function renderVariations() {
+    destruirVarFotos();
     var box = el("cam-variations");
     var addBtn = el("cam-var-add");
     var disponiveis = atributosDeVariacao();
@@ -1057,14 +1508,16 @@
       var campos = CAM.varEixos.map(function (id) {
         var attr = atributoPorId(id);
         var fid = "cam-var-" + idx + "-" + id;
+        var nid = "cam-var-nome-" + idx + "-" + id;
         var lista = attr && (attr.values || []).length ? ' list="cam-var-dl-' + escapeHtml(id) + '"' : "";
         return '<div class="vf-field"><label class="vf-field__label" for="' + escapeHtml(fid) + '">' + escapeHtml(attr ? attr.name : id) + ' <span class="vf-field__required">*</span></label>' +
           '<input type="text" class="vf-input cam-var-attr" id="' + escapeHtml(fid) + '" data-idx="' + idx + '" data-attr="' + escapeHtml(id) + '"' + lista +
-          ' value="' + escapeHtml(valorDoEixo(v, id)) + '" autocomplete="off"></div>';
+          ' value="' + escapeHtml(valorDoEixo(v, id)) + '" autocomplete="off"></div>' +
+          '<div class="vf-field"><label class="vf-field__label" for="' + escapeHtml(nid) + '">Nome da variação</label>' +
+          '<input type="text" class="vf-input cam-var-nome" id="' + escapeHtml(nid) + '" data-idx="' + idx + '" data-attr="' + escapeHtml(id) + '" placeholder="Ex.: Azul petróleo" value="' + escapeHtml(nomeDoEixo(v, id)) + '" autocomplete="off"></div>';
       }).join("");
-      var fotos = (v.pictures || []).map(function (p) { return p && p.source; }).filter(Boolean).join("\n");
       return '<div class="cam-var-card" data-idx="' + idx + '">' +
-        '<div class="cam-var-head"><span>Variação ' + (idx + 1) + (resumo ? ' <span class="cam-var-resumo">' + escapeHtml(resumo) + "</span>" : "") +
+        '<div class="cam-var-head"><span>Variação ' + (idx + 1) + ' <span class="cam-var-resumo">' + escapeHtml(resumo) + "</span>" +
         (pub ? ' <span class="vf-tag is-success">' + escapeHtml(pub.item_id) + "</span>" : "") +
         '</span><button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cam-var-remove" data-idx="' + idx + '"' + (pub ? " disabled title=\"Já publicada no Mercado Livre\"" : "") + ">Remover</button></div>" +
         '<div class="cam-grid-3">' + campos +
@@ -1077,11 +1530,12 @@
         (temGtin ? '<div class="vf-field"><label class="vf-field__label" for="cam-var-gtin-' + idx + '">Código de barras (EAN)</label>' +
           '<input type="text" class="vf-input vf-mono cam-var-gtin" id="cam-var-gtin-' + idx + '" data-idx="' + idx + '" inputmode="numeric" autocomplete="off" value="' + escapeHtml(v.gtin || "") + '"></div>' : "") +
         "</div>" +
-        '<div class="vf-field cam-var-fotos"><label class="vf-field__label" for="cam-var-fotos-' + idx + '">Fotos desta variação</label>' +
-        '<textarea class="vf-textarea cam-var-fotos-input" id="cam-var-fotos-' + idx + '" data-idx="' + idx + '" rows="2" placeholder="Uma URL por linha. Vazio = usa as fotos do anúncio.">' + escapeHtml(fotos) + "</textarea></div>" +
+        '<div class="vf-field cam-var-fotos"><span class="vf-field__label">Fotos desta variação</span>' +
+        '<div class="cam-var-fotos-box" data-idx="' + idx + '"></div></div>' +
         "</div>";
     }).join("");
     box.innerHTML = html;
+    montarVarFotos(box);
     if (somenteLeitura()) aplicarSomenteLeitura();
   }
 
@@ -1096,14 +1550,15 @@
         combos = CAM.varEixos.map(function (id) {
           var input = box.querySelector('.cam-var-attr[data-idx="' + idx + '"][data-attr="' + id.replace(/"/g, "") + '"]');
           if (!input) return (v.attribute_combinations || []).find(function (c) { return c && c.id === id; }) || null;
-          return comboDeTexto(id, input.value);
+          var nomeInput = box.querySelector('.cam-var-nome[data-idx="' + idx + '"][data-attr="' + id.replace(/"/g, "") + '"]');
+          return comboDeTexto(id, input.value, nomeInput ? nomeInput.value : "");
         }).filter(Boolean);
       }
       var priceEl = q("cam-var-price");
       var qtyEl = q("cam-var-qty");
       var skuEl = q("cam-var-sku");
       var gtinEl = q("cam-var-gtin");
-      var fotosEl = q("cam-var-fotos-input");
+      var fotos = CAM.varFotos && CAM.varFotos[idx] ? CAM.varFotos[idx].getPictures() : v.pictures || [];
       return {
         id: v.id || novoIdVariacao(),
         attribute_combinations: combos,
@@ -1111,9 +1566,7 @@
         available_quantity: qtyEl ? numeroOuNull(qtyEl.value) : v.available_quantity,
         seller_custom_field: skuEl ? texto(skuEl.value) : v.seller_custom_field,
         gtin: gtinEl ? texto(gtinEl.value).replace(/\s+/g, "") : v.gtin,
-        pictures: fotosEl
-          ? fotosEl.value.split(/\s*\n\s*/).map(texto).filter(function (u) { return /^https?:\/\//i.test(u); }).map(function (u) { return { source: u }; })
-          : v.pictures || [],
+        pictures: fotos,
         picture_ids: v.picture_ids,
       };
     });
@@ -1203,7 +1656,17 @@
     }
     d.pictures = CAM.imagesForm ? CAM.imagesForm.getPictures() : d.pictures || [];
     d.attributes = coletarAtributos();
-    if (CAM.attrsForm && CAM.attrsCarregados) d.requiredAttributeIds = CAM.attrsForm.getRequiredIds();
+    if (CAM.attrsForm && CAM.attrsCarregados) {
+      var req = CAM.attrsForm.getRequiredIds().slice();
+      (CAM.atributosCategoria || []).forEach(function (a) {
+        if (!a || !a.id) return;
+        var aid = String(a.id).trim().toUpperCase();
+        if (EMBALAGEM.indexOf(aid) < 0) return;
+        if (a.tags && a.tags.read_only) return;
+        if (req.indexOf(a.id) < 0) req.push(a.id);
+      });
+      d.requiredAttributeIds = req;
+    }
     d.sale_terms = coletarSaleTerms();
     d.description = el("cam-description").value || "";
     var variacoes = CAM.variations.map(variacaoParaDados);
@@ -1304,7 +1767,7 @@
     tipo_anuncio: "Escolha Clássico ou Premium.",
     custo: "Informe o custo do produto para ver o lucro.",
     imposto: "Informe o imposto (%) para ver o lucro.",
-    medidas_embalagem: "Preencha as medidas da embalagem (na Ficha técnica) para cotar o frete.",
+    medidas_embalagem: "Informe as medidas da embalagem no bloco Frete.",
   };
 
   function resultadoDoPreco(preco) {
@@ -1565,7 +2028,7 @@
     el("cam-pv-price").textContent = formatCurrency(el("cam-price").value);
     var fotos = CAM.imagesForm ? CAM.imagesForm.getPictures() : [];
     var box = el("cam-pv-img");
-    var capa = fotos.length ? fotos[0].source : "";
+    var capa = fotos.length ? (fotos[0].url || fotos[0].source || "") : "";
     var atual = box.getAttribute("data-src") || "";
     if (capa !== atual) {
       box.setAttribute("data-src", capa);
@@ -1705,9 +2168,18 @@
     var campo = btn.getAttribute("data-campo");
     var atributo = btn.getAttribute("data-atributo");
     var alvo = null;
-    if (atributo) alvo = document.getElementById("cam-attr-" + atributo);
+    if (atributo) {
+      var aid = String(atributo).trim().toUpperCase();
+      if (EMBALAGEM.indexOf(aid) >= 0) {
+        var boxEmb = el("cam-embalagem-box");
+        if (boxEmb) boxEmb.hidden = false;
+        alvo = document.querySelector('#cam-embalagem-box [data-pkg="' + aid.replace(/"/g, "") + '"]');
+      } else {
+        alvo = document.getElementById("cam-attr-" + atributo);
+      }
+    }
     if (!alvo && CAMPO_ALVO[campo]) alvo = el(CAMPO_ALVO[campo]);
-    if (!alvo && campo === "pictures") alvo = el("cam-image-url");
+    if (!alvo && campo === "pictures") alvo = document.querySelector("#cam-images .pif-drop, #cam-images .cam-drop-zone") || el("cam-images");
     if (!alvo && campo === "listing_type_id") alvo = document.querySelector('input[name="cam-listing-type"]');
     var sec = el(SECAO_ALVO[secao] || "");
     if (alvo && alvo.closest("details")) alvo.closest("details").open = true;
@@ -1724,6 +2196,10 @@
 
   async function validarNoMl() {
     if (CAM.ocupado) return;
+    if (fotosEnviando()) {
+      toast("Aguarde o envio das fotos terminar.", "warning");
+      return;
+    }
     setOcupado(true);
     var btn = el("cam-validate");
     btn.classList.add("is-loading");
@@ -1773,6 +2249,10 @@
 
   async function publicar() {
     if (CAM.ocupado || somenteLeitura()) return;
+    if (fotosEnviando()) {
+      toast("Aguarde o envio das fotos terminar.", "warning");
+      return;
+    }
     setOcupado(true);
     var btn = el("cam-publish");
     btn.classList.add("is-loading");
@@ -1989,6 +2469,10 @@
       var btn = ev.target.closest(".cam-cat-item");
       if (btn) selecionarCategoria(btn.getAttribute("data-id"), btn.getAttribute("data-name"));
     });
+    el("cam-sale-terms").addEventListener("change", function (ev) {
+      var tipo = ev.target && ev.target.closest ? ev.target.closest(".cam-st-tipo") : null;
+      if (tipo) syncGarantiaTempo();
+    });
 
     el("cam-title").addEventListener("input", function () {
       el("cam-title-count").textContent = String(el("cam-title").value.length);
@@ -2008,9 +2492,20 @@
     // (medidas da embalagem), variações ou promoção.
     form.addEventListener("input", function (ev) {
       if (ev && ev.target && (ev.target.id === "cam-category-q" || ev.target.id === "cam-image-url")) return;
-      if (!CAM.carregandoForm) agendarMargem();
+      if (!CAM.carregandoForm) {
+        agendarMargem();
+        agendarOpcoesVenda();
+      }
     });
-    form.addEventListener("change", function () { if (!CAM.carregandoForm) agendarMargem(); });
+    form.addEventListener("change", function (ev) {
+      if (ev && ev.target && ev.target.id === "cam-category-q") return;
+      if (!CAM.carregandoForm) {
+        agendarMargem();
+        agendarOpcoesVenda();
+      }
+    });
+    el("cam-embalagem-box").addEventListener("input", atualizarAvisoEmbalagem);
+    el("cam-embalagem-box").addEventListener("change", atualizarAvisoEmbalagem);
 
     el("cam-promo-enabled").addEventListener("change", function () {
       var on = el("cam-promo-enabled").checked;
@@ -2060,6 +2555,13 @@
       renderVariations();
       agendarSalvar();
       agendarMargem();
+      agendarOpcoesVenda();
+    });
+    el("cam-variations").addEventListener("input", function (ev) {
+      var alvo = ev.target && ev.target.closest ? ev.target.closest(".cam-var-attr, .cam-var-nome") : null;
+      if (!alvo) return;
+      var idx = Number(alvo.getAttribute("data-idx"));
+      if (Number.isFinite(idx)) atualizarResumoVariacao(idx);
     });
     el("cam-variations").addEventListener("change", function (ev) {
       var eixo = ev.target.closest(".cam-var-eixo-input");
@@ -2081,6 +2583,8 @@
     });
 
     CAM.imagesForm = window.ProductImagesForm.mount(el("cam-images"), {
+      uploadFn: uploadFoto,
+      max: 10,
       onError: function (msg) { toast(msg, "warning"); },
       // Adicionar/remover/ordenar foto não dispara "input" no formulário.
       onChange: function () {
@@ -2092,6 +2596,7 @@
     window.DynamicAttributesForm.mount(el("cam-attrs"), { atributos: [] });
     renderVariations();
     renderWholesaleRanges();
+    renderOpcoesVenda();
 
     // Sair com mudança não salva: salva na hora e avisa o navegador.
     window.addEventListener("beforeunload", function (ev) {

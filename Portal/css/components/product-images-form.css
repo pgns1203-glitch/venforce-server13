@@ -1,0 +1,290 @@
+/* VenForce — ProductImagesForm (fotos por upload, arrastar-e-soltar) */
+.pif {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vf-sp-3);
+  font-family: var(--vf-font-body);
+  font-size: var(--vf-fs-sm);
+  color: var(--vf-text);
+}
+
+.pif-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--vf-sp-1);
+  padding: var(--vf-sp-5) var(--vf-sp-4);
+  border: 1px dashed var(--vf-border-strong);
+  border-radius: var(--vf-radius);
+  background: var(--vf-surface-2);
+  color: var(--vf-text-secondary);
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--vf-duration) var(--vf-ease), border-color var(--vf-duration) var(--vf-ease);
+}
+
+.pif-drop:hover,
+.pif-drop:focus-visible {
+  border-color: var(--vf-primary);
+  background: var(--vf-primary-soft);
+}
+
+.pif-drop.is-over {
+  border-color: var(--vf-primary);
+  background: var(--vf-primary-soft);
+  box-shadow: var(--vf-focus-ring);
+}
+
+.pif-drop.is-disabled,
+.pif-drop.is-disabled:hover {
+  border-color: var(--vf-border);
+  background: var(--vf-disabled-bg);
+  color: var(--vf-text-disabled);
+  cursor: not-allowed;
+}
+
+.pif-drop-text {
+  font-size: var(--vf-fs-sm);
+  font-weight: var(--vf-fw-medium);
+  color: var(--vf-text);
+}
+
+.pif-drop.is-disabled .pif-drop-text {
+  color: var(--vf-text-disabled);
+}
+
+.pif-choose {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vf-primary);
+  font: inherit;
+  font-weight: var(--vf-fw-semibold);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pif-choose:hover {
+  color: var(--vf-primary-hover);
+}
+
+.pif-drop-hint {
+  font-size: var(--vf-fs-xs);
+  color: var(--vf-text-muted);
+}
+
+.pif-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vf-sp-2);
+}
+
+.pif-item {
+  display: flex;
+  align-items: center;
+  gap: var(--vf-sp-3);
+  padding: var(--vf-sp-2);
+  border: 1px solid var(--vf-border);
+  border-radius: var(--vf-radius);
+  background: var(--vf-surface-2);
+}
+
+.pif-item--error {
+  border-color: var(--vf-danger-border);
+  background: var(--vf-danger-bg);
+}
+
+.pif-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border-radius: var(--vf-radius-sm);
+  background: var(--vf-bg-2);
+}
+
+.pif-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pif-thumb img.is-broken {
+  opacity: 0.35;
+}
+
+.pif-badge {
+  position: absolute;
+  left: var(--vf-sp-1);
+  bottom: var(--vf-sp-1);
+  padding: 0 var(--vf-sp-2);
+  border-radius: var(--vf-radius-pill);
+  background: var(--vf-primary);
+  color: var(--vf-text-on-primary);
+  font-size: var(--vf-fs-2xs);
+  font-weight: var(--vf-fw-semibold);
+  line-height: var(--vf-lh-snug);
+}
+
+.pif-meta {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--vf-sp-1);
+}
+
+.pif-item-name {
+  overflow: hidden;
+  font-size: var(--vf-fs-sm);
+  font-weight: var(--vf-fw-medium);
+  color: var(--vf-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pif-item-sub,
+.pif-progress-text {
+  font-size: var(--vf-fs-xs);
+  color: var(--vf-text-muted);
+}
+
+.pif-error-msg {
+  overflow-wrap: anywhere;
+  font-size: var(--vf-fs-xs);
+  color: var(--vf-danger-strong);
+}
+
+.pif-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--vf-sp-1);
+  flex-wrap: wrap;
+}
+
+.pif-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--vf-control-h-sm);
+  padding: 0 var(--vf-sp-2);
+  border: 1px solid var(--vf-border-strong);
+  border-radius: var(--vf-radius-sm);
+  background: var(--vf-surface);
+  color: var(--vf-text);
+  font: inherit;
+  font-size: var(--vf-fs-xs);
+  font-weight: var(--vf-fw-medium);
+  cursor: pointer;
+  transition: background var(--vf-duration) var(--vf-ease), border-color var(--vf-duration) var(--vf-ease);
+}
+
+.pif-btn:hover:not(:disabled) {
+  border-color: var(--vf-border-hover);
+  background: var(--vf-surface-hover);
+}
+
+.pif-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pif-btn--icon {
+  min-width: var(--vf-control-h-sm);
+  padding: 0;
+}
+
+.pif-btn--danger {
+  border-color: var(--vf-danger-border);
+  background: var(--vf-danger-bg);
+  color: var(--vf-danger-strong);
+}
+
+.pif-btn--danger:hover:not(:disabled) {
+  border-color: var(--vf-danger);
+  background: var(--vf-danger-bg-hover);
+}
+
+.pif-progress {
+  width: 100%;
+  max-width: 220px;
+  height: var(--vf-sp-1);
+  accent-color: var(--vf-primary);
+}
+
+.pif-empty {
+  padding: var(--vf-sp-4);
+  border: 1px dashed var(--vf-border);
+  border-radius: var(--vf-radius);
+  background: var(--vf-surface-2);
+  color: var(--vf-text-muted);
+  font-size: var(--vf-fs-sm);
+  text-align: center;
+}
+
+.pif-empty p {
+  margin: 0;
+}
+
+.pif-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Modo compacto: usado dentro do card de cada variação */
+.pif--compact {
+  gap: var(--vf-sp-2);
+}
+
+.pif--compact .pif-drop {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--vf-sp-1) var(--vf-sp-2);
+  padding: var(--vf-sp-2) var(--vf-sp-3);
+  text-align: left;
+}
+
+.pif--compact .pif-drop-text {
+  font-size: var(--vf-fs-xs);
+}
+
+.pif--compact .pif-drop-hint {
+  font-size: var(--vf-fs-2xs);
+}
+
+.pif--compact .pif-item {
+  gap: var(--vf-sp-2);
+  padding: var(--vf-sp-1) var(--vf-sp-2);
+}
+
+.pif--compact .pif-thumb {
+  width: 56px;
+  height: 56px;
+}
+
+.pif--compact .pif-item-sub {
+  display: none;
+}
+
+.pif--compact .pif-item-name {
+  font-size: var(--vf-fs-xs);
+}
+
+.pif--compact .pif-empty {
+  padding: var(--vf-sp-2) var(--vf-sp-3);
+  font-size: var(--vf-fs-xs);
+  text-align: left;
+}

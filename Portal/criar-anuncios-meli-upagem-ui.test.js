@@ -21,7 +21,10 @@ const USER_DATA_DIR = path.join(os.platform() === "win32" ? "C:\\tmp" : "/tmp", 
 const FAKE = `<script>
 (function () {
   localStorage.setItem("vf-token", "tk");
-  var F = window.F = { chamadas: [], up: sessionStorage.getItem("up") === "1", lojas: JSON.parse(sessionStorage.getItem("lojas") || "null"), conflito: false, validarErros: null, seq: 2, db: {} };
+  var F = window.F = { chamadas: [], up: sessionStorage.getItem("up") === "1", lojas: JSON.parse(sessionStorage.getItem("lojas") || "null"), conflito: false, validarErros: null, seq: 2, db: {}, uploadSeq: 0, atrasoFotos: 0 };
+  if (sessionStorage.getItem("fdb") === "1") {
+    try { var dbSalvo = JSON.parse(sessionStorage.getItem("fdb-dados") || "{}"); if (dbSalvo && typeof dbSalvo === "object") F.db = dbSalvo; } catch (e) { /* ignora */ }
+  }
   F.db[1] = { id: 1, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Garrafa térmica",
     status: "rascunho", versao: 3, temErro: true, ultimoErro: { motivo: "Atributo inválido", erros: [] },
     atualizadoEm: new Date(Date.now() - 3600e3).toISOString(),
@@ -32,6 +35,10 @@ const FAKE = `<script>
     { id: "MODEL", name: "Modelo", required: true, value_type: "string" },
     { id: "COLOR", name: "Cor", value_type: "string", variationAttribute: true, values: [{ id: "52049", name: "Preto" }, { id: "52028", name: "Azul" }] },
     { id: "SIZE", name: "Tamanho", value_type: "string", variationAttribute: true },
+    { id: "SELLER_PACKAGE_HEIGHT", name: "Altura da embalagem", value_type: "number_unit", tags: { hidden: true }, allowed_units: [{ id: "cm", name: "cm" }, { id: "mm", name: "mm" }] },
+    { id: "SELLER_PACKAGE_WIDTH", name: "Largura da embalagem", value_type: "number_unit", tags: { hidden: true }, allowed_units: [{ id: "cm", name: "cm" }, { id: "mm", name: "mm" }] },
+    { id: "SELLER_PACKAGE_LENGTH", name: "Comprimento da embalagem", value_type: "number_unit", tags: { hidden: true }, allowed_units: [{ id: "cm", name: "cm" }, { id: "mm", name: "mm" }] },
+    { id: "SELLER_PACKAGE_WEIGHT", name: "Peso da embalagem", value_type: "number_unit", tags: { hidden: true }, allowed_units: [{ id: "g", name: "g" }, { id: "kg", name: "kg" }] },
   ];
   function resumo(r) { var o = Object.assign({}, r); delete o.dados; return o; }
   function pendencias(d) {
@@ -56,6 +63,71 @@ const FAKE = `<script>
     if (p === "/anuncios-meli/criacao/listing-types") return [200, { ok: true, listingTypes: [{ id: "free", name: "Grátis" }, { id: "gold_special", name: "Clássico" }, { id: "gold_pro", name: "Premium" }] }];
     if (p === "/anuncios-meli/criacao/custos-padrao") return [200, { ok: true, base: { slug: "base-loja", nome: "Base Loja" }, imposto_pct: 8.5, taxa_fixa: 2 }];
     if (p === "/anuncios-meli/criacao/promocoes") return [200, { ok: true, promocoes: [{ id: "P1", tipo: "SELLER_CAMPAIGN", nome: "Black Friday", status: "started" }] }];
+    if (p === "/anuncios-meli/criacao/opcoes-venda") {
+      var oPreco = corpo && corpo.preco != null && corpo.preco !== "" ? Number(corpo.preco) : null;
+      var oAttrs = (corpo && corpo.attributes) || [];
+      function oMedida(id, padrao) {
+        var a = oAttrs.find(function (x) { return x && String(x.id).toUpperCase() === id; });
+        if (!a) return null;
+        var n = null, u = "";
+        if (a.value_struct && a.value_struct.number != null) {
+          n = Number(a.value_struct.number);
+          u = String(a.value_struct.unit || "").toLowerCase();
+        } else if (a.value_name) {
+          var m = String(a.value_name).match(/^\\s*(\\d+(?:[.,]\\d+)?)\\s*([a-zA-Z]+)?/);
+          if (m) { n = Number(m[1].replace(",", ".")); u = String(m[2] || padrao).toLowerCase(); }
+        }
+        if (!isFinite(n)) return null;
+        if (id === "SELLER_PACKAGE_WEIGHT") return u === "kg" ? n * 1000 : n;
+        if (u === "mm") return n / 10;
+        if (u === "m") return n * 100;
+        return n;
+      }
+      var oEmb = {
+        alturaCm: oMedida("SELLER_PACKAGE_HEIGHT", "cm"),
+        larguraCm: oMedida("SELLER_PACKAGE_WIDTH", "cm"),
+        comprimentoCm: oMedida("SELLER_PACKAGE_LENGTH", "cm"),
+        pesoG: oMedida("SELLER_PACKAGE_WEIGHT", "g"),
+      };
+      var oTemMedidas = oEmb.alturaCm != null && oEmb.larguraCm != null && oEmb.comprimentoCm != null && oEmb.pesoG != null;
+      if (!corpo || !corpo.category_id) {
+        return [200, { ok: true, faltando: ["categoria"],
+          tipos: {
+            gold_special: { comissao: null, comissaoPct: null, comissaoFixa: null, motivo: "categoria" },
+            gold_pro: { comissao: null, comissaoPct: null, comissaoFixa: null, motivo: "categoria" },
+          },
+          frete: {
+            gratis: { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "categoria" },
+            comprador: { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "categoria", bloqueio: null },
+          },
+          embalagem: oTemMedidas ? oEmb : null, logistica: "drop_off", limiteFreteGratis: 79 }];
+      }
+      var oFaltando = [];
+      if (oPreco == null) oFaltando.push("preco");
+      if (!oTemMedidas) oFaltando.push("medidas_embalagem");
+      function oTipo(pct) {
+        return { comissao: oPreco != null ? Math.round(oPreco * pct / 100 * 100) / 100 : null, comissaoPct: pct, comissaoFixa: 0, motivo: null };
+      }
+      var oBloqueio = oPreco != null && oPreco >= 79 ? "O Mercado Livre exige frete grátis neste anúncio (a partir de R$ 79 é obrigatório)." : null;
+      var oGratis, oComprador;
+      if (oPreco == null) {
+        oGratis = { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "preco" };
+        oComprador = { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "preco", bloqueio: null };
+      } else if (!oTemMedidas) {
+        oGratis = { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "medidas_embalagem" };
+        oComprador = { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: "medidas_embalagem", bloqueio: oBloqueio };
+      } else if (oPreco >= 79) {
+        oGratis = { frete: 20.45, freteSemDesconto: 40.9, descontoFretePct: 50, motivo: null };
+        oComprador = { frete: null, freteSemDesconto: null, descontoFretePct: null, motivo: null, bloqueio: oBloqueio };
+      } else {
+        oGratis = { frete: 20.45, freteSemDesconto: 40.9, descontoFretePct: 50, motivo: null };
+        oComprador = { frete: 5.5, freteSemDesconto: null, descontoFretePct: null, motivo: null, bloqueio: null };
+      }
+      return [200, { ok: true, faltando: oFaltando,
+        tipos: { gold_special: oTipo(12), gold_pro: oTipo(17) },
+        frete: { gratis: oGratis, comprador: oComprador },
+        embalagem: oTemMedidas ? oEmb : null, logistica: "drop_off", limiteFreteGratis: 79 }];
+    }
     if (p === "/anuncios-meli/criacao/margem") {
       return [200, { ok: true, faltando: corpo.custo > 0 ? [] : ["custo"], resultados: (corpo.precos || []).map(function (preco) {
         var com = Math.round(preco * 0.14 * 100) / 100;
@@ -69,8 +141,11 @@ const FAKE = `<script>
     if (p === "/anuncios-meli/criacao/categorias") return [200, { ok: true, categorias: [{ category_id: "MLB2", category_name: "Fones", domain_name: "Fones" }] }];
     if (/\\/atributos$/.test(p)) return [200, { ok: true, atributos: ATRIBUTOS }];
     if (/\\/sale-terms$/.test(p)) return [200, { ok: true, saleTerms: [
-      { id: "WARRANTY_TYPE", name: "Tipo de garantia", values: [{ id: "2230280", name: "Garantia do vendedor" }, { id: "2230279", name: "Garantia de fábrica" }] },
-      { id: "WARRANTY_TIME", name: "Tempo de garantia" }] }];
+      { id: "WARRANTY_TYPE", name: "Tipo de garantia", values: [{ id: "2230280", name: "Garantia do vendedor" }, { id: "2230279", name: "Garantia de fábrica" }, { id: "2230281", name: "Sem garantia" }] },
+      { id: "WARRANTY_TIME", name: "Tempo de garantia" },
+      { id: "DESCONTO_EFETIVO", name: "Preço do desconto en efetivo" },
+      { id: "DESCONTO_TODOS", name: "Preço do desconto en todos os meios de pagamento" },
+      { id: "DESCONTO_VOLUME", name: "Com desconto por volume" }] }];
     if (p === "/anuncios-meli/criacao/rascunhos" && metodo === "GET") {
       return [200, { ok: true, rascunhos: Object.keys(F.db).map(function (k) { return F.db[k]; }).filter(function (r) { return r.status === "rascunho"; }).map(resumo) }];
     }
@@ -94,6 +169,12 @@ const FAKE = `<script>
       var r = F.db[m[1]];
       if (!r) return [404, { ok: false, codigo: "RASCUNHO_NAO_ENCONTRADO", motivo: "Rascunho não encontrado." }];
       var acao = m[2];
+      if (acao === "fotos" && metodo === "POST") {
+        if (!qs.get("clienteSlug")) return [400, { ok: false, codigo: "SEM_CLIENTE", motivo: "clienteSlug obrigatório" }];
+        if (!corpo || !corpo.__multipart || !corpo.file) return [400, { ok: false, codigo: "SEM_ARQUIVO", motivo: "Envie um arquivo." }];
+        F.uploadSeq += 1;
+        return [200, { ok: true, picture: { id: "PIC" + F.uploadSeq, url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" } }];
+      }
       if (!acao && metodo === "GET") return [200, { ok: true, rascunho: r }];
       if (!acao && metodo === "PUT") {
         if (F.conflito || corpo.versao !== r.versao) return [409, { ok: false, codigo: "CONFLITO_VERSAO", motivo: "x", versaoAtual: r.versao }];
@@ -126,15 +207,114 @@ const FAKE = `<script>
   window.fetch = function (url, opts) {
     var o = opts || {};
     var metodo = o.method || "GET";
-    var corpo = o.body ? JSON.parse(o.body) : null;
-    F.chamadas.push({ metodo: metodo, url: String(url).replace(/^https?:\\/\\/[^/]+/, ""), corpo: corpo });
+    var corpo = null;
+    if (o.body) {
+      if (typeof o.body === "string") corpo = JSON.parse(o.body);
+      else if (typeof FormData !== "undefined" && o.body instanceof FormData) {
+        var arquivo = o.body.get("file");
+        corpo = { __multipart: true, file: arquivo ? (arquivo.name || "arquivo") : null, tipo: arquivo ? arquivo.type : null };
+      } else corpo = o.body;
+    }
+    var urlStr = String(url).replace(/^https?:\\/\\/[^/]+/, "");
+    F.chamadas.push({ metodo: metodo, url: urlStr, corpo: corpo, cabecalhos: o.headers || null });
     var r = rota(metodo, url, corpo);
+    if (sessionStorage.getItem("fdb") === "1") {
+      try { sessionStorage.setItem("fdb-dados", JSON.stringify(F.db)); } catch (e) { /* ignora */ }
+    }
+    var espera = 20;
+    if (/\\/fotos\\?/.test(urlStr) && F.atrasoFotos) espera = F.atrasoFotos;
     return new Promise(function (res) {
-      setTimeout(function () { res(new Response(JSON.stringify(r[1]), { status: r[0], headers: { "Content-Type": "application/json" } })); }, 20);
+      setTimeout(function () { res(new Response(JSON.stringify(r[1]), { status: r[0], headers: { "Content-Type": "application/json" } })); }, espera);
     });
   };
 })();
 </script>`;
+
+// Fake do ProductImagesForm (a outra frente está reescrevendo o componente real).
+// Mesma API: mount -> { getPictures, setPictures, isBusy, destroy }. Aceita drop
+// simulado com DataTransfer na zona .cam-drop-zone e chama uploadFn(file).
+const FAKE_IMAGES_FORM = `(function (global) {
+  "use strict";
+  function norm(p) {
+    if (typeof p === "string") return { source: p };
+    if (p && p.id) return { id: p.id, url: p.url };
+    if (p && (p.source || p.url)) return { source: p.source || p.url };
+    return null;
+  }
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  }
+  function mount(container, options) {
+    if (!container) return null;
+    var o = options || {};
+    var pics = (Array.isArray(o.initial) ? o.initial : []).map(norm).filter(Boolean);
+    var busy = 0;
+    var destruido = false;
+    var max = o.max || 10;
+    var zona = document.createElement("div");
+    zona.className = "cam-images-fake" + (o.compacto ? " is-compacto" : "");
+    zona.innerHTML = '<div class="cam-drop-zone" tabindex="0" role="button">' +
+      esc(o.compacto ? "Arraste as fotos aqui" : "Arraste as fotos ou escolha do computador. A primeira é a capa.") +
+      '<span class="vf-field__hint">' + esc(o.rotuloVazio || "") + '</span></div>' +
+      '<div class="cam-fake-list"></div>';
+    container.innerHTML = "";
+    container.appendChild(zona);
+    var drop = zona.querySelector(".cam-drop-zone");
+    var list = zona.querySelector(".cam-fake-list");
+    function urlDe(p) { return p.id ? (p.url || "") : (p.source || ""); }
+    function getPictures() {
+      return pics.map(function (p) { return p.id ? { id: p.id, url: p.url } : { source: p.source }; });
+    }
+    function notify() { if (typeof o.onChange === "function") o.onChange(getPictures()); }
+    function render() {
+      list.innerHTML = pics.map(function (p, i) {
+        return '<div class="cam-fake-foto" data-idx="' + i + '"><img src="' + esc(urlDe(p)) + '" alt="">' +
+          (i === 0 ? '<span class="cam-fake-capa">Capa</span>' : "") + '</div>';
+      }).join("");
+    }
+    function setPictures(arr) {
+      pics = (Array.isArray(arr) ? arr : []).map(norm).filter(Boolean);
+      render();
+      notify();
+    }
+    function enviar(file) {
+      if (pics.length + busy >= max) {
+        if (typeof o.onError === "function") o.onError("Limite de " + max + " fotos.");
+        return Promise.resolve();
+      }
+      busy += 1;
+      var p = Promise.resolve().then(function () {
+        return o.uploadFn(file, function () {});
+      }).then(function (pic) {
+        if (destruido) return;
+        var n = norm(pic);
+        if (!n) throw new Error("Resposta de upload inválida.");
+        pics.push(n);
+        render();
+        notify();
+      }).catch(function (err) {
+        if (typeof o.onError === "function") o.onError((err && err.message) || "Não foi possível enviar a foto.");
+      }).then(function () { busy -= 1; });
+      return p;
+    }
+    drop.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+    drop.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      var files = ev.dataTransfer && ev.dataTransfer.files;
+      if (!files) return;
+      for (var i = 0; i < files.length; i++) enviar(files[i]);
+    });
+    render();
+    return {
+      getPictures: getPictures,
+      setPictures: setPictures,
+      isBusy: function () { return busy > 0; },
+      destroy: function () { destruido = true; container.innerHTML = ""; },
+      _drop: function (files) { (files || []).forEach(enviar); }
+    };
+  }
+  global.ProductImagesForm = { mount: mount };
+})(typeof window !== "undefined" ? window : global);`;
 
 function paginaComFake() {
   const html = fs.readFileSync(path.join(PORTAL_DIR, "criar-anuncios-meli.html"), "utf8");
@@ -143,11 +323,18 @@ function paginaComFake() {
     .replace("<head>", "<head>" + FAKE);
 }
 
-function startServer() {
+function startServer(serverOpts) {
+  const opts = serverOpts || {};
+  const usarReal = opts.usarRealImagens || (() => false);
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://localhost");
     if (u.pathname === "/criar-anuncios-meli.html") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(paginaComFake()); return; }
     if (/fonts\.googleapis/.test(req.url)) { res.writeHead(204).end(); return; }
+    if (u.pathname === "/components/ProductImagesForm.js" && !usarReal()) {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(FAKE_IMAGES_FORM);
+      return;
+    }
     const target = path.resolve(PORTAL_DIR, u.pathname.replace(/^\/+/, ""));
     if (!target.startsWith(path.resolve(PORTAL_DIR) + path.sep)) { res.writeHead(403).end("forbidden"); return; }
     fs.readFile(target, (err, contents) => {
@@ -227,6 +414,14 @@ const clicar = (cdp, sel) => cdp.evaluate(`${q(sel)}.click()`);
 const visivel = (sel) => `(${q(sel)} && !${q(sel)}.closest("[hidden]"))`;
 // Digita num campo como o usuário: valor + evento input que borbulha.
 const digitar = (cdp, sel, valor) => cdp.evaluate(`(function(){ var e = ${q(sel)}; e.value = ${JSON.stringify(valor)}; e.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+const mudar = (cdp, sel, valor) => cdp.evaluate(`(function(){ var e = ${q(sel)}; e.value = ${JSON.stringify(valor)}; e.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+const soltarArquivo = (cdp, selZona, nome, tipo) => cdp.evaluate(`(function(){
+  var z = ${q(selZona)};
+  if (!z) throw new Error("zona de drop ausente: " + ${JSON.stringify(selZona)});
+  var dt = new DataTransfer();
+  dt.items.add(new File(["img"], ${JSON.stringify(nome)}, { type: ${JSON.stringify(tipo || "image/png")} }));
+  z.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+})()`);
 const puts = `F.chamadas.filter(c => c.metodo === "PUT")`;
 
 async function foto(cdp, nome) {
@@ -245,8 +440,24 @@ async function escolherCliente(cdp) {
   await waitFor(cdp, `!${q("#cam-zero-go")}.disabled && ${q(".cam-rasc-abrir")}`, "cliente não carregou");
 }
 
+async function novoDoZero(cdp, porta) {
+  await abrir(cdp, porta, "?cliente=loja");
+  await waitFor(cdp, `!${q("#cam-zero-go")}.disabled`, "conta não carregou");
+  await clicar(cdp, "#cam-zero-go");
+  await waitFor(cdp, `!${q("#cam-editor")}.hidden`, "editor não abriu");
+}
+
+async function escolherCategoriaFones(cdp) {
+  await digitar(cdp, "#cam-category-q", "fone");
+  await clicar(cdp, "#cam-category-search");
+  await waitFor(cdp, q(".cam-cat-item"), "sem resultados");
+  await clicar(cdp, ".cam-cat-item");
+  await waitFor(cdp, `${q("#cam-attr-MODEL")} && ${q("#cam-st-WARRANTY_TYPE")}`, "ficha não carregou");
+}
+
 async function run() {
-  const server = await startServer();
+  let usarRealImagens = false;
+  const server = await startServer({ usarRealImagens: () => usarRealImagens });
   const porta = server.address().port;
   const debugPort = 24000 + Math.floor(Math.random() * 900);
   const chrome = childProcess.spawn("google-chrome", [
@@ -298,7 +509,8 @@ async function run() {
       assert.match(await cdp.evaluate(texto("#cam-ed-eyebrow")), /Clonado de MLB1234567 · Loja <b>X<\/b> · LOJAX/);
       assert.strictEqual(await cdp.evaluate(`${q("#cam-attr-BRAND")}.value`), "JBL");
       assert.strictEqual(await cdp.evaluate(`${q("#cam-st-WARRANTY_TYPE")}.value`), "2230279");
-      assert.strictEqual(await cdp.evaluate(`${q("#cam-st-WARRANTY_TIME")}.value`), "12 meses");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-st-WARRANTY_TIME")}.value`), "12");
+      assert.strictEqual(await cdp.evaluate(`${q(".cam-st-tempo-unid")}.value`), "meses");
       assert.strictEqual(await cdp.evaluate(`${q("#cam-lt-gold_pro")}.checked`), true);
       assert.match(await cdp.evaluate(texto("#cam-category-selected")), /Fones \(MLB2\)/);
       assert.strictEqual(await cdp.evaluate(`${q("#cam-pv-img img")}.getAttribute("src")`), "https://img.test/a.jpg");
@@ -312,7 +524,7 @@ async function run() {
       await sleep(300);
       const ps = await cdp.evaluate(puts);
       assert.strictEqual(ps.length, 1);
-      assert.deepStrictEqual(ps[0].corpo.dados.requiredAttributeIds, ["BRAND", "MODEL"]);
+      assert.deepStrictEqual(ps[0].corpo.dados.requiredAttributeIds, ["BRAND", "MODEL", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WEIGHT"]);
       assert.strictEqual(ps[0].corpo.versao, 1);
       assert.strictEqual(ps[0].corpo.dados.description, "Fone sem fio.");
     });
@@ -416,6 +628,7 @@ async function run() {
       const criar = await cdp.evaluate(`F.chamadas.filter(c => c.metodo === "POST" && /rascunhos$/.test(c.url)).pop().corpo`);
       assert.deepStrictEqual(criar.dados, { condition: "new", currency_id: "BRL", buying_mode: "buy_it_now" });
       await waitFor(cdp, `${puts}.length && ${puts}.pop().corpo.dados.listing_type_id === "gold_special"`, "padrão não salvo");
+      await waitFor(cdp, `/^[0-9]+$/.test(${texto('.cam-ed-nav a[data-secao="produto"] .cam-nav-badge')})`, "pendências do novo rascunho não carregaram");
       assert.match(await cdp.evaluate(texto('.cam-ed-nav a[data-secao="produto"] .cam-nav-badge')), /^\d+$/);
     });
 
@@ -561,6 +774,273 @@ async function run() {
       await clicar(cdp, "#cam-zero-go");
       await waitFor(cdp, `!${q("#cam-editor")}.hidden`);
       assert.strictEqual(await cdp.evaluate(visivel("#cam-loja")), false, "seletor aparece em conta comum");
+    });
+
+    await check("G1 — garantia: só tipo e tempo; Sem garantia esconde o tempo; 6 meses salva só WARRANTY_TYPE/WARRANTY_TIME", async () => {
+      await novoDoZero(cdp, porta);
+      await escolherCategoriaFones(cdp);
+      assert.strictEqual(await cdp.evaluate(`document.querySelectorAll("#cam-sale-terms .vf-field").length`), 2, "não há só 2 campos de garantia");
+      const txt = await cdp.evaluate(texto("#cam-sale-terms"));
+      assert.doesNotMatch(txt, /Preço do desconto|Com desconto por volume/i);
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-st-WARRANTY_TIME")}.type`), "number", "tempo não é número");
+      assert.strictEqual(await cdp.evaluate(`!!${q(".cam-st-tempo-unid")}`), true, "faltou a unidade do tempo");
+      await cdp.evaluate(`(function(){
+        var s = ${q("#cam-st-WARRANTY_TYPE")};
+        var o = Array.prototype.slice.call(s.options).find(function (o) { return /sem garantia/i.test(o.textContent); });
+        if (!o) throw new Error("opção Sem garantia ausente");
+        s.value = o.value;
+        s.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+      assert.strictEqual(await cdp.evaluate(visivel("#cam-st-WARRANTY_TIME")), false, "tempo visível com Sem garantia");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-st-WARRANTY_TIME")}.value`), "", "tempo não foi limpo");
+      await cdp.evaluate(`(function(){ var s = ${q("#cam-st-WARRANTY_TYPE")}; s.value = "2230280"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      assert.strictEqual(await cdp.evaluate(visivel("#cam-st-WARRANTY_TIME")), true, "tempo continua escondido");
+      await digitar(cdp, "#cam-st-WARRANTY_TIME", "6");
+      await mudar(cdp, ".cam-st-tempo-unid", "meses");
+      await waitFor(cdp, `(function(){ var p = ${puts}.pop(); var st = p && p.corpo.dados.sale_terms; return st && st.length === 2 && st.some(function (t) { return t.id === "WARRANTY_TIME" && t.value_name === "6 meses"; }); })()`, "garantia não salva");
+      const st = await cdp.evaluate(`${puts}.pop().corpo.dados.sale_terms`);
+      assert.deepStrictEqual(st.map((t) => t.id).sort(), ["WARRANTY_TIME", "WARRANTY_TYPE"]);
+      assert.deepStrictEqual(st.find((t) => t.id === "WARRANTY_TIME"), { id: "WARRANTY_TIME", value_name: "6 meses" });
+      assert.deepStrictEqual(st.find((t) => t.id === "WARRANTY_TYPE"), { id: "WARRANTY_TYPE", value_id: "2230280", value_name: "Garantia do vendedor" });
+    });
+
+    await check("N1 — nome da variação: Azul + Azul petróleo salva value_id/value_base_name, card mostra o nome e reabrir restaura", async () => {
+      await abrir(cdp, porta, "?cliente=loja");
+      await waitFor(cdp, `!${q("#cam-clone-go")}.disabled`, "cliente não carregou");
+      await cdp.evaluate(`sessionStorage.setItem("fdb", "1"); sessionStorage.removeItem("fdb-dados");`);
+      await digitar(cdp, "#cam-clone-ref", "MLB1234567");
+      await cdp.evaluate(`${q("#cam-clone-form")}.requestSubmit()`);
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${visivel("#cam-var-add")} && ${q("#cam-attr-MODEL")}`, "clonado não abriu");
+      await clicar(cdp, "#cam-var-add");
+      await waitFor(cdp, `document.querySelectorAll(".cam-var-card").length === 1 && ${q('.cam-var-attr[data-idx="0"][data-attr="COLOR"]')}`, "variação não apareceu");
+      await digitar(cdp, '.cam-var-attr[data-idx="0"][data-attr="COLOR"]', "Azul");
+      await digitar(cdp, '.cam-var-nome[data-idx="0"][data-attr="COLOR"]', "Azul petróleo");
+      await waitFor(cdp, `(function(){ var p = ${puts}.pop(); var v = p && p.corpo.dados.variations; var c = v && v[0] && v[0].attribute_combinations && v[0].attribute_combinations[0]; return c && c.value_name === "Azul petróleo"; })()`, "variação com nome não salva");
+      const c = await cdp.evaluate(`${puts}.pop().corpo.dados.variations[0].attribute_combinations[0]`);
+      assert.deepStrictEqual(c, { id: "COLOR", name: "Cor", value_id: "52028", value_name: "Azul petróleo", value_base_name: "Azul" });
+      assert.match(await cdp.evaluate(texto('.cam-var-card[data-idx="0"] .cam-var-resumo')), /Azul petróleo/);
+      const id = await cdp.evaluate(`new URLSearchParams(location.search).get("rascunho")`);
+      await abrir(cdp, porta, "?cliente=loja&rascunho=" + id);
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q('.cam-var-attr[data-idx="0"][data-attr="COLOR"]')}`, "não reabriu a variação");
+      assert.strictEqual(await cdp.evaluate(`${q('.cam-var-attr[data-idx="0"][data-attr="COLOR"]')}.value`), "Azul", "campo Valor na reabertura");
+      assert.strictEqual(await cdp.evaluate(`${q('.cam-var-nome[data-idx="0"][data-attr="COLOR"]')}.value`), "Azul petróleo", "campo Nome na reabertura");
+      assert.match(await cdp.evaluate(texto('.cam-var-card[data-idx="0"] .cam-var-resumo')), /Azul petróleo/);
+      await cdp.evaluate(`sessionStorage.removeItem("fdb"); sessionStorage.removeItem("fdb-dados");`);
+    });
+
+    await check("O1 — cards Clássico/Premium com comissão e frete (valores, selo, bloqueio do comprador e troca de tipo)", async () => {
+      await novoDoZero(cdp, porta);
+      await waitFor(cdp, `${q("#cam-lt-gold_special")} && ${q('[data-lt-valor="gold_special"]')} && ${q('[data-frete="gratis"]')}`, "cards não carregaram");
+      assert.strictEqual(await cdp.evaluate(texto('[data-lt-valor="gold_special"]')), "Escolha a categoria");
+      await escolherCategoriaFones(cdp);
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0 && c.corpo && c.corpo.category_id === "MLB2"; })`, "opções de venda não pedidas ao escolher a categoria");
+      await waitFor(cdp, `${texto('[data-lt-valor="gold_special"]')} === "Comissão 12%" && ${texto('[data-lt-valor="gold_pro"]')} === "Comissão 17%"`, "comissão sem preço não apareceu");
+      await digitar(cdp, "#cam-embalagem-comprimento", "20");
+      await digitar(cdp, "#cam-embalagem-largura", "15");
+      await digitar(cdp, "#cam-embalagem-altura", "10");
+      await digitar(cdp, "#cam-embalagem-peso", "0.3");
+      await digitar(cdp, "#cam-price", "60");
+      await waitFor(cdp, `F.chamadas.some(function (c) {
+        if (c.url.indexOf("/criacao/opcoes-venda") < 0 || !c.corpo) return false;
+        var attrs = c.corpo.attributes || [];
+        return c.corpo.preco === 60 && c.corpo.category_id === "MLB2" && c.corpo.listing_type_id === "gold_special" &&
+          ["SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WEIGHT"].every(function (id) {
+            return attrs.some(function (a) { return a && a.id === id && a.value_struct && a.value_name; });
+          });
+      })`, "opções de venda não pedidas com medidas e preço 60");
+      await waitFor(cdp, `(${texto('.cam-frete-valor[data-frete="gratis"]')}).indexOf("Você paga R$ 40,90 R$ 20,45 por envio") >= 0`, "frete grátis com valores não apareceu");
+      await waitFor(cdp, `(${texto("#cam-frete-selo")}).indexOf("O Mercado Livre cobre 50% do frete") >= 0`, "selo do desconto não apareceu");
+      assert.strictEqual(await cdp.evaluate(`document.querySelector('.cam-frete-valor[data-frete="gratis"] s').getAttribute("title")`), "Sem o desconto do Mercado Livre");
+      assert.strictEqual(await cdp.evaluate(texto('.cam-frete-valor[data-frete="gratis"] s')), "R$ 40,90");
+      assert.strictEqual(await cdp.evaluate(texto('.cam-frete-valor[data-frete="gratis"] strong')), "R$ 20,45");
+      assert.strictEqual(await cdp.evaluate(texto('.cam-frete-valor[data-frete="comprador"]')), "Você paga R$ 5,50 por envio");
+      assert.strictEqual(await cdp.evaluate(`!!document.querySelector('.cam-frete-valor[data-frete="comprador"] s')`), false, "comprador não tem valor riscado");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-frete-comprador")}.disabled`), false, "comprador desabilitado com 60");
+      await waitFor(cdp, `(${texto('[data-lt-valor="gold_special"]')}).indexOf("Comissão 12% · R$ 7,20") >= 0`, "comissão do Clássico no preço 60 não apareceu");
+      assert.match(await cdp.evaluate(texto('[data-lt-valor="gold_pro"]')), /^Comissão 17% · R\$ 10,20$/);
+      // Debounce: duas mudanças de preço rápidas viram uma chamada só.
+      const n0 = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0; }).length`);
+      await digitar(cdp, "#cam-price", "41");
+      await digitar(cdp, "#cam-price", "42");
+      await waitFor(cdp, `(function () { var l = F.chamadas.filter(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0; }); return l.length > ${n0} && l[l.length - 1].corpo.preco === 42; })()`, "opções não recalculadas no novo preço");
+      await sleep(200);
+      assert.strictEqual(await cdp.evaluate(`F.chamadas.filter(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0 && c.corpo.preco === 41; }).length`), 0, "debounce não juntou as mudanças de preço");
+      await waitFor(cdp, `(${texto('[data-lt-valor="gold_special"]')}).indexOf("Comissão 12% · R$ 5,04") >= 0`, "comissão não atualizou com o preço 42");
+      // Preço 95: comprador bloqueado com texto e grátis marcado.
+      await digitar(cdp, "#cam-price", "95");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0 && c.corpo && c.corpo.preco === 95 && c.corpo.listing_type_id === "gold_special"; })`, "opções de venda não pedidas para o preço 95");
+      await waitFor(cdp, `(${texto('.cam-frete-bloqueio[data-frete-bloqueio="comprador"]')}).indexOf("O Mercado Livre exige frete grátis neste anúncio (a partir de R$ 79 é obrigatório).") >= 0`, "texto do bloqueio do comprador não apareceu");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-frete-comprador")}.disabled`), true, "comprador não ficou desabilitado com 95");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-frete-comprador")}.closest(".cam-tipo-card").classList.contains("is-disabled")`), true, "card do comprador sem is-disabled");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-frete-gratis")}.checked`), true, "não marcou grátis ao bloquear o comprador");
+      await waitFor(cdp, `(${texto('.cam-frete-valor[data-frete="gratis"]')}).indexOf("Você paga R$ 40,90 R$ 20,45 por envio") >= 0`, "frete grátis sumiu com 95");
+      assert.strictEqual(await cdp.evaluate(visivel("#cam-frete-selo")), true, "selo sumiu com 95");
+      await waitFor(cdp, `(${texto('[data-lt-valor="gold_special"]')}).indexOf("Comissão 12% · R$ 11,40") >= 0`, "comissão do Clássico no preço 95 não apareceu");
+      assert.match(await cdp.evaluate(texto('[data-lt-valor="gold_pro"]')), /^Comissão 17% · R\$ 16,15$/);
+      // Trocar para Premium recalcula com listing_type_id gold_pro.
+      await clicar(cdp, "#cam-lt-gold_pro");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.url.indexOf("/criacao/opcoes-venda") >= 0 && c.corpo && c.corpo.preco === 95 && c.corpo.listing_type_id === "gold_pro"; })`, "trocar o tipo não pediu opções com listing_type_id gold_pro");
+    });
+
+    await check("E2 — medidas da embalagem no bloco Frete (fora da Ficha técnica), salvas e preservadas ao reabrir", async () => {
+      await abrir(cdp, porta, "?cliente=loja");
+      await waitFor(cdp, `!${q("#cam-zero-go")}.disabled`, "conta não carregou");
+      await cdp.evaluate(`sessionStorage.setItem("fdb", "1"); sessionStorage.removeItem("fdb-dados");`);
+      await clicar(cdp, "#cam-zero-go");
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden`, "editor não abriu");
+      await escolherCategoriaFones(cdp);
+      await waitFor(cdp, `!${q("#cam-embalagem-box")}.hidden && ${q("#cam-embalagem-comprimento")}`, "bloco de embalagem não apareceu");
+      const noLugar = await cdp.evaluate(`(function () {
+        var box = document.querySelector("#cam-embalagem-box");
+        var fs = document.querySelector("#cam-frete").closest("fieldset");
+        var mapa = {
+          "cam-embalagem-comprimento": "SELLER_PACKAGE_LENGTH",
+          "cam-embalagem-largura": "SELLER_PACKAGE_WIDTH",
+          "cam-embalagem-altura": "SELLER_PACKAGE_HEIGHT",
+          "cam-embalagem-peso": "SELLER_PACKAGE_WEIGHT",
+        };
+        return box.closest("fieldset") === fs &&
+          Object.keys(mapa).every(function (id) {
+            var c = document.getElementById(id);
+            return c && box.contains(c) && c.type === "number" && c.getAttribute("data-pkg") === mapa[id];
+          }) &&
+          !document.querySelector("#cam-attrs [id^='cam-attr-SELLER_PACKAGE'], #cam-attrs [data-attr-id^='SELLER_PACKAGE']");
+      })()`);
+      assert.strictEqual(noLugar, true, "medidas fora do fieldset Frete ou dentro da Ficha técnica");
+      assert.strictEqual(await cdp.evaluate(texto("#cam-embalagem-aviso")), "Informe as medidas da embalagem para o Mercado Livre cobrar o frete certo.");
+      await digitar(cdp, "#cam-embalagem-comprimento", "20");
+      await digitar(cdp, "#cam-embalagem-largura", "15");
+      await digitar(cdp, "#cam-embalagem-altura", "10");
+      await digitar(cdp, "#cam-embalagem-peso", "0.3");
+      assert.strictEqual(await cdp.evaluate(texto("#cam-embalagem-aviso")), "Custo calculado para um pacote de 20x15x10 cm e até 0,3 kg. Medida errada é frete errado em cada venda.");
+      const pkgEsperado = [
+        { id: "SELLER_PACKAGE_HEIGHT", value_name: "10 cm", value_struct: { number: 10, unit: "cm" } },
+        { id: "SELLER_PACKAGE_LENGTH", value_name: "20 cm", value_struct: { number: 20, unit: "cm" } },
+        { id: "SELLER_PACKAGE_WEIGHT", value_name: "300 g", value_struct: { number: 300, unit: "g" } },
+        { id: "SELLER_PACKAGE_WIDTH", value_name: "15 cm", value_struct: { number: 15, unit: "cm" } },
+      ];
+      const soPkg = (attrs) => attrs
+        .filter((x) => /^SELLER_PACKAGE_/.test(x.id))
+        .map((x) => ({ id: x.id, value_name: x.value_name, value_struct: x.value_struct }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      await waitFor(cdp, `(function () {
+        var p = ${puts}.pop();
+        var a = p && p.corpo.dados.attributes || [];
+        return ["SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WEIGHT"].every(function (id) {
+          return a.some(function (x) { return x.id === id && x.value_struct && x.value_struct.number != null && x.value_struct.unit; });
+        });
+      })()`, "medidas não salvas no PUT");
+      const dadosPut = await cdp.evaluate(`${puts}.pop().corpo.dados`);
+      assert.deepStrictEqual(soPkg(dadosPut.attributes), pkgEsperado);
+      ["SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WEIGHT"].forEach((id) => {
+        assert.ok((dadosPut.requiredAttributeIds || []).indexOf(id) >= 0, `requiredAttributeIds sem ${id}`);
+      });
+      const id = await cdp.evaluate(`new URLSearchParams(location.search).get("rascunho")`);
+      await abrir(cdp, porta, "?cliente=loja&rascunho=" + id);
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && !${q("#cam-embalagem-box")}.hidden && ${q("#cam-embalagem-comprimento")} && ${q("#cam-embalagem-comprimento")}.value === "20"`, "não reabriu com a embalagem preenchida");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-largura")}.value`), "15");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-altura")}.value`), "10");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-peso")}.value`), "0.3", "peso deve reabrir em kg");
+      assert.strictEqual(await cdp.evaluate(texto("#cam-embalagem-aviso")), "Custo calculado para um pacote de 20x15x10 cm e até 0,3 kg. Medida errada é frete errado em cada venda.");
+      await digitar(cdp, "#cam-attr-MODEL", "Garrafa 1L");
+      await waitFor(cdp, `(function () {
+        var p = ${puts}.pop();
+        var d = p && p.corpo.dados;
+        var a = d && d.attributes || [];
+        return a.some(function (x) { return x.id === "MODEL" && x.value_name === "Garrafa 1L"; }) &&
+          ["SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WEIGHT"].every(function (id) {
+            return a.some(function (x) { return x.id === id && x.value_struct && x.value_struct.number != null; });
+          });
+      })()`, "PR #488: medidas sumiram no PUT seguinte");
+      const dados2 = await cdp.evaluate(`${puts}.pop().corpo.dados`);
+      assert.deepStrictEqual(soPkg(dados2.attributes), pkgEsperado);
+      await cdp.evaluate(`sessionStorage.removeItem("fdb"); sessionStorage.removeItem("fdb-dados");`);
+    });
+
+    await check("E3 — reabrir medidas legadas por value_name (mm/m/kg) converte para cm e kg no bloco", async () => {
+      await abrir(cdp, porta, "?cliente=loja");
+      await waitFor(cdp, `!${q("#cam-zero-go")}.disabled`, "conta não carregou");
+      await cdp.evaluate(`(function () {
+        F.db[9] = { id: 9, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Caixa", status: "rascunho", versao: 1, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Caixa", category_id: "MLB2", category_name: "Fones", condition: "new", listing_type_id: "gold_special", price: 60,
+            attributes: [
+              { id: "SELLER_PACKAGE_LENGTH", value_name: "200 mm" },
+              { id: "SELLER_PACKAGE_WIDTH", value_name: "0,15 m" },
+              { id: "SELLER_PACKAGE_HEIGHT", value_name: "10 cm" },
+              { id: "SELLER_PACKAGE_WEIGHT", value_name: "1 kg" },
+            ] } };
+        sessionStorage.setItem("fdb", "1");
+        sessionStorage.setItem("fdb-dados", JSON.stringify(F.db));
+      })()`);
+      await abrir(cdp, porta, "?cliente=loja&rascunho=9");
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && !${q("#cam-embalagem-box")}.hidden && ${q("#cam-embalagem-comprimento")}`, "rascunho legado não abriu com a embalagem");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-comprimento")}.value`), "20", "200 mm deveria virar 20 cm");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-largura")}.value`), "15", "0,15 m deveria virar 15 cm");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-altura")}.value`), "10");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-peso")}.value`), "1", "1 kg deveria aparecer como 1 kg");
+      assert.strictEqual(await cdp.evaluate(texto("#cam-embalagem-aviso")), "Custo calculado para um pacote de 20x15x10 cm e até 1 kg. Medida errada é frete errado em cada venda.");
+      await cdp.evaluate(`sessionStorage.removeItem("fdb"); sessionStorage.removeItem("fdb-dados");`);
+    });
+
+    await check("F1 — fotos por upload: drop na zona principal, prévia da capa, zona compacta na variação e legado {source}", async () => {
+      await novoDoZero(cdp, porta);
+      await escolherCategoriaFones(cdp);
+      await clicar(cdp, "#cam-var-add");
+      await waitFor(cdp, `document.querySelectorAll(".cam-var-card").length === 1 && ${q('.cam-var-card[data-idx="0"] .cam-var-fotos-box .cam-drop-zone')}`, "zona compacta da variação ausente");
+      await cdp.evaluate(`F.atrasoFotos = 600`);
+      await soltarArquivo(cdp, "#cam-images .cam-drop-zone", "foto1.png");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "POST" && c.url.indexOf("/fotos?") >= 0; })`, "upload não chamado");
+      // Durante o envio, validar/publicar avisam e não seguem.
+      await clicar(cdp, "#cam-validate");
+      await waitFor(cdp, `Array.prototype.slice.call(document.querySelectorAll(".vf-toast__title, .vf-toast")).some(function (t) { return /Aguarde o envio das fotos terminar/.test(t.textContent || ""); })`, "aviso de upload em andamento não apareceu");
+      assert.strictEqual(await cdp.evaluate(`F.chamadas.some(function (c) { return /\\/validar$/.test(c.url); })`), false, "validou durante o upload");
+      const up = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "POST" && c.url.indexOf("/fotos?") >= 0; })[0]`);
+      assert.match(up.url, /clienteSlug=loja/, "clienteSlug fora da query do upload");
+      assert.match(up.url, /clienteContaId=7/, "clienteContaId fora da query do upload");
+      assert.strictEqual(up.corpo && up.corpo.__multipart, true);
+      assert.strictEqual(up.corpo.file, "foto1.png");
+      assert.ok(!up.cabecalhos || !Object.keys(up.cabecalhos).some((k) => /content-type/i.test(k)), "Content-Type definido no upload");
+      await waitFor(cdp, `(function () {
+        var p = ${puts}.pop();
+        var pics = p && p.corpo.dados.pictures;
+        return pics && pics.length === 1 && /^PIC[0-9]+$/.test(pics[0].id || "") && /^data:image\\/png/.test(pics[0].url || "");
+      })()`, "foto não salva no rascunho");
+      await cdp.evaluate(`F.atrasoFotos = 0`);
+      const pics = await cdp.evaluate(`${puts}.pop().corpo.dados.pictures`);
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-pv-img img")}.getAttribute("src")`), pics[0].url, "prévia não mostra a capa");
+      // Variação: zona compacta envia e salva em variations[i].pictures.
+      await soltarArquivo(cdp, '.cam-var-card[data-idx="0"] .cam-var-fotos-box .cam-drop-zone', "var1.png");
+      await waitFor(cdp, `F.chamadas.filter(function (c) { return c.metodo === "POST" && c.url.indexOf("/fotos?") >= 0; }).length === 2`, "upload da variação não chamado");
+      await waitFor(cdp, `(function () {
+        var p = ${puts}.pop();
+        var v = p && p.corpo.dados.variations;
+        return v && v[0] && v[0].pictures && v[0].pictures.length === 1 && /^PIC[0-9]+$/.test(v[0].pictures[0].id || "") && /^data:image\\/png/.test(v[0].pictures[0].url || "");
+      })()`, "foto da variação não salva");
+      const vp = await cdp.evaluate(`${puts}.pop().corpo.dados.variations[0].pictures[0]`);
+      assert.match(vp.id, /^PIC\d+$/);
+      // Rascunho antigo com {source} continua aparecendo.
+      await abrir(cdp, porta, "?cliente=loja&rascunho=1");
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q("#cam-attr-BRAND")}`, "rascunho antigo não abriu");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-pv-img img")}.getAttribute("src")`), "https://img.test/g.jpg", "capa antiga não apareceu");
+      assert.ok(await cdp.evaluate(`Array.prototype.slice.call(document.querySelectorAll("#cam-images img")).some(function (i) { return i.getAttribute("src") === "https://img.test/g.jpg"; })`), "foto legada não apareceu na lista");
+    });
+
+    await check("FR — componente real de fotos (se já expuser isBusy)", async () => {
+      const realSrc = fs.readFileSync(path.join(PORTAL_DIR, "components", "ProductImagesForm.js"), "utf8");
+      if (!/\bisBusy\b/.test(realSrc)) {
+        console.log("aviso - FR pulado: ProductImagesForm real ainda não expõe isBusy (frente de fotos em andamento)");
+        return;
+      }
+      usarRealImagens = true;
+      try {
+        await novoDoZero(cdp, porta);
+        await waitFor(cdp, `(${q("#cam-images")}.children.length > 0)`, "componente real não montou");
+        await escolherCategoriaFones(cdp);
+        await clicar(cdp, "#cam-var-add");
+        await waitFor(cdp, `(${q('.cam-var-card[data-idx="0"] .cam-var-fotos-box')}.children.length > 0)`, "componente real não montou na variação");
+      } finally {
+        usarRealImagens = false;
+      }
     });
 
     await check("E1 — modo escuro troca as superfícies pelos tokens", async () => {

@@ -11,7 +11,8 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="css/vf-tokens-v2.css">
   <link rel="stylesheet" href="css/vf-components-v2.css">
-  <link rel="stylesheet" href="css/pages/criar-anuncios-meli-v2.css">
+  <link rel="stylesheet" href="css/pages/criar-anuncios-meli-v2.css?v=20261217-1">
+  <link rel="stylesheet" href="css/components/product-images-form.css?v=20261217-1">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="css/vf-shell.css">
 </head>
@@ -143,7 +144,7 @@
                 </section>
 
                 <section class="vf-card cam-card" id="cam-sec-fotos" aria-labelledby="cam-title-fotos">
-                  <div class="vf-card__header"><div><h2 class="vf-card__title" id="cam-title-fotos">Fotos</h2><p class="vf-card__description">URLs públicas. A primeira é a capa; use as setas para ordenar.</p></div></div>
+                  <div class="vf-card__header"><div><h2 class="vf-card__title" id="cam-title-fotos">Fotos</h2><p class="vf-card__description">Arraste as fotos ou escolha do computador. A primeira é a capa.</p></div></div>
                   <div class="vf-card__body"><div id="cam-images"></div></div>
                 </section>
 
@@ -161,11 +162,22 @@
                     </fieldset>
                     <fieldset class="cam-tipo-fieldset">
                       <legend class="vf-field__label">Frete <span class="vf-field__required">*</span></legend>
+                      <p class="cam-frete-selo" id="cam-frete-selo" role="status" hidden></p>
                       <div class="cam-tipo-grid" id="cam-frete">
-                        <label class="cam-tipo-card" for="cam-frete-comprador"><input type="radio" name="cam-frete" id="cam-frete-comprador" value="comprador" checked><span class="cam-tipo-text"><strong>Frete por conta do comprador</strong><span>O comprador paga o envio. Vale para preços abaixo de R$ 79.</span></span></label>
-                        <label class="cam-tipo-card" for="cam-frete-gratis"><input type="radio" name="cam-frete" id="cam-frete-gratis" value="gratis"><span class="cam-tipo-text"><strong>Oferecer frete grátis</strong><span>O vendedor paga o envio, e o custo entra na margem.</span></span></label>
+                        <label class="cam-tipo-card" for="cam-frete-gratis"><input type="radio" name="cam-frete" id="cam-frete-gratis" value="gratis"><span class="cam-tipo-text"><strong>Oferecer frete grátis</strong><span class="cam-frete-valor" data-frete="gratis"></span><small class="cam-frete-bloqueio" data-frete-bloqueio="gratis" hidden></small></span></label>
+                        <label class="cam-tipo-card" for="cam-frete-comprador"><input type="radio" name="cam-frete" id="cam-frete-comprador" value="comprador" checked><span class="cam-tipo-text"><strong>Oferecer frete por conta do comprador</strong><span class="cam-frete-valor" data-frete="comprador"></span><small class="cam-frete-bloqueio" data-frete-bloqueio="comprador" hidden></small></span></label>
                       </div>
-                      <p class="vf-field__hint" id="cam-frete-hint">A partir de R$ 79 o Mercado Livre obriga o frete grátis.</p>
+                      <p class="vf-field__hint" id="cam-frete-hint">É o frete da opção marcada que entra na margem do anúncio.</p>
+                      <div class="cam-embalagem" id="cam-embalagem-box" hidden>
+                        <h3 class="cam-embalagem__title">Medidas da embalagem para envio</h3>
+                        <p class="vf-field__hint" id="cam-embalagem-aviso" role="status">Informe as medidas da embalagem para o Mercado Livre cobrar o frete certo.</p>
+                        <div class="cam-embalagem-campos">
+                          <div class="vf-field"><label class="vf-field__label" for="cam-embalagem-comprimento">Comprimento (cm)</label><input type="number" min="1" step="1" class="vf-input num cam-embalagem-campo" id="cam-embalagem-comprimento" data-pkg="SELLER_PACKAGE_LENGTH" inputmode="numeric"></div>
+                          <div class="vf-field"><label class="vf-field__label" for="cam-embalagem-largura">Largura (cm)</label><input type="number" min="1" step="1" class="vf-input num cam-embalagem-campo" id="cam-embalagem-largura" data-pkg="SELLER_PACKAGE_WIDTH" inputmode="numeric"></div>
+                          <div class="vf-field"><label class="vf-field__label" for="cam-embalagem-altura">Altura (cm)</label><input type="number" min="1" step="1" class="vf-input num cam-embalagem-campo" id="cam-embalagem-altura" data-pkg="SELLER_PACKAGE_HEIGHT" inputmode="numeric"></div>
+                          <div class="vf-field"><label class="vf-field__label" for="cam-embalagem-peso">Peso (kg)</label><input type="number" min="0.001" step="0.001" class="vf-input num cam-embalagem-campo" id="cam-embalagem-peso" data-pkg="SELLER_PACKAGE_WEIGHT" inputmode="decimal"></div>
+                        </div>
+                      </div>
                     </fieldset>
                     <div class="cam-grid-2">
                       <div class="vf-field"><label class="vf-field__label" for="cam-imposto">Imposto sobre a venda</label><div class="vf-input-group"><input type="number" id="cam-imposto" class="vf-input num" min="0" max="99" step="0.01" placeholder="0" aria-describedby="cam-imposto-hint"><span class="vf-input-suffix">%</span></div><p class="vf-field__hint" id="cam-imposto-hint">Alíquota do cliente sobre o preço de venda.</p></div>
@@ -277,9 +289,9 @@
   <script>window.initLayout = window.initLayout || function () {};</script>
   <!-- Confirmação e toast da Fundação V2 (VF.confirm / VF.toast) -->
   <script src="vf-ui.js"></script>
-  <script src="components/DynamicAttributesForm.js"></script>
+  <script src="components/DynamicAttributesForm.js?v=20261217-1"></script>
   <script src="components/MercadoLivreApiError.js"></script>
-  <script src="components/ProductImagesForm.js"></script>
-  <script src="criar-anuncios-meli.js"></script>
+  <script src="components/ProductImagesForm.js?v=20261217-1"></script>
+  <script src="criar-anuncios-meli.js?v=20261217-1"></script>
 </body>
 </html>

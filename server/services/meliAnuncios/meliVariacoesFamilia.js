@@ -147,8 +147,15 @@ function dadosDaVariacao(dados, v) {
   if (qtd !== null) d.available_quantity = qtd;
   const sku = texto(v.seller_custom_field);
   if (sku) d.seller_custom_field = sku;
-  const fotos = (Array.isArray(v.pictures) ? v.pictures : []).filter((p) => p && texto(p.source));
-  if (fotos.length) d.pictures = fotos.map((p) => ({ source: texto(p.source) }));
+  const fotos = (Array.isArray(v.pictures) ? v.pictures : [])
+    .map((p) => {
+      const id = texto(p && p.id);
+      if (id) return { id };
+      const source = texto(p && p.source);
+      return source ? { source } : null;
+    })
+    .filter(Boolean);
+  if (fotos.length) d.pictures = fotos;
   return d;
 }
 
@@ -158,8 +165,26 @@ function dadosDaVariacao(dados, v) {
  */
 function dadosClassicosComVariacoes(dados) {
   const d = { ...(dados || {}) };
-  const fotos = (Array.isArray(d.pictures) ? d.pictures : []).filter((p) => p && texto(p.source)).map((p) => ({ source: texto(p.source) }));
-  const urls = new Set(fotos.map((p) => p.source));
+  const fotos = [];
+  const ids = new Set();
+  const urls = new Set();
+  const adicionarId = (id) => {
+    if (ids.has(id)) return;
+    ids.add(id);
+    fotos.push({ id });
+  };
+  for (const p of Array.isArray(d.pictures) ? d.pictures : []) {
+    const id = texto(p && p.id);
+    if (id) {
+      adicionarId(id);
+      continue;
+    }
+    const source = texto(p && p.source);
+    if (source) {
+      fotos.push({ source });
+      urls.add(source);
+    }
+  }
   d.variations = variacoesDe(dados).map((v) => {
     const out = {
       attribute_combinations: (v.attribute_combinations || []).filter(combinacaoPreenchida),
@@ -172,14 +197,23 @@ function dadosClassicosComVariacoes(dados) {
     if (sku) attrs.push({ id: "SELLER_SKU", value_name: sku });
     if (texto(v.gtin)) attrs.push({ id: "GTIN", value_name: texto(v.gtin) });
     if (attrs.length) out.attributes = attrs;
-    const proprias = (Array.isArray(v.pictures) ? v.pictures : []).map((p) => texto(p && p.source)).filter(Boolean);
+    const proprias = [];
+    for (const p of Array.isArray(v.pictures) ? v.pictures : []) {
+      const id = texto(p && p.id);
+      if (id) {
+        adicionarId(id);
+        proprias.push(id);
+        continue;
+      }
+      const u = texto(p && p.source);
+      if (!u) continue;
+      if (!urls.has(u)) {
+        urls.add(u);
+        fotos.push({ source: u });
+      }
+      proprias.push(u);
+    }
     if (proprias.length) {
-      proprias.forEach((u) => {
-        if (!urls.has(u)) {
-          urls.add(u);
-          fotos.push({ source: u });
-        }
-      });
       out.picture_ids = proprias;
     } else if (Array.isArray(v.picture_ids) && v.picture_ids.length) {
       out.picture_ids = v.picture_ids.map(String);

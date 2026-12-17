@@ -229,7 +229,20 @@
   function mount(container, options) {
     if (!container) return null;
     const opts = options || {};
-    const atributos = Array.isArray(opts.atributos) ? opts.atributos : [];
+    let atributos = Array.isArray(opts.atributos) ? opts.atributos : [];
+    const excluirIds = Array.isArray(opts.excluirIds) ? opts.excluirIds.map(String) : [];
+    const somenteIds = Array.isArray(opts.somenteIds) ? opts.somenteIds.map(String) : [];
+    if (excluirIds.length) {
+      atributos = atributos.filter(function (a) {
+        return !a || excluirIds.indexOf(String(a.id)) < 0;
+      });
+    }
+    if (somenteIds.length) {
+      atributos = atributos.filter(function (a) {
+        return a && somenteIds.indexOf(String(a.id)) >= 0;
+      });
+    }
+    const somenteModo = somenteIds.length > 0;
     const iniciais = opts.valoresIniciais || {};
     container._camAtributos = atributos;
 
@@ -239,28 +252,36 @@
       return { collect: function () { return []; }, getRequiredIds: function () { return []; } };
     }
 
-    const required = atributos.filter(isRequired);
-    const optional = atributos.filter(function (a) {
-      return !isRequired(a) && !(a.tags && a.tags.hidden);
-    });
-
     let html = "";
-    if (required.length) {
-      html += '<div class="cam-attr-section"><h3 class="cam-attr-section__title">Atributos obrigatórios</h3><div class="cam-attr-grid">';
-      required.forEach(function (a) {
+    if (somenteModo) {
+      html += '<div class="cam-attr-grid">';
+      atributos.forEach(function (a) {
         html += renderField(a, iniciais[a.id]);
       });
-      html += "</div></div>";
-    }
-    if (optional.length) {
-      html +=
-        '<details class="cam-attr-optional"><summary>Atributos opcionais (' +
-        optional.length +
-        ')</summary><div class="cam-attr-grid">';
-      optional.slice(0, 40).forEach(function (a) {
-        html += renderField(a, iniciais[a.id]);
+      html += "</div>";
+    } else {
+      const required = atributos.filter(isRequired);
+      const optional = atributos.filter(function (a) {
+        return !isRequired(a) && !(a.tags && a.tags.hidden);
       });
-      html += "</div></details>";
+
+      if (required.length) {
+        html += '<div class="cam-attr-section"><h3 class="cam-attr-section__title">Atributos obrigatórios</h3><div class="cam-attr-grid">';
+        required.forEach(function (a) {
+          html += renderField(a, iniciais[a.id]);
+        });
+        html += "</div></div>";
+      }
+      if (optional.length) {
+        html +=
+          '<details class="cam-attr-optional"><summary>Atributos opcionais (' +
+          optional.length +
+          ')</summary><div class="cam-attr-grid">';
+        optional.slice(0, 40).forEach(function (a) {
+          html += renderField(a, iniciais[a.id]);
+        });
+        html += "</div></details>";
+      }
     }
 
     container.innerHTML = html;

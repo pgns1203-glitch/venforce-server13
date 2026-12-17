@@ -34,7 +34,9 @@
 //   POST   /anuncios-meli/criacao/rascunhos/:id/validar    (POST /items/validate, sem publicar)
 //   POST   /anuncios-meli/criacao/rascunhos/:id/publicar   (escrita real no ML; variações = família)
 //   POST   /anuncios-meli/criacao/rascunhos/:id/promocao   (tenta de novo a promoção pós-publicação)
+//   POST   /anuncios-meli/criacao/rascunhos/:id/fotos      (upload de foto ao CDN do ML; multipart "file")
 //   POST   /anuncios-meli/criacao/margem                   (margem cotada no ML, só leitura)
+//   POST   /anuncios-meli/criacao/opcoes-venda             (comissão Clássico/Premium e frete do seller, só leitura)
 //   GET    /anuncios-meli/criacao/custos-padrao            (imposto/taxa padrão da Base)
 //   GET    /anuncios-meli/criacao/promocoes                (promoções DEAL/SELLER_CAMPAIGN da conta)
 //   POST   /anuncios-meli/:itemId/otimizar        (Otimizador IA — admin-only)
@@ -83,6 +85,7 @@ const { requireAutomacoesAccess } = require("../middlewares/accessMiddleware");
 const { requireClienteNaCarteira } = require("../middlewares/carteiraMiddleware");
 const ctrl = require("../controllers/meliAnunciosController");
 const rascunhosCtrl = require("../controllers/meliRascunhosController");
+const rascunhosFotosCtrl = require("../controllers/meliRascunhosFotosController");
 const imagemValidator = require("../services/designImage/designImageValidator");
 
 // Upload de imagem do anúncio: memória, como o resto do servidor (o disco do
@@ -266,9 +269,21 @@ router.get("/criacao/rascunhos/:id/pendencias", rascunhosCtrl.pendencias);
 router.post("/criacao/rascunhos/:id/validar", rascunhosCtrl.validar);
 router.post("/criacao/rascunhos/:id/publicar", rascunhosCtrl.publicar);
 router.post("/criacao/rascunhos/:id/promocao", rascunhosCtrl.tentarPromocao);
+// Foto do rascunho por upload (multipart "file", 1 arquivo, 10 MB): sobe ao
+// CDN do ML e devolve { id, url }; não grava no rascunho (o autosave da tela
+// salva). clienteSlug na QUERY: o guard de carteira acima roda antes do multer.
+router.post(
+  "/criacao/rascunhos/:id/fotos",
+  uploadImagem.single("file"),
+  rascunhosFotosCtrl.tratarErroUpload,
+  rascunhosFotosCtrl.enviarFoto
+);
 // Tela de upagem: margem cotada no ML (só leitura), imposto/taxa padrão da
 // Base e promoções em que o vendedor define o preço.
 router.post("/criacao/margem", rascunhosCtrl.margem);
+// Comissão de cada tipo de anúncio e quanto o vendedor paga em cada frete,
+// para os cards da tela (só leitura, mesmo corpo da margem).
+router.post("/criacao/opcoes-venda", rascunhosCtrl.opcoesVenda);
 router.get("/criacao/custos-padrao", rascunhosCtrl.custosPadrao);
 router.get("/criacao/promocoes", rascunhosCtrl.promocoes);
 router.post(

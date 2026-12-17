@@ -25,6 +25,9 @@ const PRECO_ATACADO_CONTEXTOS = [
   "channel_marketplace",
   "user_type_business",
 ];
+// Sale terms coletados na tela (Garantia e condições): só tipo e tempo de
+// garantia vão ao anúncio. Os demais (descontos etc.) ficam fora do payload.
+const SALE_TERMS_ENVIADOS = new Set(["WARRANTY_TYPE", "WARRANTY_TIME"]);
 
 // -----------------------------------------------------------------------------
 // Schema de auditoria das publicações criadas pelo VenForce
@@ -310,21 +313,27 @@ function validarDadosPublicacao(dados, opcoes = {}) {
     });
   }
 
+  // Foto do rascunho: { id } (upload ao ML) ou { source } (legado/clone).
   const pictures = Array.isArray(d.pictures) ? d.pictures : [];
+  const fotoValida = (pic) => {
+    const id = String((pic && pic.id) || "").trim();
+    if (id) return true;
+    const src = String((pic && pic.source) || "").trim();
+    return !!src && /^https?:\/\//i.test(src);
+  };
   if (!pictures.length) {
     erros.push({
       campo: "pictures",
-      mensagem: "Pelo menos uma imagem é obrigatória.",
-      sugestao: "Adicione ao menos uma URL pública de imagem do produto.",
+      mensagem: "Envie ao menos uma foto.",
+      sugestao: "Arraste ou escolha as fotos do produto na seção Fotos.",
     });
   } else {
     pictures.forEach((pic, idx) => {
-      const src = String((pic && pic.source) || "").trim();
-      if (!src || !/^https?:\/\//i.test(src)) {
+      if (!fotoValida(pic)) {
         erros.push({
           campo: "pictures",
-          mensagem: `Imagem #${idx + 1} possui URL inválida.`,
-          sugestao: "Use uma URL completa iniciando com http:// ou https://.",
+          mensagem: `Foto #${idx + 1} inválida.`,
+          sugestao: "Use uma foto enviada pela tela ou uma URL pública iniciando com http:// ou https://.",
         });
       }
     });
@@ -528,8 +537,13 @@ function montarPayloadItem(dados, opcoes = {}) {
     condition: String(d.condition || "new").trim(),
     listing_type_id: String(d.listing_type_id || "").trim(),
     pictures: (Array.isArray(d.pictures) ? d.pictures : [])
-      .map((p) => ({ source: String((p && p.source) || "").trim() }))
-      .filter((p) => p.source),
+      .map((p) => {
+        const id = String((p && p.id) || "").trim();
+        if (id) return { id };
+        const source = String((p && p.source) || "").trim();
+        return source ? { source } : null;
+      })
+      .filter(Boolean),
   };
 
   const attributes = (Array.isArray(d.attributes) ? d.attributes : [])
@@ -538,6 +552,7 @@ function montarPayloadItem(dados, opcoes = {}) {
   if (attributes.length) payload.attributes = attributes;
 
   const saleTerms = (Array.isArray(d.sale_terms) ? d.sale_terms : [])
+    .filter((t) => t && SALE_TERMS_ENVIADOS.has(String(t.id)))
     .map(montarSaleTerm)
     .filter(Boolean);
   if (saleTerms.length) payload.sale_terms = saleTerms;

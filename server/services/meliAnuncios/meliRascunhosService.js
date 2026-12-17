@@ -98,8 +98,8 @@ function tituloDe(dados) {
 
 function capaDe(dados) {
   const fotos = Array.isArray(dados && dados.pictures) ? dados.pictures : [];
-  const primeira = fotos.find((p) => p && texto(p.source));
-  return primeira ? texto(primeira.source) : null;
+  const primeira = fotos.find((p) => p && (texto(p.url) || texto(p.source)));
+  return primeira ? texto(primeira.url) || texto(primeira.source) : null;
 }
 
 function paraApi(row, { comDados = true } = {}) {

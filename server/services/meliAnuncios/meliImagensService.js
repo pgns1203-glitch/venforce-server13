@@ -209,7 +209,21 @@ async function enviarArquivo(clienteId, mlUserId, jpg, nomeArquivo) {
   } catch (err) {
     return falhaConexao(err, "upload");
   }
-  if (resp && resp.ok && resp.data && resp.data.id) return { ok: true, pictureId: String(resp.data.id) };
+  if (resp && resp.ok && resp.data && resp.data.id) {
+    const dados = resp.data;
+    const variations = Array.isArray(dados.variations) ? dados.variations : [];
+    const daMax = variations.find(
+      (v) => v && v.secure_url && dados.max_size != null && String(v.size) === String(dados.max_size)
+    );
+    const primeira = variations.find((v) => v && v.secure_url);
+    const url =
+      (daMax && daMax.secure_url) ||
+      (primeira && primeira.secure_url) ||
+      dados.secure_url ||
+      dados.url ||
+      null;
+    return { ok: true, pictureId: String(dados.id), url };
+  }
   if (resp && resp.ok) {
     // 2xx sem id: não dá para vincular nada — e não se inventa um id.
     return falha("ML_UPLOAD_SEM_ID", "O Mercado Livre aceitou o arquivo mas não devolveu o id da imagem.", "upload", {
@@ -457,6 +471,7 @@ function elegibilidadeVariacoes(item) {
 
 module.exports = {
   adicionarImagem,
+  enviarArquivo,
   uploadImagemAnuncio,
   bloqueioDoAnuncio,
   bloqueioDoItemMl,

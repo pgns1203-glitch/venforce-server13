@@ -209,6 +209,7 @@ function predicadoFiltroItem(filtro) {
     case "catalogo":         return `b.catalog_listing = true`;
     case "tradicional":      return `COALESCE(b.catalog_listing, false) = false`;
     case "em_promocao":      return `(b.preco_original IS NOT NULL AND b.preco_original > b.preco)`;
+    case "sem_promocao":     return `COALESCE(b.preco_original > b.preco, false) = false`;
     default:                 return "";
   }
 }
@@ -223,15 +224,17 @@ function predicadoFiltroItem(filtro) {
 // Tudo casa no MESMO item (o grupo entra se um item dele casar com tudo).
 // Valor desconhecido é ignorado, como sempre foi no filtro único.
 // Eixos com valores exclusivos entre si (combinam por OU dentro do eixo):
-// faixas de score, tipo de anúncio (catálogo/tradicional) e agrupamento.
+// faixas de score, tipo de anúncio (catálogo/tradicional), promoção (em/sem)
+// e agrupamento.
 const GRUPO_SCORE = new Set(["score_baixo", "score_medio", "score_muito_bom"]);
 const GRUPO_CATALOGO = new Set(["catalogo", "tradicional"]);
+const GRUPO_PROMOCAO = new Set(["em_promocao", "sem_promocao"]);
 const GRUPO_AGRUPAMENTO = new Set(["agrupado", "sem_agrupamento"]);
-const EIXOS_OU = [GRUPO_SCORE, GRUPO_CATALOGO, GRUPO_AGRUPAMENTO];
+const EIXOS_OU = [GRUPO_SCORE, GRUPO_CATALOGO, GRUPO_PROMOCAO, GRUPO_AGRUPAMENTO];
 const FILTROS_CONHECIDOS = new Set([
   "sem_fotos", "score_baixo", "sem_sku", "ficha_incompleta", "pausados",
   "score_muito_bom", "score_medio", "mercado_full", "sem_agrupamento", "sem_custo",
-  "agrupado", "catalogo", "tradicional", "em_promocao",
+  "agrupado", "catalogo", "tradicional", "em_promocao", "sem_promocao",
 ]);
 
 function listaDeValores(valor) {

@@ -2099,10 +2099,10 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     await waitFor(() => expect(shopeeApi.aplicarCustos).toHaveBeenCalledTimes(1));
     expect(shopeeApi.aplicarCustos.mock.calls[0][0]).toMatchObject({ clienteContaId: 42, periodo: "2026-08", itens: [{ item: "10", model: "", custo: 35, custoAnterior: 20 }] });
     expect(await within(p).findByText(/1 custo\(s\) gravado\(s\) na base Base Zenite/)).toBeInTheDocument();
-    await waitFor(() => expect(shopeeApi.consultarCustos).toHaveBeenCalledTimes(2));
-    // Recalcular com a base atual: mesmas vendas gravadas, sem nova extração
-    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    // Gravou → recalcula sozinho com a base atual: mesmas vendas gravadas, sem nova extração
     await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
+    expect(await within(p).findByText(/fechamento recalculado/)).toBeInTheDocument();
     expect(shopeeApi.salvar).not.toHaveBeenCalled();
   });
 
@@ -2135,9 +2135,7 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");
     await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\) na base oficial/ }));
     await usuario.click(within(within(p).getByTestId("confirmacao-custos")).getByRole("button", { name: "Gravar na base" }));
-    await within(p).findByText(/1 custo\(s\) gravado\(s\)/);
-    expect(shopeeApi.processar).not.toHaveBeenCalled();
-    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    // Gravou → recalcula sozinho a partir da versão aberta.
     await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(1));
     expect(shopeeApi.processar.mock.calls[0][0]).toMatchObject({
       origem: "salva",
@@ -2223,7 +2221,7 @@ describe("Mesa · API Shopee: processar sempre consulta o servidor (incidente 17
     await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");
     await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\) na base oficial/ }));
     await usuario.click(within(within(p).getByTestId("confirmacao-custos")).getByRole("button", { name: "Gravar na base" }));
-    await within(p).findByText(/1 custo\(s\) gravado\(s\) na base Base Zenite/);
+    await within(p).findByTestId("status-gravacao-custos");
     return p;
   }
 
@@ -2259,27 +2257,88 @@ describe("Mesa · API Shopee: processar sempre consulta o servidor (incidente 17
     const drawer = await reabrirPreparo(usuario);
     await usuario.click(within(drawer).getByRole("radio", { name: /Atualizar vendas pela Shopee/ }));
     await usuario.click(within(drawer).getByRole("button", { name: "Cancelar" }));
-    const p = await gravarCusto(usuario);
-    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    await gravarCusto(usuario);
     await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
     expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
   });
 
-  it("custo gravado marca o resultado em tela como desatualizado e bloqueia salvar até recalcular", async () => {
+  it("recálculo automático que falha: avisa que os custos foram salvos, mantém o resultado marcado e bloqueia salvar até recalcular", async () => {
     const usuario = userEvent.setup();
     await processarPrimeiraVez(usuario);
     expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeEnabled();
-    await gravarCusto(usuario);
+    shopeeApi.processar.mockRejectedValueOnce(Object.assign(new Error("Falha de rede"), { status: 0 }));
+    const painelCustos = await gravarCusto(usuario);
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(await within(painelCustos).findByText("Os custos foram salvos, mas o fechamento precisa ser recalculado")).toBeInTheDocument();
     await usuario.keyboard("{Escape}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Os custos foram salvos, mas o fechamento precisa ser recalculado");
+    // O resultado anterior continua em tela (não some), marcado como desatualizado.
+    expect(screen.getByTestId("resultado-shopee-api")).toBeInTheDocument();
     const aviso = await screen.findByTestId("aviso-custos-desatualizados");
     expect(aviso).toHaveTextContent("Custos alterados depois deste cálculo");
     expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeDisabled();
     await usuario.click(within(aviso).getByRole("button", { name: "Recalcular com a base atual" }));
-    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
-    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(3));
+    expect(shopeeApi.processar.mock.calls[2][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
     await waitFor(() => expect(screen.queryByTestId("aviso-custos-desatualizados")).not.toBeInTheDocument());
     expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeEnabled();
     expect(shopeeApi.salvar).not.toHaveBeenCalled();
+  });
+
+  it("alerta, card Gestão de custos e lista de custos mostram o MESMO número e mudam juntos ao gravar (ajustes preservados)", async () => {
+    const semCusto = respostaShopeeApi({
+      detailedRows: [
+        { "ID do pedido": "A1", Classificação: "Concluída", "ID do item": "10", Produto: "Tenda", "Receita após cupons": 100, "Receita bruta": 110, LC: 20, MC: 20, CMV: 40, "Custo unitário": 20, "Cobertura de custo": "com custo", "Match de custo": "item" },
+        { "ID do pedido": "A2", Classificação: "Concluída", "ID do item": "11", "ID do model": "7", Produto: "Mesa", "Receita após cupons": 80, "Receita bruta": 80, LC: null, MC: null, CMV: null, "Cobertura de custo": "sem custo" },
+        { "ID do pedido": "A3", Classificação: "Concluída", "ID do item": "12", "ID do model": "8", Produto: "Cadeira", "Receita após cupons": 60, "Receita bruta": 60, LC: null, MC: null, CMV: null, "Cobertura de custo": "sem custo" },
+      ],
+      unmatchedIds: ["7", "8"],
+      pendencias: [{ codigo: "CUSTO_AUSENTE", severidade: "atencao", mensagem: "2 produto(s) sem custo na base: receita preservada; LC e MC cobrem só a receita com custo (71.43% das concluídas)." }],
+    });
+    shopeeApi.processar.mockReset();
+    shopeeApi.processar.mockResolvedValueOnce(semCusto).mockResolvedValue(respostaShopeeApi());
+    shopeeApi.consultarCustos.mockResolvedValue({
+      ...CONSULTA,
+      custos: [
+        { item: "10", model: "", atual: { custo: 20, imposto: 12 }, conflito: null },
+        { item: "11", model: "7", atual: null, conflito: null },
+        { item: "12", model: "8", atual: null, conflito: null },
+      ],
+    });
+    shopeeApi.aplicarCustos.mockResolvedValue({ ok: true, lote: "y", base: CONSULTA.base, aplicados: [{ item: "11", model: "7", acao: "criado", custoAnterior: null, custoNovo: 30 }, { item: "12", model: "8", acao: "criado", custoAnterior: null, custoNovo: 25 }] });
+    const usuario = userEvent.setup();
+    rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    render(<MesaFechamento {...props} marketplace="shopee" />);
+    await within(painel()).findByText("Base Zenite · vinculada");
+    const drawer = await abrirPreparo(usuario, { origem: "api" });
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.type(within(drawer).getByLabelText(/ADS/), "321");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+    // Antes: os três dizem 2 (pendência do motor, card e lista de custos).
+    expect(screen.getByTestId("pendencias-shopee-api")).toHaveTextContent("2 produto(s) sem custo neste fechamento");
+    expect(screen.getByTestId("pendencias-shopee-api")).not.toHaveTextContent("sem custo na base");
+    const card = screen.getByRole("button", { name: "Gestão de custos" });
+    expect(card).toHaveTextContent("2 produto(s) sem custo neste fechamento");
+    expect(card).not.toHaveTextContent("na base");
+    await usuario.click(card);
+    const pc = await screen.findByTestId("painel-custos-shopee");
+    await within(pc).findByText("R$ 20,00");
+    expect(within(pc).getByTestId("impacto-custos").querySelector('[data-numero="semCusto"]')).toHaveTextContent("2");
+    // Grava os 2 custos → recalcula sozinho (extração gravada, base atual, mesmos ajustes).
+    await usuario.type(within(pc).getByRole("textbox", { name: /Novo custo de Mesa/ }), "30");
+    await usuario.type(within(pc).getByRole("textbox", { name: /Novo custo de Cadeira/ }), "25");
+    await usuario.click(within(pc).getByRole("button", { name: /Gravar 2 custo\(s\) na base oficial/ }));
+    await usuario.click(within(within(pc).getByTestId("confirmacao-custos")).getByRole("button", { name: "Gravar na base" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
+    expect(shopeeApi.processar.mock.calls[1][0].ajustes).toMatchObject({ ads: shopeeApi.processar.mock.calls[0][0].ajustes.ads });
+    expect(await within(pc).findByText(/fechamento recalculado/)).toBeInTheDocument();
+    // Depois: os três chegam a zero juntos.
+    await usuario.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByTestId("pendencias-shopee-api")).not.toHaveTextContent("sem custo neste fechamento"));
+    expect(screen.getByRole("button", { name: "Gestão de custos" })).not.toHaveTextContent("sem custo");
+    expect(screen.queryByTestId("aviso-custos-desatualizados")).not.toBeInTheDocument();
   });
 
   it("mostra que está atualizando enquanto o servidor responde (números antigos sinalizados)", async () => {

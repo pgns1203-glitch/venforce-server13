@@ -44,7 +44,7 @@ function rotuloContas(contas, contaId) {
   return outras.map((c) => `${c.cliente}${c.conta ? ` · ${c.conta}` : ""}`).join(", ");
 }
 
-export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId, periodo, onRecalcular = null, onCustosGravados = null, reprocessando = false, onClose }) {
+export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId, periodo, onRecalcular = null, onCustosGravados = null, recalculo = null, reprocessando = false, onClose }) {
   const linhas = useMemo(() => linhasDeCusto(processamento?.detailedRows), [processamento]);
   const [consulta, setConsulta] = useState({ carregando: true, dados: null, erro: null });
   const [rodada, setRodada] = useState(0);
@@ -103,7 +103,10 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
   const comConflitoPendente = pendentes.filter((p) => conflitos.has(p.chave));
   const lote = useMemo(() => itensParaGravar(pendentes, alvos), [pendentes, alvos]);
 
-  const temCusto = (l) => !!custoEmUso(l, atuais.get(l.chave));
+  // "Sem custo" = sem custo NO FECHAMENTO em tela (linhas sem CMV, inclusive
+  // parciais) — a mesma fonte e o mesmo critério do alerta da mesa. O custo
+  // atual da base aparece na coluna; ele só entra nos números ao recalcular.
+  const temCusto = (l) => !(l.linhasSemCusto > 0);
   const contagem = {
     todos: linhas.length,
     semCusto: linhas.filter((l) => !temCusto(l)).length,
@@ -232,8 +235,8 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
   const parciais = linhas.filter((l) => l.custoParcial).length;
   const impacto = [
     { id: "produtos", rotulo: "Produtos vendidos", valor: String(linhas.length) },
-    { id: "semCusto", rotulo: "Sem custo", valor: String(contagem.semCusto), apoio: "custo ausente não vira zero", tom: contagem.semCusto ? "perigo" : undefined },
-    parciais ? { id: "parciais", rotulo: "Custo parcial", valor: String(parciais), apoio: "parte das vendas sem custo", tom: "atencao" } : null,
+    { id: "semCusto", rotulo: "Sem custo", valor: String(contagem.semCusto), apoio: "neste fechamento · custo ausente não vira zero", tom: contagem.semCusto ? "perigo" : undefined },
+    parciais ? { id: "parciais", rotulo: "Custo parcial", valor: String(parciais), apoio: "dos sem custo: parte das vendas sem custo", tom: "atencao" } : null,
     Number.isFinite(receitaSemCusto)
       ? {
           id: "receitaSemCusto",
@@ -251,7 +254,7 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
       title="Custos dos produtos vendidos"
       subtitle={
         base
-          ? `Base oficial: ${base.nome || base.slug} (#${base.id}) · usada também por: ${rotuloContas(consulta.dados.contas, clienteContaId)} · ${linhas.length} produto(s) vendido(s) · ${contagem.semCusto} sem custo`
+          ? `Base oficial: ${base.nome || base.slug} (#${base.id}) · usada também por: ${rotuloContas(consulta.dados.contas, clienteContaId)} · ${linhas.length} produto(s) vendido(s) · ${contagem.semCusto} sem custo neste fechamento`
           : "Base oficial vinculada à conta"
       }
       size="lg"
@@ -282,19 +285,29 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
         ) : null}
         {gravacao.estado === "gravado" && gravacao.resultado ? (
           <VFBanner
-            tone="success"
+            tone={recalculo === "falhou" ? "warning" : recalculo === "recalculando" ? "info" : "success"}
             role="status"
-            title={`${gravacao.resultado.aplicados.length} custo(s) gravado(s) na base ${gravacao.resultado.base?.nome || gravacao.resultado.base?.slug || ""}`}
+            data-testid="status-gravacao-custos"
+            title={
+              recalculo === "falhou"
+                ? "Os custos foram salvos, mas o fechamento precisa ser recalculado"
+                : `${gravacao.resultado.aplicados.length} custo(s) gravado(s) na base ${gravacao.resultado.base?.nome || gravacao.resultado.base?.slug || ""}${recalculo === "ok" ? " · fechamento recalculado" : ""}`
+            }
             actions={
-              onRecalcular ? (
+              onRecalcular && recalculo !== "ok" ? (
                 <VFButton size="sm" disabled={reprocessando} aria-busy={reprocessando ? "true" : undefined} onClick={onRecalcular}>
                   {reprocessando ? "Recalculando…" : "Recalcular com a base atual"}
                 </VFButton>
               ) : null
             }
           >
-            O fechamento aberto ainda mostra os custos anteriores. Recalcular usa as mesmas vendas gravadas com os custos de agora — sem consultar a Shopee.
-            Versões já salvas não mudam.
+            {recalculo === "recalculando"
+              ? "Recalculando o fechamento com a base atual — mesmas vendas gravadas, sem consultar a Shopee…"
+              : recalculo === "ok"
+                ? "Os indicadores já usam a base atual (mesmas vendas gravadas, sem consultar a Shopee). Os ajustes preenchidos foram mantidos; versões já salvas não mudam."
+                : recalculo === "falhou"
+                  ? "O recálculo automático não foi concluído. O fechamento em tela ainda usa os custos anteriores: recalcule com a base atual (sem consultar a Shopee)."
+                  : "O fechamento aberto ainda mostra os custos anteriores. Recalcular usa as mesmas vendas gravadas com os custos de agora — sem consultar a Shopee. Versões já salvas não mudam."}
           </VFBanner>
         ) : null}
 
@@ -350,7 +363,7 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
               </VFBanner>
             ) : null}
             <p className="vf-field__hint">
-              Fechamentos salvos mantêm os custos congelados. O fechamento aberto só muda depois de Recalcular com a base atual — sem consultar a Shopee.
+              Fechamentos salvos mantêm os custos congelados. Ao gravar, o fechamento aberto é recalculado com a base atual — mesmas vendas, sem consultar a Shopee.
             </p>
             <div className="vf-fin-custos__acoes">
               <VFButton variant="ghost" onClick={() => setConfirmando(false)} disabled={gravacao.estado === "gravando"}>

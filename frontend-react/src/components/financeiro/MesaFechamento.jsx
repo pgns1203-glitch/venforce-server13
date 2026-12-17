@@ -63,7 +63,6 @@ import { useModoSimulacao, BarraSimulacao, ModalProdutosSimulacao } from "./mesa
 import { modeloDoResumo } from "../../utils/financeiro/resultadoUnificado.js";
 import { FaixaEtapas, PainelFerramentas, SeletorVisao } from "./mesa/MesaV3.jsx";
 import { ContextoShopee, fatosDoContextoShopee } from "./mesa/ContextoShopee.jsx";
-import { linhasDeCusto } from "../../utils/financeiro/custosShopee.js";
 import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils/financeiro/pendenciasShopeeApi.js";
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
 import { PainelEtapas, AcaoPrincipal, ICONES } from "./mesa/PainelEtapas.jsx";
@@ -211,12 +210,21 @@ export function MesaFechamento({
   const pv = p || pSalvoShopee;
   // Recalcular com a base atual a partir da versão salva aberta: mesmas vendas,
   // ajustes e visão DELA (os campos da mesa estão vazios quando só se abriu a versão).
-  const recalcularComBaseAtual = () =>
-    f.reprocessarComBaseAtual(
-      !p && pSalvoShopee?.calculo
-        ? { ajustes: pSalvoShopee.calculo.ajustes || {}, visaoFinanceira: pSalvoShopee.summary?.visaoFinanceira, extracaoId: pSalvoShopee.extracao?.id ?? null }
-        : null
-    );
+  const fonteDoRecalculo = () =>
+    !p && pSalvoShopee?.calculo
+      ? { ajustes: pSalvoShopee.calculo.ajustes || {}, visaoFinanceira: pSalvoShopee.summary?.visaoFinanceira, extracaoId: pSalvoShopee.extracao?.id ?? null }
+      : null;
+  const recalcularComBaseAtual = () => f.reprocessarComBaseAtual(fonteDoRecalculo());
+  // Gestão de custos gravou na base: recalcula SOZINHO com a extração gravada
+  // e a base atual (sem Shopee), mantendo os ajustes — os indicadores mudam
+  // juntos. Falhou: os custos ficam salvos e a mesa pede o recálculo.
+  const [recalculoAposCustos, setRecalculoAposCustos] = useState(null); // null | recalculando | ok | falhou
+  async function recalcularAposGravarCustos() {
+    f.marcarCustosAlterados();
+    setRecalculoAposCustos("recalculando");
+    const ok = await f.reprocessarComBaseAtual(fonteDoRecalculo(), { aposGravarCustos: true });
+    setRecalculoAposCustos(ok === true ? "ok" : ok === false ? "falhou" : null);
+  }
   const visaoShopee = pv?.summary?.visaoFinanceira || "concluidas";
   const [trocandoVisao, setTrocandoVisao] = useState(false);
   const [abaDetalheShopee, setAbaDetalheShopee] = useState("comercial");
@@ -342,8 +350,10 @@ export function MesaFechamento({
     [salvo.detailedRows, salvo.summary]
   );
   const linhas = pv ? linhasMemoria : summary ? linhasSalvas : [];
-  const unmatchedIds = p ? p.unmatchedIds : salvo.unmatchedIds;
-  const pend = summary ? resumoDePendencias(summary, { unmatchedIds, unmatchedCosts: p?.unmatchedCosts }) : { produtos: 0, receitaSemCusto: null };
+  // Pendências do resultado EM TELA (o processado ou a versão aberta): a mesma
+  // fonte do alerta, do card Gestão de custos e da lista de custos.
+  const unmatchedIds = pv && Array.isArray(pv.unmatchedIds) ? pv.unmatchedIds : p ? p.unmatchedIds : salvo.unmatchedIds;
+  const pend = summary ? resumoDePendencias(summary, { unmatchedIds, unmatchedCosts: pv?.unmatchedCosts }) : { produtos: 0, receitaSemCusto: null };
 
   const legado = `financeiro.html?cliente=${encodeURIComponent(clienteSlug || "")}`;
   const conta = contaNome || (clienteContaId ? `Operação #${clienteContaId}` : null);
@@ -919,7 +929,7 @@ export function MesaFechamento({
   // Custos na base oficial: a partir do resultado Shopee em tela (produtos vendidos).
   const custosDisponiveis = shopeeApi && !!pv?.detailedRows?.length && !!f.statusShopee.base?.vinculada;
   // (sem hook: este trecho vem depois de retornos antecipados da mesa)
-  const semCustoShopee = custosDisponiveis ? linhasDeCusto(pv.detailedRows).filter((l) => l.semCusto).length : 0;
+  const semCustoShopee = custosDisponiveis ? pend.produtos : 0;
   const barraVersao =
     shopeeApi && (versoesShopee.dados?.versoes?.length || entregaAtualShopee || pv) ? (
       <BarraVersaoShopee
@@ -959,11 +969,14 @@ export function MesaFechamento({
         {
           id: "custos",
           titulo: "Gestão de custos",
-          apoio: semCustoShopee ? `${semCustoShopee} produto(s) sem custo na base` : "Base oficial de custos da operação",
+          apoio: semCustoShopee ? `${semCustoShopee} produto(s) sem custo neste fechamento` : "Base oficial de custos da operação",
           tom: custosDisponiveis ? (semCustoShopee ? "warning" : "success") : null,
           disabled: !custosDisponiveis,
           motivo: !f.statusShopee.base?.vinculada ? "Sem base de custos vinculada" : "Disponível com o resultado em tela",
-          onClick: () => setDrawer("custos"),
+          onClick: () => {
+            setRecalculoAposCustos(null);
+            setDrawer("custos");
+          },
         },
         {
           id: "simular",
@@ -1624,7 +1637,8 @@ export function MesaFechamento({
           clienteContaId={clienteContaId}
           periodo={periodo}
           reprocessando={processando}
-          onCustosGravados={f.marcarCustosAlterados}
+          onCustosGravados={recalcularAposGravarCustos}
+          recalculo={recalculoAposCustos}
           onRecalcular={() => {
             setDrawer(null);
             setVersaoVista(null);

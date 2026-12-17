@@ -474,12 +474,13 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   const processar = useCallback(async (opcoes) => {
     const custosDaBaseAtual = opcoes?.custosDaBaseAtual === true;
     const fonte = modoShopeeApi && opcoes?.fonte && typeof opcoes.fonte === "object" ? opcoes.fonte : null;
+    const aposGravarCustos = modoShopeeApi && opcoes?.aposGravarCustos === true;
     if (!validacao.ok) {
       setErro({ mensagem: validacao.problemas[0], codigo: "validacao", status: 0 });
-      return;
+      return false;
     }
     // API Shopee: um processamento por vez (o backend também recusa com 409).
-    if (modoShopeeApi && abortRef.current && estadoRef.current === "processando") return;
+    if (modoShopeeApi && abortRef.current && estadoRef.current === "processando") return null;
     // De onde saem os pedidos (API Shopee):
     //  · versão salva aberta → a extração dela;
     //  · "Recalcular com a base atual" → SEMPRE a extração gravada (a do
@@ -498,7 +499,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
       extracaoUsada = extracaoDaTela ?? ultimaExtracaoShopee?.id ?? null;
       if (!extracaoUsada) {
         setErro({ mensagem: "Não há extração gravada deste mês para recalcular. Use Atualizar vendas pela Shopee, no Preparar.", codigo: "SEM_EXTRACAO_SALVA", status: 0 });
-        return;
+        return false;
       }
       origemUsada = "salva";
     } else {
@@ -511,6 +512,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     abortRef.current?.abort();
     const controlador = new AbortController();
     abortRef.current = controlador;
+    const estadoAntes = estadoRef.current;
 
     setEstado("processando");
     setErro(null);
@@ -568,9 +570,9 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
             setSalvamentoBase({ estado: "erro", mensagem: err?.message || "Não foi possível salvar a base.", base: null });
             setProcessamento(null);
             setEstado("form");
-            return;
+            return false;
           }
-          if (controlador.signal.aborted) return;
+          if (controlador.signal.aborted) return null;
         }
         resposta = await processarFechamentoApi(
           {
@@ -601,17 +603,29 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
         if (mkt === "meli") form.append("additionalCosts", String(ajustes.additionalCosts || "0"));
         resposta = await processarFechamento(form, { signal: controlador.signal });
       }
-      if (controlador.signal.aborted) return;
+      if (controlador.signal.aborted) return null;
       contextoDoProcessamentoRef.current = { clienteSlug, clienteContaId, periodo, marketplace: mkt, fonteVendas };
       setProcessamento(resposta);
       setEstado("preview");
+      return true;
     } catch (err) {
-      if (err?.name === "AbortError") return;
+      if (err?.name === "AbortError") return null;
+      const normalizado = normalizarErro(err);
+      if (aposGravarCustos) {
+        // Os custos JÁ estão na base: o resultado anterior continua em tela,
+        // marcado como desatualizado (salvar fica bloqueado), e o erro diz
+        // exatamente isso — nada some da mesa.
+        setCustosDesatualizadosDe(processamentoAtualRef.current);
+        setErro({ ...normalizado, mensagem: `Os custos foram salvos, mas o fechamento precisa ser recalculado. ${normalizado?.mensagem || ""}`.trim() });
+        setEstado(processamentoAtualRef.current ? (estadoAntes === "processando" ? "preview" : estadoAntes) : "form");
+        return false;
+      }
       // Reprocessamento que falhou não deixa o resultado ANTERIOR na tela
       // como se fosse o atual.
       setProcessamento(null);
-      setErro(normalizarErro(err));
+      setErro(normalizado);
       setEstado("form");
+      return false;
     }
   }, [validacao, arquivos, mkt, clienteSlug, clienteId, clienteContaId, periodo, ajustes, modoApi, modoShopeeApi, fonteVendas, custosOrigemApi, temBaseApi, salvaBaseAoProcessar, nomeBase, base, statusApi, origemShopee, ultimaExtracaoShopee, statusShopee.recarregar, processamento?.summary?.visaoFinanceira, processamento?.extracao?.id]);
 
@@ -952,7 +966,9 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
     // (ex.: depois de corrigir a base vinculada). Nenhum endpoint novo.
     reprocessar: () => processar({ forcar: true }),
     // Depois de corrigir custos na base (pendências / "+ Custo").
-    reprocessarComBaseAtual: (fonte = null) => processar({ custosDaBaseAtual: true, fonte }),
+    // `extra.aposGravarCustos`: recálculo automático logo depois de gravar
+    // custos na base (falha mantém o resultado anterior, marcado).
+    reprocessarComBaseAtual: (fonte = null, extra = {}) => processar({ custosDaBaseAtual: true, fonte, ...extra }),
     // Custos alterados na base depois do resultado em tela.
     custosDesatualizados,
     marcarCustosAlterados,

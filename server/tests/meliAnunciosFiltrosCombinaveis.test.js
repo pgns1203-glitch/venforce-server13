@@ -129,15 +129,45 @@ function respostaFalsa() {
     );
   });
 
+  await caso("sem_promocao: complemento de em_promocao", async () => {
+    assert.strictEqual(
+      familiaService.construirFiltroBase({ clienteId: 1, filtro: "sem_promocao" }).matchSql,
+      "COALESCE(b.preco_original > b.preco, false) = false"
+    );
+  });
+
+  await caso("normalizarFiltros aceita sem_promocao junto com em_promocao", async () => {
+    assert.deepStrictEqual(
+      familiaService.normalizarFiltros("sem_promocao,em_promocao"),
+      ["sem_promocao", "em_promocao"]
+    );
+  });
+
+  await caso("em_promocao e sem_promocao combinam por OU (mesmo eixo)", async () => {
+    const r = familiaService.construirFiltroBase({ clienteId: 1, filtro: "em_promocao,sem_promocao" });
+    assert.strictEqual(
+      r.matchSql,
+      "((b.preco_original IS NOT NULL AND b.preco_original > b.preco) OR COALESCE(b.preco_original > b.preco, false) = false)"
+    );
+  });
+
+  await caso("sem_promocao com eixo diferente combina por E (fora de eixo primeiro)", async () => {
+    const r = familiaService.construirFiltroBase({ clienteId: 1, filtro: "sem_promocao,sem_sku" });
+    assert.strictEqual(
+      r.matchSql,
+      "(b.sku IS NULL OR b.sku = '') AND COALESCE(b.preco_original > b.preco, false) = false"
+    );
+  });
+
   await caso("eixos novos combinam por E com os outros; OU fica dentro de cada eixo", async () => {
     const r = familiaService.construirFiltroBase({
       clienteId: 1, filtro: "em_promocao,catalogo,tradicional,score_baixo,score_medio,agrupado,sem_sku",
     });
     const partes = [
-      "(b.preco_original IS NOT NULL AND b.preco_original > b.preco)",
       "(b.sku IS NULL OR b.sku = '')",
       "(COALESCE(b.score_venforce, 0) < 60 OR (COALESCE(b.score_venforce, 0) >= 60 AND COALESCE(b.score_venforce, 0) < 80))",
       "(b.catalog_listing = true OR COALESCE(b.catalog_listing, false) = false)",
+      "(b.preco_original IS NOT NULL AND b.preco_original > b.preco)",
       "b.family_id IS NOT NULL",
     ];
     assert.strictEqual(r.matchSql, partes.join(" AND "));
@@ -169,6 +199,28 @@ function respostaFalsa() {
     }
   });
 
+  await caso("LISTAR_CHAVES_FILTRADAS e LISTAR_AGRUPADO_PAGINA aplicam sem_promocao", async () => {
+    const pool = require("../config/database");
+    const queryOriginal = pool.query;
+    const sqls = [];
+    pool.query = async (sql) => { sqls.push(String(sql).replace(/\s+/g, " ")); return { rows: [] }; };
+    try {
+      await familiaService.listarChavesFiltradas({ clienteId: 1, filtro: "sem_promocao" });
+      await familiaService.listarAgrupado({ clienteId: 1, filtro: "sem_promocao" });
+      for (const marca of ["-- LISTAR_CHAVES_FILTRADAS", "-- LISTAR_AGRUPADO_PAGINA"]) {
+        const q = sqls.find((s) => s.includes(marca));
+        assert.ok(q, marca);
+        const base = q.slice(q.indexOf("WITH base AS"), q.indexOf("FROM meli_anuncios a"));
+        for (const col of ["a.preco", "a.preco_original"]) {
+          assert.ok(base.includes(col), `${marca} precisa de ${col} na CTE base`);
+        }
+        assert.ok(q.includes("COALESCE(b.preco_original > b.preco, false) = false"), marca);
+      }
+    } finally {
+      pool.query = queryOriginal;
+    }
+  });
+
   await caso("listagem plana (listarAnuncios) aceita os mesmos valores novos", async () => {
     const pool = require("../config/database");
     const queryOriginal = pool.query;
@@ -176,6 +228,7 @@ function respostaFalsa() {
       catalogo: "catalog_listing = true",
       tradicional: "COALESCE(catalog_listing, false) = false",
       em_promocao: "(preco_original IS NOT NULL AND preco_original > preco)",
+      sem_promocao: "COALESCE(preco_original > preco, false) = false",
       agrupado: "(user_product_id IS NOT NULL AND EXISTS (",
     };
     try {

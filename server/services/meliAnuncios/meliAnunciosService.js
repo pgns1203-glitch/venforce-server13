@@ -362,7 +362,7 @@ async function contextoDosItens(clienteId, itemIds) {
 // Listagem paginada com filtros. Filtros possíveis em `filtro`:
 //   sem_fotos | score_baixo | sem_sku | ficha_incompleta | pausados |
 //   score_muito_bom | score_medio | mercado_full | sem_agrupamento |
-//   agrupado | catalogo | tradicional | em_promocao
+//   agrupado | catalogo | tradicional | em_promocao | sem_promocao
 // (score_muito_bom/score_medio/mercado_full foram adicionados junto com os
 // cards de KPI clicáveis da listagem — mesmos limiares 60/80 já usados em
 // scoreClasse() no front; sem_agrupamento alimenta a aba da visão agrupada.)
@@ -466,6 +466,9 @@ async function listarAnuncios({
       break;
     case "em_promocao":
       where.push(`(preco_original IS NOT NULL AND preco_original > preco)`);
+      break;
+    case "sem_promocao":
+      where.push(`COALESCE(preco_original > preco, false) = false`);
       break;
     default:
       break;

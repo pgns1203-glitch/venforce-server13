@@ -1452,7 +1452,7 @@
     tipo: { rotulo: "Tipo", icone: IC.grupo, opcoes: [{ v: "agrupado", r: "Grupo" }, { v: "sem_agrupamento", r: "Unitário" }] },
   };
   var MAIS_FILTROS = [
-    { v: "em_promocao", r: "Em promoção" }, { v: "sem_custo", r: "Sem custo" }, { v: "sem_sku", r: "Sem SKU" }, { v: "mercado_full", r: "Mercado Full" },
+    { v: "em_promocao", r: "Em promoção" }, { v: "sem_promocao", r: "Sem promoção" }, { v: "sem_custo", r: "Sem custo" }, { v: "sem_sku", r: "Sem SKU" }, { v: "mercado_full", r: "Mercado Full" },
   ];
   var FAIXAS_SCORE = [
     { v: "score_baixo", r: "Baixo", meta: "abaixo de 60" }, { v: "score_medio", r: "Médio", meta: "de 60 a 79" }, { v: "score_muito_bom", r: "Muito bom", meta: "80 ou mais" },

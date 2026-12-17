@@ -72,7 +72,7 @@ function Grupo({ id, numero, titulo, contagem, explicacao, children }) {
   );
 }
 
-export function PendenciasCusto({ linhas, processamento, marketplace, contexto = {}, base = null, onReprocessar, reprocessando = false }) {
+export function PendenciasCusto({ linhas, processamento, marketplace, contexto = {}, base = null, onReprocessar, onCustosAlterados = null, reprocessando = false }) {
   const pendencias = useMemo(
     () => agruparPendencias(linhas, { unmatchedCosts: processamento?.unmatchedCosts }),
     [linhas, processamento]
@@ -81,6 +81,11 @@ export function PendenciasCusto({ linhas, processamento, marketplace, contexto =
 
   const [registrados, setRegistrados] = useState({});
   const [gravadasLote, setGravadasLote] = useState(0);
+  const totalGravado = Object.keys(registrados).length + gravadasLote;
+  // Custo gravado na base: o resultado em tela ficou desatualizado.
+  useEffect(() => {
+    if (totalGravado > 0) onCustosAlterados?.();
+  }, [totalGravado, onCustosAlterados]);
   const [verTodas, setVerTodas] = useState(false);
   const [preferencia, setPreferencia] = useState(null); // null | "portal" | "planilha"
   const [padrao, setPadrao] = useState(null);

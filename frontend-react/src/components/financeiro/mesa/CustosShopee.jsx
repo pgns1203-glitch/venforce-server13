@@ -44,7 +44,7 @@ function rotuloContas(contas, contaId) {
   return outras.map((c) => `${c.cliente}${c.conta ? ` · ${c.conta}` : ""}`).join(", ");
 }
 
-export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId, periodo, onRecalcular = null, reprocessando = false, onClose }) {
+export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId, periodo, onRecalcular = null, onCustosGravados = null, reprocessando = false, onClose }) {
   const linhas = useMemo(() => linhasDeCusto(processamento?.detailedRows), [processamento]);
   const [consulta, setConsulta] = useState({ carregando: true, dados: null, erro: null });
   const [rodada, setRodada] = useState(0);
@@ -206,6 +206,8 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
         itens: lote.itens,
       });
       setGravacao({ estado: "gravado", erro: null, resultado: r });
+      // O resultado em tela foi calculado com os custos anteriores.
+      onCustosGravados?.();
       setConfirmando(false);
       setEdicoes({});
       setSelecionadas(new Set());
@@ -215,7 +217,7 @@ export function PainelCustosShopee({ processamento, clienteSlug, clienteContaId,
       setConfirmando(false);
       if (err?.codigo === "CUSTO_MUDOU") setRodada((n) => n + 1);
     }
-  }, [clienteSlug, clienteContaId, periodo, lote]);
+  }, [clienteSlug, clienteContaId, periodo, lote, onCustosGravados]);
 
   const confirmacaoRef = useRef(null);
   useEffect(() => {

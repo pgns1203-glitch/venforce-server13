@@ -2180,3 +2180,118 @@ describe("Mesa · custos na base oficial pelo Financeiro Shopee (E4)", () => {
     expect(within(p).getByRole("button", { name: /na base oficial/ })).toBeDisabled();
   });
 });
+
+// Incidente 17/12/2026: o botão do Preparar devolvia o
+// resultado guardado na sessão sem consultar o servidor — custos gravados na
+// base não entravam e "Atualizar vendas pela Shopee" não extraía de novo.
+describe("Mesa · API Shopee: processar sempre consulta o servidor (incidente 17/12)", () => {
+  const CONSULTA = {
+    ok: true,
+    base: { id: 3, slug: "base-zenite", nome: "Base Zenite" },
+    contas: [{ cliente: "Zenite", conta: "Shopee Zenite", contaId: 42 }],
+    custos: [{ item: "10", model: "", atual: { custo: 20, imposto: 12 }, conflito: null }],
+  };
+
+  beforeEach(() => {
+    shopeeApi.status.mockResolvedValue(STATUS_SHOPEE_OK);
+    shopeeApi.processar.mockResolvedValue(respostaShopeeApi());
+    shopeeApi.versoes.mockResolvedValue({ ok: true, versoes: [], entregaAtual: null });
+    shopeeApi.consultarCustos.mockResolvedValue(CONSULTA);
+    shopeeApi.aplicarCustos.mockResolvedValue({ ok: true, lote: "x", base: CONSULTA.base, aplicados: [{ item: "10", model: "", acao: "atualizado", custoAnterior: 20, custoNovo: 35 }] });
+  });
+
+  async function processarPrimeiraVez(usuario) {
+    rede.requisitar.mockResolvedValue(vinculosCom({ marketplace: "shopee", contaId: 42 }));
+    render(<MesaFechamento {...props} marketplace="shopee" />);
+    await within(painel()).findByText("Base Zenite · vinculada");
+    const drawer = await abrirPreparo(usuario, { origem: "api" });
+    await within(drawer).findByText("Conta autorizada e apta ao processamento");
+    await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await screen.findByTestId("resultado-shopee-api");
+    expect(shopeeApi.processar).toHaveBeenCalledTimes(1);
+  }
+
+  async function reabrirPreparo(usuario) {
+    await usuario.click(screen.getByRole("button", { name: /: Base de custos$/ }));
+    return screen.getByRole("dialog", { name: "Preparar fechamento" });
+  }
+
+  async function gravarCusto(usuario) {
+    await usuario.click(screen.getByRole("button", { name: "Gestão de custos" }));
+    const p = await screen.findByTestId("painel-custos-shopee");
+    await within(p).findByText("R$ 20,00");
+    await usuario.type(within(p).getByRole("textbox", { name: /Novo custo de Tenda/ }), "35");
+    await usuario.click(within(p).getByRole("button", { name: /Gravar 1 custo\(s\) na base oficial/ }));
+    await usuario.click(within(within(p).getByTestId("confirmacao-custos")).getByRole("button", { name: "Gravar na base" }));
+    await within(p).findByText(/1 custo\(s\) gravado\(s\) na base Base Zenite/);
+    return p;
+  }
+
+  it("o botão do Preparar com a extração gravada chama o servidor de novo (nada vem da sessão)", async () => {
+    const usuario = userEvent.setup();
+    await processarPrimeiraVez(usuario);
+    const drawer = await reabrirPreparo(usuario);
+    await usuario.click(within(drawer).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ clienteContaId: 42, periodo: "2026-08", origem: "salva", extracaoId: 501 });
+    // De novo, com os mesmos ajustes: continua consultando o servidor.
+    const drawer2 = await reabrirPreparo(usuario);
+    await usuario.click(within(drawer2).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(3));
+  });
+
+  it("'Atualizar vendas pela Shopee' sempre faz uma nova extração, mesmo com os mesmos ajustes", async () => {
+    const usuario = userEvent.setup();
+    await processarPrimeiraVez(usuario);
+    expect(shopeeApi.processar.mock.calls[0][0]).toMatchObject({ origem: "shopee", extracaoId: null });
+    for (const chamada of [2, 3]) {
+      const drawer = await reabrirPreparo(usuario);
+      await usuario.click(within(drawer).getByRole("radio", { name: /Atualizar vendas pela Shopee/ }));
+      await usuario.click(within(drawer).getByRole("button", { name: "Atualizar vendas pela Shopee" }));
+      await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(chamada));
+      expect(shopeeApi.processar.mock.calls[chamada - 1][0]).toMatchObject({ origem: "shopee", extracaoId: null });
+    }
+  });
+
+  it("'Recalcular com a base atual' reutiliza a extração gravada mesmo com 'Atualizar vendas' marcado (nunca extrai)", async () => {
+    const usuario = userEvent.setup();
+    await processarPrimeiraVez(usuario);
+    const drawer = await reabrirPreparo(usuario);
+    await usuario.click(within(drawer).getByRole("radio", { name: /Atualizar vendas pela Shopee/ }));
+    await usuario.click(within(drawer).getByRole("button", { name: "Cancelar" }));
+    const p = await gravarCusto(usuario);
+    await usuario.click(within(p).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
+  });
+
+  it("custo gravado marca o resultado em tela como desatualizado e bloqueia salvar até recalcular", async () => {
+    const usuario = userEvent.setup();
+    await processarPrimeiraVez(usuario);
+    expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeEnabled();
+    await gravarCusto(usuario);
+    await usuario.keyboard("{Escape}");
+    const aviso = await screen.findByTestId("aviso-custos-desatualizados");
+    expect(aviso).toHaveTextContent("Custos alterados depois deste cálculo");
+    expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeDisabled();
+    await usuario.click(within(aviso).getByRole("button", { name: "Recalcular com a base atual" }));
+    await waitFor(() => expect(shopeeApi.processar).toHaveBeenCalledTimes(2));
+    expect(shopeeApi.processar.mock.calls[1][0]).toMatchObject({ origem: "salva", extracaoId: 501 });
+    await waitFor(() => expect(screen.queryByTestId("aviso-custos-desatualizados")).not.toBeInTheDocument());
+    expect(within(painel()).getByRole("button", { name: /Salvar nova versão/ })).toBeEnabled();
+    expect(shopeeApi.salvar).not.toHaveBeenCalled();
+  });
+
+  it("mostra que está atualizando enquanto o servidor responde (números antigos sinalizados)", async () => {
+    const usuario = userEvent.setup();
+    await processarPrimeiraVez(usuario);
+    let responder;
+    shopeeApi.processar.mockImplementationOnce(() => new Promise((r) => { responder = r; }));
+    const drawer = await reabrirPreparo(usuario);
+    await usuario.click(within(drawer).getByRole("button", { name: "Recalcular com a base atual" }));
+    expect(await screen.findByTestId("aviso-atualizando-shopee")).toHaveTextContent("Atualizando o fechamento");
+    expect(within(painel()).getAllByText("Processando…").length).toBeGreaterThan(0);
+    responder(respostaShopeeApi());
+    await waitFor(() => expect(screen.queryByTestId("aviso-atualizando-shopee")).not.toBeInTheDocument());
+  });
+});

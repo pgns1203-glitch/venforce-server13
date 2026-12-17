@@ -16,7 +16,7 @@
 // saem conforme a largura da lista (container query em financeiro.css) e
 // continuam visíveis na linha expandida.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMiniaturasProdutos } from "../../../hooks/useMiniaturasProdutos.js";
 import { useCustoRapido } from "../../../hooks/useCustoRapido.js";
 import { CustoRapido } from "./CustoRapido.jsx";
@@ -179,6 +179,7 @@ export function ProdutosMesa({
   baseDeCustos = null,
   onAbrirPendencias = null,
   onReprocessar = null,
+  onCustosAlterados = null,
   reprocessando = false,
 }) {
   const [filtro, setFiltro] = useState(pedido?.filtro || "todos");
@@ -218,6 +219,10 @@ export function ProdutosMesa({
     marketplace,
     habilitado: temSemCusto && (marketplace === "meli" || marketplace === "shopee"),
   });
+  // Custo salvo na base: o resultado em tela ficou desatualizado.
+  useEffect(() => {
+    if (custoRapido.quantidadeSalva > 0) onCustosAlterados?.();
+  }, [custoRapido.quantidadeSalva, onCustosAlterados]);
 
   if (!linhas.length) return null;
   const mudar = (fn) => (v) => { fn(v); setPagina(0); setAberta(null); };

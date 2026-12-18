@@ -169,26 +169,29 @@ async function listarRascunhos({ clienteId, clienteContaId = null, status = STAT
   return rows.map((r) => paraApi(r, { comDados: false }));
 }
 
-async function lerLinha(id, clienteId) {
+async function lerLinha(id, clienteId, opcoes = {}) {
   await ensureSchema();
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) throw erroHttp(400, "ID_INVALIDO", "Rascunho inválido.");
-  const { rows } = await db.query(
-    `SELECT * FROM meli_anuncio_rascunhos WHERE id = $1 AND cliente_id = $2`,
+  const executor = opcoes && opcoes.executor ? opcoes.executor : db;
+  const bloquear = !!(opcoes && opcoes.bloquear);
+  const { rows } = await executor.query(
+    `SELECT * FROM meli_anuncio_rascunhos WHERE id = $1 AND cliente_id = $2${bloquear ? " FOR UPDATE" : ""}`,
     [n, clienteId]
   );
   if (!rows.length) throw erroHttp(404, "RASCUNHO_NAO_ENCONTRADO", "Rascunho não encontrado.");
   return rows[0];
 }
 
-async function lerRascunho({ id, clienteId }) {
-  return paraApi(await lerLinha(id, clienteId));
+async function lerRascunho({ id, clienteId, executor = null, bloquear = false }) {
+  return paraApi(await lerLinha(id, clienteId, { executor, bloquear }));
 }
 
 // Salva o formulário. `versao` é a que o front leu: se outra aba salvou
 // depois, devolve 409 com a versão atual em vez de sobrescrever.
-async function atualizarRascunho({ id, clienteId, dados, versao, clienteContaId, userId = null }) {
-  const atual = await lerLinha(id, clienteId);
+async function atualizarRascunho({ id, clienteId, dados, versao, clienteContaId, userId = null, executor = null }) {
+  const q = executor || db;
+  const atual = await lerLinha(id, clienteId, { executor: q, bloquear: !!executor });
   if (atual.status !== STATUS.RASCUNHO) {
     throw erroHttp(409, "RASCUNHO_FECHADO", "Este rascunho já foi publicado ou arquivado.");
   }
@@ -196,7 +199,7 @@ async function atualizarRascunho({ id, clienteId, dados, versao, clienteContaId,
   if (!Number.isInteger(v)) throw erroHttp(400, "VERSAO_OBRIGATORIA", "Informe a versão do rascunho.");
   const d = normalizarDados(dados);
   const conta = clienteContaId === undefined ? atual.cliente_conta_id : clienteContaId || null;
-  const { rows } = await db.query(
+  const { rows } = await q.query(
     `UPDATE meli_anuncio_rascunhos
         SET dados_json = $1::jsonb, titulo = $2, cliente_conta_id = $3,
             versao = versao + 1, updated_by = $4, updated_at = NOW()

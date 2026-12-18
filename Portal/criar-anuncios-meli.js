@@ -78,6 +78,12 @@
     pendSeq: 0,
     ocupado: false, // validando/publicando
     carregandoForm: false, // preenchendo o formulário (não salva)
+    pedidosSeller: null, // cache da lista de pedidos ao seller do cliente
+    pedidoMsg: null, // { pedidoId, link, mensagem }
+    pedidoErro: null, // { rascunhoId, motivo }
+    revisaoSeller: null, // { pedido, revisao, aviso }
+    revisaoOpener: null,
+    modalAnteriorFoco: null,
   };
 
   function el(id) {
@@ -364,6 +370,11 @@
   async function onClienteChange() {
     CAM.clienteSlug = texto(el("cam-cliente").value);
     CAM.contaMlId = "";
+    CAM.pedidosSeller = null;
+    CAM.pedidoMsg = null;
+    CAM.pedidoErro = null;
+    CAM.revisaoSeller = null;
+    CAM.revisaoOpener = null;
     atualizarUrl();
     await carregarContasMl(CAM.clienteSlug);
     await carregarStatusConta();
@@ -406,6 +417,7 @@
       return;
     }
     var lista = resp.data.rascunhos || [];
+    await carregarPedidosSeller(true);
     count.textContent = lista.length ? lista.length + (lista.length === 1 ? " rascunho" : " rascunhos") : "";
     if (!lista.length) {
       box.innerHTML = emptyState("Nenhum rascunho em andamento. Comece clonando um anúncio ou do zero.");
@@ -423,7 +435,7 @@
           '<button type="button" class="cam-link-btn cam-rasc-abrir" data-id="' + escapeHtml(r.id) + '">' + escapeHtml(nome) + "</button></div></th>" +
           "<td>" + escapeHtml(rotuloOrigem(r)) + "</td>" +
           '<td title="' + escapeHtml(r.atualizadoEm || "") + '">' + escapeHtml(tempoRelativo(r.atualizadoEm)) + "</td>" +
-          "<td>" + situacaoRascunho(r) + "</td>" +
+          "<td>" + situacaoRascunho(r) + (rascunhoTemPedidoRespondido(r.id) ? ' <span class="vf-tag is-info cam-rasc-seller">Seller respondeu</span>' : "") + "</td>" +
           '<td class="cam-rasc-acoes"><button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cam-rasc-descartar" data-id="' + escapeHtml(r.id) + '" aria-label="Descartar rascunho ' + escapeHtml(nome) + '">Descartar</button></td>' +
           "</tr>";
       }).join("") +
@@ -529,8 +541,10 @@
     CAM.sujo = false;
     CAM.salvoEm = rascunho.atualizadoEm || null;
     CAM.pendencias = null;
+    CAM.pedidoErro = null;
     CAM.margem = null;
     CAM.promocoes = null;
+    atualizarSeloSellerNav();
     el("cam-conflict").hidden = true;
     el("cam-success").hidden = true;
     el("cam-validacao").hidden = true;
@@ -579,6 +593,11 @@
     calcularMargem();
     agendarOpcoesVenda();
     carregarPendencias();
+    carregarPedidosSeller().then(function () {
+      if (!CAM.rascunho || String(CAM.rascunho.id) !== String(rascunho.id)) return;
+      atualizarSeloSellerNav();
+      if (CAM.pendencias) renderPendencias();
+    }).catch(function () { /* pedidos não bloqueiam o editor */ });
     // Padrões que a tela aplica (tipo de anúncio, condição, obrigatórios da
     // categoria) entram no rascunho já, para as pendências baterem com a tela.
     if (!somenteLeitura() && jsonEstavel(coletarDados()) !== jsonEstavel(CAM.dados)) {
@@ -1969,6 +1988,7 @@
   // versão da tela. Pedidos em sequência: nunca dois PUT em voo.
   async function salvarAgora() {
     clearTimeout(CAM.salvarTimer);
+    CAM.salvarTimer = null;
     // Espera o PUT em voo (e qualquer outro que comece enquanto isso).
     while (CAM.salvando) {
       await CAM.salvando;
@@ -2091,6 +2111,407 @@
     description: "cam-description",
   };
 
+  // ═══ Pedido ao seller ══════════════════════════════════════════════════════
+
+  function formatarDataBr(iso) {
+    if (!iso) return "";
+    try {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function pedidosDoRascunho(id) {
+    if (!id || !Array.isArray(CAM.pedidosSeller)) return [];
+    return CAM.pedidosSeller.filter(function (p) {
+      return p && Array.isArray(p.rascunhoIds) && p.rascunhoIds.some(function (x) { return String(x) === String(id); });
+    });
+  }
+
+  function pedidoAtualDoRascunho(id) {
+    var lista = pedidosDoRascunho(id);
+    return lista.length ? lista[0] : null;
+  }
+
+  function rascunhoTemPedidoRespondido(id) {
+    return pedidosDoRascunho(id).some(function (p) { return p && p.status === "respondido"; });
+  }
+
+  function atualizarPedidoNoCache(pedido) {
+    if (!pedido || pedido.id == null) return;
+    if (!Array.isArray(CAM.pedidosSeller)) CAM.pedidosSeller = [];
+    var achou = false;
+    CAM.pedidosSeller = CAM.pedidosSeller.map(function (p) {
+      if (p && String(p.id) === String(pedido.id)) { achou = true; return pedido; }
+      return p;
+    });
+    if (!achou) CAM.pedidosSeller.unshift(pedido);
+  }
+
+  async function carregarPedidosSeller(recarregar) {
+    if (!CAM.clienteSlug) return [];
+    if (!recarregar && Array.isArray(CAM.pedidosSeller)) return CAM.pedidosSeller;
+    var resp = await api("/anuncios-meli/criacao/pedidos-seller?" + qsCliente());
+    if (resp.ok && resp.data && resp.data.ok && Array.isArray(resp.data.pedidos)) {
+      CAM.pedidosSeller = resp.data.pedidos;
+      return CAM.pedidosSeller;
+    }
+    return Array.isArray(CAM.pedidosSeller) ? CAM.pedidosSeller : [];
+  }
+
+  function atualizarSeloSellerNav() {
+    var link = document.querySelector('.cam-ed-nav a[data-secao="preco"]');
+    if (!link) return;
+    var selo = link.querySelector(".cam-nav-badge-seller");
+    var tem = !!(CAM.rascunho && rascunhoTemPedidoRespondido(CAM.rascunho.id));
+    if (!tem) {
+      if (selo) selo.remove();
+      return;
+    }
+    if (!selo) {
+      selo = document.createElement("span");
+      selo.className = "cam-nav-badge-seller";
+      selo.textContent = "Seller respondeu";
+      selo.setAttribute("aria-label", "Seller respondeu");
+      link.appendChild(selo);
+    }
+  }
+
+  function htmlBlocoPedidoSeller() {
+    var id = CAM.rascunho && CAM.rascunho.id;
+    if (!id) return "";
+    var pedido = pedidoAtualDoRascunho(id);
+    var erro = CAM.pedidoErro && String(CAM.pedidoErro.rascunhoId) === String(id) ? CAM.pedidoErro.motivo : "";
+    if (!pedido || (pedido.status !== "aberto" && pedido.status !== "respondido")) {
+      return '<div class="cam-pend-pedido" id="cam-pend-pedido">' +
+        '<button type="button" class="vf-btn vf-btn--secondary vf-btn--sm cam-pedido-pedir">Pedir ao seller</button>' +
+        (erro ? '<p class="cam-pedido-aviso is-danger" role="alert">' + escapeHtml(erro) + "</p>" : "") +
+        "</div>";
+    }
+    if (pedido.status === "aberto") {
+      var msg = CAM.pedidoMsg && String(CAM.pedidoMsg.pedidoId) === String(pedido.id) ? CAM.pedidoMsg : null;
+      var ate = formatarDataBr(pedido.expiraEm);
+      var html = '<div class="cam-pend-pedido" id="cam-pend-pedido" data-pedido="' + escapeHtml(pedido.id) + '">' +
+        '<p class="cam-pedido-status">Aguardando o seller' + (ate ? " · vale até " + escapeHtml(ate) : "") + "</p>";
+      if (msg && msg.link) {
+        html += '<label class="vf-field__label" for="cam-pedido-link">Link para o seller</label>' +
+          '<input type="text" id="cam-pedido-link" class="vf-input cam-pedido-link" readonly value="' + escapeHtml(msg.link) + '">';
+      }
+      html += '<div class="cam-pedido-acoes">' +
+        '<button type="button" class="vf-btn vf-btn--secondary vf-btn--sm cam-pedido-copiar" data-pedido="' + escapeHtml(pedido.id) + '">Copiar mensagem</button>' +
+        (msg && msg.link
+          ? '<a class="vf-btn vf-btn--secondary vf-btn--sm cam-pedido-abrir" href="' + escapeHtml(msg.link) + '" target="_blank" rel="noopener">Abrir link</a>'
+          : "") +
+        '<button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cam-pedido-cancelar" data-pedido="' + escapeHtml(pedido.id) + '">Cancelar pedido</button>' +
+        "</div>" +
+        (erro ? '<p class="cam-pedido-aviso is-danger" role="alert">' + escapeHtml(erro) + "</p>" : "") +
+        "</div>";
+      return html;
+    }
+    return '<div class="cam-pend-pedido" id="cam-pend-pedido" data-pedido="' + escapeHtml(pedido.id) + '">' +
+      '<p class="cam-pedido-status">O seller respondeu</p>' +
+      '<button type="button" class="vf-btn vf-btn--primary vf-btn--sm cam-pedido-revisar" data-pedido="' + escapeHtml(pedido.id) + '">Revisar e aplicar</button>' +
+      "</div>";
+  }
+
+  async function pedirAoSeller(btn) {
+    if (!CAM.rascunho) return;
+    var id = CAM.rascunho.id;
+    if (btn) { btn.disabled = true; btn.classList.add("is-loading"); btn.setAttribute("aria-busy", "true"); }
+    CAM.pedidoErro = null;
+    try {
+      var salvo = await salvarAgora();
+      if (!salvo) return;
+      var resp = await api("/anuncios-meli/criacao/pedidos-seller", {
+        method: "POST",
+        body: { clienteSlug: CAM.clienteSlug, rascunhoIds: [id] },
+      });
+      var data = resp.data || {};
+      if (!resp.ok || !data.ok) {
+        CAM.pedidoErro = { rascunhoId: id, motivo: data.motivo || "Não foi possível pedir ao seller." };
+        renderPendencias();
+        return;
+      }
+      var ignorados = Array.isArray(data.ignorados) ? data.ignorados : [];
+      var ignorado = ignorados.find(function (x) { return x && String(x.rascunhoId) === String(id); });
+      if (ignorado) {
+        if (data.pedido) atualizarPedidoNoCache(data.pedido);
+        CAM.pedidoErro = { rascunhoId: id, motivo: ignorado.motivo || "Este rascunho ficou de fora do pedido." };
+        renderPendencias();
+        return;
+      }
+      var pedido = data.pedido;
+      if (!pedido || pedido.id == null) {
+        CAM.pedidoErro = { rascunhoId: id, motivo: "Não foi possível criar o pedido ao seller." };
+        renderPendencias();
+        return;
+      }
+      atualizarPedidoNoCache(pedido);
+      var msgResp = await api("/anuncios-meli/criacao/pedidos-seller/" + encodeURIComponent(pedido.id) + "/mensagem?" + qsCliente() + "&base=" + encodeURIComponent(window.location.origin));
+      var msgData = msgResp.data || {};
+      if (msgResp.ok && msgData.ok && msgData.link && msgData.mensagem) {
+        CAM.pedidoMsg = { pedidoId: pedido.id, link: msgData.link, mensagem: msgData.mensagem };
+      } else {
+        CAM.pedidoErro = { rascunhoId: id, motivo: msgData.motivo || "Pedido criado, mas não foi possível gerar a mensagem." };
+      }
+      if (CAM.rascunho && String(CAM.rascunho.id) === String(id)) renderPendencias();
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  async function obterMensagemPedido(pedidoId) {
+    if (CAM.pedidoMsg && String(CAM.pedidoMsg.pedidoId) === String(pedidoId) && CAM.pedidoMsg.mensagem) return CAM.pedidoMsg;
+    var resp = await api("/anuncios-meli/criacao/pedidos-seller/" + encodeURIComponent(pedidoId) + "/mensagem?" + qsCliente() + "&base=" + encodeURIComponent(window.location.origin));
+    var data = resp.data || {};
+    if (!resp.ok || !data.ok || !data.link || !data.mensagem) return { motivo: data.motivo || "Não foi possível gerar a mensagem." };
+    CAM.pedidoMsg = { pedidoId: pedidoId, link: data.link, mensagem: data.mensagem };
+    return CAM.pedidoMsg;
+  }
+
+  async function copiarMensagemSeller(btn) {
+    var pedidoId = btn && btn.getAttribute("data-pedido");
+    if (!pedidoId) {
+      var atual = pedidoAtualDoRascunho(CAM.rascunho && CAM.rascunho.id);
+      if (!atual) return;
+      pedidoId = atual.id;
+    }
+    var msg = await obterMensagemPedido(pedidoId);
+    if (!msg || msg.motivo) {
+      toast((msg && msg.motivo) || "Não foi possível copiar a mensagem.", "danger");
+      return;
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      toast("Não foi possível copiar.", "danger");
+      return;
+    }
+    navigator.clipboard.writeText(msg.mensagem).then(
+      function () { toast("Mensagem copiada."); },
+      function () { toast("Não foi possível copiar."); }
+    );
+  }
+
+  async function cancelarPedidoSeller(btn) {
+    var pedidoId = btn && btn.getAttribute("data-pedido");
+    if (!pedidoId) return;
+    var ok = true;
+    if (window.VF && typeof window.VF.confirm === "function") {
+      ok = await window.VF.confirm({
+        title: "Cancelar pedido ao seller?",
+        message: "O link enviado deixa de funcionar.",
+        confirmLabel: "Cancelar pedido",
+        cancelLabel: "Voltar",
+        tone: "danger",
+      });
+    }
+    if (!ok) return;
+    var resp = await api("/anuncios-meli/criacao/pedidos-seller/" + encodeURIComponent(pedidoId) + "/cancelar", {
+      method: "POST",
+      body: { clienteSlug: CAM.clienteSlug },
+    });
+    var data = resp.data || {};
+    if (!resp.ok || !data.ok) {
+      toast(data.motivo || "Não foi possível cancelar o pedido.", "danger");
+      return;
+    }
+    if (data.pedido) atualizarPedidoNoCache(data.pedido);
+    CAM.pedidoMsg = null;
+    CAM.pedidoErro = null;
+    toast("Pedido ao seller cancelado.");
+    if (CAM.pendencias) renderPendencias();
+    else atualizarSeloSellerNav();
+  }
+
+  function renderRevisaoSeller() {
+    var box = el("cam-pedido-revisao");
+    if (!box) return;
+    var rev = CAM.revisaoSeller;
+    if (!rev || !rev.pedido) { box.innerHTML = ""; return; }
+    var atualId = CAM.rascunho && CAM.rascunho.id;
+    var grupos = (Array.isArray(rev.revisao) ? rev.revisao : []).slice();
+    grupos.sort(function (a, b) {
+      var aa = String(a && a.rascunhoId) === String(atualId) ? 0 : 1;
+      var bb = String(b && b.rascunhoId) === String(atualId) ? 0 : 1;
+      return aa - bb;
+    });
+    var html = "";
+    if (rev.aviso) html += '<p class="cam-revisao-aviso vf-alert is-warning" role="alert">' + escapeHtml(rev.aviso) + "</p>";
+    if (!grupos.length) html += '<p class="vf-field__hint">Nenhuma resposta para aplicar.</p>';
+    html += grupos.map(function (g) {
+      var atual = String(g && g.rascunhoId) === String(atualId);
+      var itens = Array.isArray(g && g.itens) ? g.itens : [];
+      return '<section class="cam-revisao-grupo" data-rascunho-id="' + escapeHtml(g && g.rascunhoId) + '">' +
+        '<div class="cam-revisao-titulo"><h3>' + escapeHtml((g && g.titulo) || "Sem título") + "</h3>" +
+        (atual ? '<span class="vf-tag is-info">Este anúncio</span>' : "") + "</div>" +
+        (itens.length
+          ? '<dl class="cam-revisao-itens">' + itens.map(function (it) {
+              var de = it.de == null || it.de === "" ? "—" : String(it.de);
+              var para = it.para == null || it.para === "" ? "—" : String(it.para);
+              return '<div class="cam-revisao-item">' +
+                '<dt class="cam-revisao-rotulo">' + escapeHtml(it.rotulo || it.id || "") + "</dt>" +
+                '<dd class="cam-revisao-valores"><span class="cam-revisao-de">' + escapeHtml(de) +
+                '</span><span class="cam-revisao-seta" aria-hidden="true"> → </span><span class="cam-revisao-para">' + escapeHtml(para) + "</span></dd></div>";
+            }).join("") + "</dl>"
+          : '<p class="vf-field__hint">Nenhuma resposta.</p>') +
+        "</section>";
+    }).join("");
+    box.innerHTML = html;
+  }
+
+  function abrirModalRevisao() {
+    var modal = el("cam-pedido-modal");
+    if (!modal) return;
+    if (modal.hidden) {
+      CAM.modalAnteriorFoco = document.activeElement;
+      modal.hidden = false;
+    }
+    var dlg = modal.querySelector('[role="dialog"]');
+    if (dlg && typeof dlg.focus === "function") dlg.focus();
+  }
+
+  function fecharModalRevisao() {
+    var modal = el("cam-pedido-modal");
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    CAM.revisaoSeller = null;
+    var alvo = CAM.revisaoOpener;
+    CAM.revisaoOpener = null;
+    if (alvo && !alvo.isConnected) {
+      alvo = document.querySelector(".cam-pedido-revisar, .cam-pedido-pedir, .cam-pedido-cancelar") || null;
+    }
+    if (alvo && alvo.isConnected && typeof alvo.focus === "function") alvo.focus();
+    else if (CAM.modalAnteriorFoco && CAM.modalAnteriorFoco.isConnected && typeof CAM.modalAnteriorFoco.focus === "function") CAM.modalAnteriorFoco.focus();
+    CAM.modalAnteriorFoco = null;
+  }
+
+  async function salvarPendenteAntesDeRevisao() {
+    if (!CAM.rascunho) return true;
+    if (!(CAM.sujo || CAM.salvarTimer != null || CAM.salvando || CAM.conflito)) return true;
+    return (await salvarAgora()) === true;
+  }
+
+  function avisarFalhaSalvarRevisao(texto) {
+    toast(texto || "Não foi possível salvar suas alterações antes de revisar.", CAM.conflito ? "warning" : "danger");
+  }
+
+  async function carregarRevisaoSeller(pedidoId, aviso) {
+    if (!(await salvarPendenteAntesDeRevisao())) {
+      avisarFalhaSalvarRevisao(CAM.conflito
+        ? "Este rascunho foi alterado em outra aba. Recarregue antes de revisar as respostas."
+        : "Não foi possível salvar suas alterações antes de revisar as respostas.");
+      return false;
+    }
+    var resp = await api("/anuncios-meli/criacao/pedidos-seller/" + encodeURIComponent(pedidoId) + "?" + qsCliente());
+    var data = resp.data || {};
+    if (!resp.ok || !data.ok) {
+      toast(data.motivo || "Não foi possível carregar a revisão.", "danger");
+      return false;
+    }
+    CAM.revisaoSeller = { pedido: data.pedido, revisao: Array.isArray(data.revisao) ? data.revisao : [], aviso: aviso || "" };
+    if (data.pedido) atualizarPedidoNoCache(data.pedido);
+    renderRevisaoSeller();
+    abrirModalRevisao();
+    return true;
+  }
+
+  async function abrirRevisaoSeller(btn) {
+    var pedidoId = btn && btn.getAttribute("data-pedido");
+    if (!pedidoId) {
+      var atual = pedidoAtualDoRascunho(CAM.rascunho && CAM.rascunho.id);
+      if (!atual) return;
+      pedidoId = atual.id;
+    }
+    CAM.revisaoOpener = btn || document.activeElement || null;
+    var ok = await carregarRevisaoSeller(pedidoId, "");
+    if (!ok) CAM.revisaoOpener = null;
+  }
+
+  async function recarregarRascunhoAposAplicar() {
+    if (!CAM.rascunho) return;
+    var id = CAM.rascunho.id;
+    clearTimeout(CAM.salvarTimer);
+    CAM.salvarTimer = null;
+    CAM.sujo = false;
+    try {
+      if (CAM.salvando) await CAM.salvando;
+    } catch (e) { /* ignora */ }
+    if (!CAM.rascunho || String(CAM.rascunho.id) !== String(id)) return;
+    var resp = await api("/anuncios-meli/criacao/rascunhos/" + encodeURIComponent(id) + "?" + qsCliente());
+    if (!resp.ok || !resp.data || !resp.data.ok) {
+      toast((resp.data && resp.data.motivo) || "Não foi possível recarregar o rascunho.");
+      return;
+    }
+    CAM.sujo = false;
+    CAM.conflito = false;
+    await abrirEditor(resp.data.rascunho);
+  }
+
+  async function aplicarRespostasSeller(btn) {
+    var rev = CAM.revisaoSeller;
+    if (!rev || !rev.pedido || rev.pedido.id == null) return;
+    var pedidoId = rev.pedido.id;
+    if (btn) { btn.disabled = true; btn.classList.add("is-loading"); btn.setAttribute("aria-busy", "true"); }
+    try {
+      if (!(await salvarPendenteAntesDeRevisao())) {
+        var msgSalvar = CAM.conflito
+          ? "Este rascunho foi alterado em outra aba. Recarregue o rascunho antes de aplicar."
+          : "Não foi possível salvar suas alterações antes de aplicar. Tente de novo.";
+        if (CAM.revisaoSeller) {
+          CAM.revisaoSeller = Object.assign({}, CAM.revisaoSeller, { aviso: msgSalvar });
+          renderRevisaoSeller();
+        }
+        toast(msgSalvar, CAM.conflito ? "warning" : "danger");
+        return;
+      }
+      var atual = CAM.revisaoSeller || rev;
+      var versoes = {};
+      (atual.revisao || rev.revisao || []).forEach(function (r) {
+        if (r && r.rascunhoId != null) versoes[String(r.rascunhoId)] = r.versao;
+      });
+      var resp = await api("/anuncios-meli/criacao/pedidos-seller/" + encodeURIComponent(pedidoId) + "/aplicar", {
+        method: "POST",
+        body: { clienteSlug: CAM.clienteSlug, versoes: versoes },
+      });
+      var data = resp.data || {};
+      if (resp.ok && data.ok) {
+        if (data.pedido) atualizarPedidoNoCache(data.pedido);
+        fecharModalRevisao();
+        CAM.sujo = false;
+        clearTimeout(CAM.salvarTimer);
+        CAM.salvarTimer = null;
+        toast("Respostas do seller aplicadas.");
+        await recarregarRascunhoAposAplicar();
+        return;
+      }
+      if (resp.status === 409 && (data.codigo === "CONFLITO_VERSAO" || data.code === "CONFLITO_VERSAO")) {
+        await carregarRevisaoSeller(pedidoId, "Este rascunho mudou depois da revisão. Revise de novo.");
+        return;
+      }
+      if (resp.status === 409 && (data.codigo === "PEDIDO_NAO_RESPONDIDO" || data.code === "PEDIDO_NAO_RESPONDIDO")) {
+        toast(data.motivo || "Este pedido não está mais aguardando aplicar.", "warning");
+        fecharModalRevisao();
+        await carregarPedidosSeller(true);
+        if (CAM.rascunho) atualizarSeloSellerNav();
+        if (CAM.pendencias) renderPendencias();
+        return;
+      }
+      toast(data.motivo || "Não foi possível aplicar as respostas.", "danger");
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+      }
+    }
+  }
+
   function renderPendencias() {
     var p = CAM.pendencias;
     var itens = (p && p.itens) || [];
@@ -2127,6 +2548,8 @@
             (i.detalhe ? '<span class="cam-pend-detalhe">' + escapeHtml(i.detalhe) + "</span>" : "") + "</span></li>";
         }).join("") + "</ul></div>";
     });
+    var temSeller = itens.some(function (i) { return i.quem === "seller"; });
+    if (temSeller && CAM.rascunho) html += htmlBlocoPedidoSeller();
     if (!itens.length) html = '<p class="cam-pend-ok">Nada pendente. Valide no ML para conferir antes de publicar.</p>';
     if (p && !p.fichaCarregada && CAM.categoryId) {
       html += '<p class="vf-field__hint">A ficha técnica da categoria não pôde ser conferida agora.</p>';
@@ -2161,6 +2584,7 @@
         badge.setAttribute("aria-label", info.rec + " recomendações");
       }
     });
+    atualizarSeloSellerNav();
   }
 
   function irParaPendencia(btn) {
@@ -2579,7 +3003,43 @@
 
     el("cam-pend-list").addEventListener("click", function (ev) {
       var btn = ev.target.closest(".cam-pend-ir");
-      if (btn) irParaPendencia(btn);
+      if (btn) return irParaPendencia(btn);
+      var pedir = ev.target.closest(".cam-pedido-pedir");
+      if (pedir) return pedirAoSeller(pedir);
+      var copiar = ev.target.closest(".cam-pedido-copiar");
+      if (copiar) return copiarMensagemSeller(copiar);
+      var cancelar = ev.target.closest(".cam-pedido-cancelar");
+      if (cancelar) return cancelarPedidoSeller(cancelar);
+      var revisar = ev.target.closest(".cam-pedido-revisar");
+      if (revisar) return abrirRevisaoSeller(revisar);
+    });
+
+    el("cam-pedido-modal").addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-cam-modal-fechar], .cam-modal-fechar, .cam-modal-cancelar")) return fecharModalRevisao();
+      var btnAplicar = ev.target.closest(".cam-revisao-aplicar");
+      if (btnAplicar) return aplicarRespostasSeller(btnAplicar);
+    });
+    document.addEventListener("keydown", function (ev) {
+      var modal = el("cam-pedido-modal");
+      if (!modal || modal.hidden) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        fecharModalRevisao();
+        return;
+      }
+      if (ev.key === "Tab") {
+        var focaveis = modal.querySelectorAll('button:not([disabled]):not([hidden]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        if (!focaveis.length) { ev.preventDefault(); return; }
+        var primeiro = focaveis[0];
+        var ultimo = focaveis[focaveis.length - 1];
+        var dlg = modal.querySelector('[role="dialog"]');
+        if (ev.shiftKey) {
+          if (document.activeElement === primeiro || document.activeElement === dlg) { ev.preventDefault(); ultimo.focus(); }
+        } else if (document.activeElement === ultimo) {
+          ev.preventDefault();
+          primeiro.focus();
+        }
+      }
     });
 
     CAM.imagesForm = window.ProductImagesForm.mount(el("cam-images"), {

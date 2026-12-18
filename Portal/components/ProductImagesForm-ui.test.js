@@ -446,6 +446,37 @@ async function run() {
       assert.strictEqual(prog.busyDepois, false);
     });
 
+    await check("10b — legenda: {source} sem name mostra Capa/Foto N, title com a URL e alt Foto N; com name mostra o nome", async () => {
+      const legado = await cdp.evaluate(`(function(){
+        var host = document.createElement("div");
+        document.body.appendChild(host);
+        var inst = ProductImagesForm.mount(host, { initial: [
+          { source: "https://x/a.jpg" },
+          { source: "https://x/b.jpg" }
+        ] });
+        var nomes = Array.prototype.map.call(host.querySelectorAll(".pif-item-name"), function (e) {
+          return { texto: (e.textContent || "").trim(), title: e.getAttribute("title") };
+        });
+        var alts = Array.prototype.map.call(host.querySelectorAll(".pif-item img"), function (i) { return i.getAttribute("alt"); });
+        inst.destroy();
+        host.remove();
+        return { nomes: nomes, alts: alts };
+      })()`);
+      assert.deepStrictEqual(legado.nomes, [
+        { texto: "Capa", title: "https://x/a.jpg" },
+        { texto: "Foto 2", title: "https://x/b.jpg" }
+      ], "legenda/title das fotos {source} sem name");
+      assert.deepStrictEqual(legado.alts, ["Foto 1", "Foto 2"], "alt das fotos sem name");
+      await limpar(cdp, "A");
+      await cdp.evaluate(`T.drop("#a", [T.png("minha-foto.png")])`);
+      await waitFor(cdp, `A.getPictures().length === 1 && !A.isBusy()`, "upload com nome não concluiu");
+      const comNome = await cdp.evaluate(`(function(){
+        var e = document.querySelector("#a .pif-item-name");
+        return { texto: (e.textContent || "").trim(), title: e.getAttribute("title") };
+      })()`);
+      assert.deepStrictEqual(comNome, { texto: "minha-foto.png", title: DATA_URL }, "foto com name deve continuar mostrando o nome");
+    });
+
     await check("11 — nenhuma exceção de JavaScript", async () => {
       assert.deepStrictEqual(excecoes, [], "exceções: " + excecoes.join(" | "));
       assert.deepStrictEqual(await cdp.evaluate(`F.unhandled`), [], "promessas rejeitadas sem tratamento");

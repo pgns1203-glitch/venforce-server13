@@ -21,7 +21,7 @@ const USER_DATA_DIR = path.join(os.platform() === "win32" ? "C:\\tmp" : "/tmp", 
 const FAKE = `<script>
 (function () {
   localStorage.setItem("vf-token", "tk");
-  var F = window.F = { chamadas: [], up: sessionStorage.getItem("up") === "1", lojas: JSON.parse(sessionStorage.getItem("lojas") || "null"), conflito: false, validarErros: null, seq: 2, db: {}, uploadSeq: 0, atrasoFotos: 0 };
+  var F = window.F = { chamadas: [], up: sessionStorage.getItem("up") === "1", lojas: JSON.parse(sessionStorage.getItem("lojas") || "null"), conflito: false, validarErros: null, seq: 3, db: {}, uploadSeq: 0, atrasoFotos: 0, pedidos: [], pedidoSeq: 2, ultimaMensagem: null, ignorarRascunho: false };
   if (sessionStorage.getItem("fdb") === "1") {
     try { var dbSalvo = JSON.parse(sessionStorage.getItem("fdb-dados") || "{}"); if (dbSalvo && typeof dbSalvo === "object") F.db = dbSalvo; } catch (e) { /* ignora */ }
   }
@@ -30,6 +30,19 @@ const FAKE = `<script>
     atualizadoEm: new Date(Date.now() - 3600e3).toISOString(),
     dados: { title: "Garrafa térmica", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_pro",
       price: 50, available_quantity: 3, pictures: [{ source: "https://img.test/g.jpg" }], attributes: [{ id: "BRAND", value_name: "Stanley" }] } };
+  F.db[2] = { id: 2, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Produto completo",
+    status: "rascunho", versao: 1, atualizadoEm: new Date(Date.now() - 7200e3).toISOString(),
+    dados: { title: "Produto completo", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special",
+      price: 80, available_quantity: 5, custo: 10, pictures: [{ source: "https://img.test/c.jpg" }],
+      attributes: [{ id: "BRAND", value_name: "Marca X" }, { id: "MODEL", value_name: "M1" }] } };
+  F.pedidos = [{
+    id: 1, status: "respondido", token: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    caminho: "/pedido-seller.html?token=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    clienteSlug: "loja", rascunhoIds: [1],
+    campos: [{ rascunhoId: 1, id: "custo", rotulo: "Quanto você paga por unidade (custo)", tipo: "moeda", unidade: "R$", obrigatorio: false }],
+    respostas: { "1": { custo: 25 } },
+    criadoEm: "2026-12-01T12:00:00.000Z", expiraEm: "2026-12-15T12:00:00.000Z", respondidoEm: "2026-12-02T12:00:00.000Z", aplicadoEm: null, criadoPor: 3
+  }];
   var ATRIBUTOS = [
     { id: "BRAND", name: "Marca", required: true, value_type: "string" },
     { id: "MODEL", name: "Modelo", required: true, value_type: "string" },
@@ -53,6 +66,62 @@ const FAKE = `<script>
     if (!(d.custo > 0)) itens.push({ id: "custo", secao: "preco", campo: "custo", rotulo: "Custo do produto", quem: "seller", detalhe: "Sem custo não há margem." });
     var bloq = itens.filter(function (i) { return i.bloqueia; }).length;
     return { ok: true, itens: itens, total: itens.length, bloqueantes: bloq, porQuem: {}, opcionaisVazios: 1, fichaCarregada: true, progresso: Math.round(100 * (6 - bloq) / 6) };
+  }
+  function mapaCamposSeller() {
+    return {
+      custo: { tipo: "moeda", unidade: "R$", rotulo: "Quanto você paga por unidade (custo)" },
+      estoque: { tipo: "inteiro", unidade: "un", rotulo: "Quantas unidades você tem em estoque" },
+      "atributo:GTIN": { tipo: "gtin", unidade: null, rotulo: "Código de barras (EAN)" },
+      "atributo:SELLER_PACKAGE_LENGTH": { tipo: "cm", unidade: "cm", rotulo: "Comprimento da caixa" },
+      "atributo:SELLER_PACKAGE_WIDTH": { tipo: "cm", unidade: "cm", rotulo: "Largura da caixa" },
+      "atributo:SELLER_PACKAGE_HEIGHT": { tipo: "cm", unidade: "cm", rotulo: "Altura da caixa" },
+      "atributo:SELLER_PACKAGE_WEIGHT": { tipo: "kg", unidade: "kg", rotulo: "Peso da caixa com o produto" },
+    };
+  }
+  function camposDoRascunho(id) {
+    var r = F.db[id];
+    if (!r || r.status !== "rascunho") return [];
+    var mapa = mapaCamposSeller();
+    return pendencias(r.dados || {}).itens.filter(function (i) { return i.quem === "seller" && mapa[i.id]; }).map(function (i) {
+      var m = mapa[i.id];
+      return { rascunhoId: Number(id), id: i.id, rotulo: m.rotulo, tipo: m.tipo, unidade: m.unidade, obrigatorio: !!i.bloqueia };
+    });
+  }
+  function pedidoPorId(id) {
+    return F.pedidos.find(function (p) { return String(p.id) === String(id); }) || null;
+  }
+  function formatarValorFake(tipo, v) {
+    if (v == null || v === "") return "—";
+    if (tipo === "moeda") return "R$ " + Number(v).toFixed(2).replace(".", ",");
+    if (tipo === "inteiro") return String(v) + " un";
+    if (tipo === "cm") return String(Number(v)).replace(".", ",") + " cm";
+    if (tipo === "kg") return String(Number(v)).replace(".", ",") + " kg";
+    if (tipo === "gtin") { if (v && v.semCodigo) return "Sem código de barras"; return String((v && v.codigo) || v); }
+    return String(v);
+  }
+  function valorAtualFake(r, campoId) {
+    var d = (r && r.dados) || {};
+    if (campoId === "custo") return d.custo > 0 ? formatarValorFake("moeda", d.custo) : "—";
+    if (campoId === "estoque") return d.available_quantity > 0 ? formatarValorFake("inteiro", d.available_quantity) : "—";
+    var aid = campoId.replace(/^atributo:/, "");
+    var a = (d.attributes || []).find(function (x) { return x && String(x.id).toUpperCase() === aid.toUpperCase(); });
+    return a && a.value_name ? String(a.value_name) : "—";
+  }
+  function montarRevisaoFake(pedido) {
+    return (pedido.rascunhoIds || []).map(function (rid) {
+      var r = F.db[rid];
+      var resp = (pedido.respostas || {})[String(rid)] || {};
+      var campos = (pedido.campos || []).filter(function (c) { return String(c.rascunhoId) === String(rid); });
+      return {
+        rascunhoId: Number(rid),
+        titulo: (r && (r.titulo || (r.dados && r.dados.title))) || ("Produto " + rid),
+        versao: r ? r.versao : 1,
+        statusRascunho: r ? r.status : "arquivado",
+        itens: campos.map(function (c) {
+          return { id: c.id, rotulo: c.rotulo, de: valorAtualFake(r, c.id), para: formatarValorFake(c.tipo, resp[c.id]) };
+        }),
+      };
+    });
   }
   function rota(metodo, url, corpo) {
     var u = new URL(url);
@@ -200,6 +269,121 @@ const FAKE = `<script>
       if (acao === "promocao") {
         r.pos = { custo: r.pos.custo, promocao: { id: "P1", nome: "Black Friday", itens: r.pos.promocao.itens.map(function (x) { return Object.assign({}, x, { status: "ok", motivo: null }); }) } };
         return [200, { ok: true, pos: r.pos, rascunho: r }];
+      }
+    }
+    if (p === "/anuncios-meli/criacao/pedidos-seller" && metodo === "GET") {
+      if (!qs.get("clienteSlug")) return [400, { ok: false, codigo: "SEM_CLIENTE", motivo: "clienteSlug obrigatório" }];
+      var filtroStatus = qs.get("status");
+      var pedidosLista = F.pedidos.filter(function (x) {
+        if (filtroStatus) return filtroStatus === "todos" || x.status === filtroStatus;
+        return x.status !== "cancelado";
+      }).slice().sort(function (a, b) { return b.id - a.id; });
+      return [200, { ok: true, pedidos: pedidosLista }];
+    }
+    if (p === "/anuncios-meli/criacao/pedidos-seller" && metodo === "POST") {
+      if (!corpo || !corpo.clienteSlug) return [400, { ok: false, codigo: "SEM_CLIENTE", motivo: "clienteSlug obrigatório" }];
+      var ids = (corpo.rascunhoIds || []).map(Number).filter(function (n) { return n > 0; });
+      if (!ids.length || ids.length > 50) return [400, { ok: false, codigo: "RASCUNHOS_OBRIGATORIOS", motivo: "Informe os rascunhos." }];
+      var incluidos = [], ignorados = [], novosCampos = [];
+      ids.forEach(function (id) {
+        if (F.ignorarRascunho) { ignorados.push({ rascunhoId: id, motivo: "Rascunho não encontrado." }); return; }
+        var cam = camposDoRascunho(id);
+        if (!cam.length) { ignorados.push({ rascunhoId: id, motivo: "Este rascunho não tem campos do seller." }); return; }
+        incluidos.push(id);
+        novosCampos = novosCampos.concat(cam);
+      });
+      if (!incluidos.length) {
+        if (ignorados.length) return [200, { ok: true, criado: false, pedido: F.pedidos[0] || null, incluidos: [], ignorados: ignorados }];
+        return [400, { ok: false, codigo: "SEM_CAMPOS_DO_SELLER", motivo: "Nenhum campo do seller." }];
+      }
+      var aberto = F.pedidos.find(function (x) { return x.status === "aberto"; });
+      if (aberto) {
+        incluidos.forEach(function (id) { if (aberto.rascunhoIds.indexOf(id) < 0) aberto.rascunhoIds.push(id); });
+        novosCampos.forEach(function (c) {
+          if (!aberto.campos.some(function (x) { return String(x.rascunhoId) === String(c.rascunhoId) && x.id === c.id; })) aberto.campos.push(c);
+        });
+        aberto.expiraEm = "2027-01-05T15:00:00.000Z";
+        return [200, { ok: true, criado: false, pedido: aberto, incluidos: incluidos, ignorados: ignorados }];
+      }
+      var tokenNovo = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      var novoPedido = {
+        id: F.pedidoSeq++, status: "aberto", token: tokenNovo, caminho: "/pedido-seller.html?token=" + tokenNovo,
+        clienteSlug: "loja", rascunhoIds: incluidos.slice(), campos: novosCampos, respostas: {},
+        criadoEm: new Date().toISOString(), expiraEm: "2027-01-05T15:00:00.000Z", respondidoEm: null, aplicadoEm: null, criadoPor: 3,
+      };
+      F.pedidos.unshift(novoPedido);
+      return [201, { ok: true, criado: true, pedido: novoPedido, incluidos: incluidos, ignorados: ignorados }];
+    }
+    var mped = p.match(/^\\/anuncios-meli\\/criacao\\/pedidos-seller\\/(\\d+)(?:\\/(mensagem|cancelar|aplicar))?$/);
+    if (mped) {
+      var ped = pedidoPorId(mped[1]);
+      var acaoPed = mped[2];
+      if (!ped) return [404, { ok: false, codigo: "PEDIDO_NAO_ENCONTRADO", motivo: "Pedido não encontrado." }];
+      if (!acaoPed && metodo === "GET") {
+        return [200, { ok: true, pedido: ped, revisao: montarRevisaoFake(ped) }];
+      }
+      if (acaoPed === "mensagem" && metodo === "GET") {
+        var baseMsg = qs.get("base");
+        if (!baseMsg || !/^https?:\\/\\/[^/]+\\/?$/.test(baseMsg)) return [400, { ok: false, codigo: "BASE_INVALIDA", motivo: "Base inválida." }];
+        if (ped.status !== "aberto") return [409, { ok: false, codigo: "PEDIDO_FECHADO", motivo: "Este pedido não está mais aberto." }];
+        var linkMsg = baseMsg.replace(/\\/$/, "") + ped.caminho;
+        var r0 = F.db[ped.rascunhoIds[0]];
+        var titulo0 = (r0 && (r0.titulo || (r0.dados && r0.dados.title))) || "Produto 1";
+        var mensagem = "Olá! Para colocar seus produtos à venda no Mercado Livre, precisamos de algumas informações que só você tem:\\n\\n" +
+          "• " + titulo0 + ": custo, estoque\\n\\nÉ só preencher por este link (vale até 05/01/2027):\\n" + linkMsg + "\\n\\nObrigado!";
+        F.ultimaMensagem = mensagem;
+        return [200, { ok: true, link: linkMsg, mensagem: mensagem }];
+      }
+      if (acaoPed === "cancelar" && metodo === "POST") {
+        if (ped.status !== "aberto" && ped.status !== "respondido") return [409, { ok: false, codigo: "PEDIDO_FECHADO", motivo: "Pedido fechado." }];
+        ped.status = "cancelado";
+        return [200, { ok: true, pedido: ped }];
+      }
+      if (acaoPed === "aplicar" && metodo === "POST") {
+        if (ped.status !== "respondido") return [409, { ok: false, codigo: "PEDIDO_NAO_RESPONDIDO", motivo: "O seller ainda não respondeu." }];
+        var versoes = (corpo && corpo.versoes) || {};
+        var conflitos = [];
+        Object.keys(ped.respostas || {}).forEach(function (rid) {
+          var rr = F.db[rid];
+          if (!rr) return;
+          if (Number(versoes[String(rid)]) !== Number(rr.versao)) conflitos.push(Number(rid));
+        });
+        if (conflitos.length) return [409, { ok: false, codigo: "CONFLITO_VERSAO", motivo: "Este rascunho mudou depois da revisão.", conflitos: conflitos }];
+        var aplicados = [];
+        Object.keys(ped.respostas || {}).forEach(function (rid) {
+          var rr = F.db[rid];
+          if (!rr) return;
+          var resp = ped.respostas[rid] || {};
+          var aplicadosCampos = [];
+          Object.keys(resp).forEach(function (cid) {
+            var v = resp[cid];
+            if (cid === "custo") { rr.dados.custo = Number(v); aplicadosCampos.push(cid); }
+            else if (cid === "estoque") { rr.dados.available_quantity = Number(v); aplicadosCampos.push(cid); }
+            else if (cid === "atributo:GTIN") {
+              rr.dados.attributes = (rr.dados.attributes || []).filter(function (a) { return a.id !== "GTIN" && a.id !== "EMPTY_GTIN_REASON"; });
+              if (v && v.semCodigo) rr.dados.attributes.push({ id: "EMPTY_GTIN_REASON", value_name: "O produto não tem código cadastrado" });
+              else if (v && v.codigo) rr.dados.attributes.push({ id: "GTIN", value_name: String(v.codigo) });
+              aplicadosCampos.push(cid);
+            } else if (/^atributo:SELLER_PACKAGE_/.test(cid)) {
+              var aidPkg = cid.slice("atributo:".length);
+              var campoPkg = (ped.campos || []).find(function (c) { return c.id === cid && String(c.rascunhoId) === String(rid); }) || mapaCamposSeller()[cid];
+              var nPkg = Number(v);
+              if (!isFinite(nPkg)) return;
+              var valorPkg = campoPkg && campoPkg.tipo === "kg"
+                ? { id: aidPkg, value_name: Math.round(nPkg * 1000) + " g", value_struct: { number: Math.round(nPkg * 1000), unit: "g" } }
+                : { id: aidPkg, value_name: String(nPkg).replace(".", ",") + " cm", value_struct: { number: nPkg, unit: "cm" } };
+              rr.dados.attributes = (rr.dados.attributes || []).filter(function (a) { return a.id !== aidPkg; });
+              rr.dados.attributes.push(valorPkg);
+              aplicadosCampos.push(cid);
+            }
+          });
+          rr.versao += 1;
+          rr.titulo = rr.dados.family_name || rr.dados.title || rr.titulo || null;
+          rr.atualizadoEm = new Date().toISOString();
+          aplicados.push({ rascunhoId: Number(rid), versao: rr.versao, campos: aplicadosCampos });
+        });
+        ped.status = "aplicado"; ped.aplicadoEm = new Date().toISOString();
+        return [200, { ok: true, pedido: ped, aplicados: aplicados, ignorados: [] }];
       }
     }
     return [404, { ok: false, motivo: "rota falsa ausente: " + metodo + " " + p }];
@@ -1041,6 +1225,228 @@ async function run() {
       } finally {
         usarRealImagens = false;
       }
+    });
+
+    await check("PS1 — lista inicial mostra 'Seller respondeu' só no rascunho com pedido respondido", async () => {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await abrir(cdp, porta, "?cliente=loja");
+      await waitFor(cdp, `!${q("#cam-zero-go")}.disabled && ${q('.cam-rasc-abrir[data-id="2"]')}`, "lista inicial não carregou");
+      const r1 = await cdp.evaluate(`document.querySelector('.cam-rasc-abrir[data-id="1"]').closest("tr").textContent`);
+      const r2 = await cdp.evaluate(`document.querySelector('.cam-rasc-abrir[data-id="2"]').closest("tr").textContent`);
+      assert.match(r1, /Seller respondeu/, "rascunho com pedido respondido sem o indicador");
+      assert.doesNotMatch(r2, /Seller respondeu/, "rascunho sem pedido respondido ganhou o indicador");
+      const listas = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "GET" && /\\/criacao\\/pedidos-seller\\?/.test(c.url); }).length`);
+      assert.strictEqual(listas, 1, "deveria carregar a lista de pedidos uma vez");
+      const detalhes = await cdp.evaluate(`F.chamadas.filter(function (c) { return /\\/criacao\\/pedidos-seller\\/\\d+/.test(c.url); }).length`);
+      assert.strictEqual(detalhes, 0, "não deveria pedir detalhe de pedido na lista");
+    });
+
+    await check("PS2 — Pedir ao seller só com pendência do seller; clique salva, cria o pedido, mostra link e copia a mensagem", async () => {
+      await clicar(cdp, '.cam-rasc-abrir[data-id="2"]');
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && /Tudo certo/.test(${texto("#cam-pend-resumo")})`, "rascunho sem pendência do seller não abriu");
+      assert.strictEqual(await cdp.evaluate(`!!document.querySelector("#cam-pend-pedido, .cam-pedido-pedir")`), false, "bloco do pedido apareceu sem pendência do seller");
+      await clicar(cdp, "#cam-ed-back");
+      await waitFor(cdp, `!${q("#cam-inicio")}.hidden`);
+      await cdp.evaluate(`(function(){
+        F.db[101] = { id: 101, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Produto pedir seller", status: "rascunho", versao: 1, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Produto pedir seller", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special", price: 50, available_quantity: 0,
+            pictures: [{ source: "https://img.test/101.jpg" }], attributes: [{ id: "BRAND", value_name: "Marca" }, { id: "MODEL", value_name: "M" }] } };
+      })()`);
+      await cdp.evaluate(`document.querySelector("#cam-cliente").dispatchEvent(new Event("change"))`);
+      await waitFor(cdp, q('.cam-rasc-abrir[data-id="101"]'), "rascunho 101 não apareceu na lista");
+      await clicar(cdp, '.cam-rasc-abrir[data-id="101"]');
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q(".cam-pedido-pedir")}`, "bloco 'Pedir ao seller' não apareceu");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "PUT" && /rascunhos\\/101$/.test(c.url); })`, "padrões do rascunho novo não salvaram");
+      await sleep(100);
+      const txt = await cdp.evaluate(texto("#cam-pend-list"));
+      assert.match(txt, /Só o seller sabe 2.*Pedir ao seller/, "bloco do pedido fora do grupo do seller");
+      await cdp.evaluate(`navigator.clipboard.writeText = function (t) { window.__copiado = t; return Promise.resolve(); }; window.__copiado = null;`);
+      await digitar(cdp, "#cam-description", "Descrição antes de pedir");
+      await cdp.evaluate(`F.ignorarRascunho = true`);
+      const idxAntes = await cdp.evaluate(`F.chamadas.length`);
+      await clicar(cdp, ".cam-pedido-pedir");
+      await waitFor(cdp, `/Rascunho não encontrado\\./.test(${texto("#cam-pend-pedido")})`, "motivo de ignorado não apareceu");
+      const segmento = await cdp.evaluate(`F.chamadas.slice(${idxAntes}).filter(function (c) { return (c.metodo === "PUT" && /rascunhos\\/101$/.test(c.url)) || (c.metodo === "POST" && /\\/criacao\\/pedidos-seller$/.test(c.url)); }).map(function (c) { return c.metodo; })`);
+      assert.ok(segmento.indexOf("PUT") >= 0, "não salvou antes de pedir ao seller: " + JSON.stringify(segmento));
+      assert.ok(segmento.indexOf("POST") > segmento.indexOf("PUT"), "POST criar antes do PUT: " + JSON.stringify(segmento));
+      await cdp.evaluate(`F.ignorarRascunho = false`);
+      await clicar(cdp, ".cam-pedido-pedir");
+      await waitFor(cdp, `${q(".cam-pedido-link")} && ${q(".cam-pedido-link")}.value.indexOf("/pedido-seller.html?token=") >= 0`, "link do pedido não apareceu");
+      const posts = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "POST" && /\\/criacao\\/pedidos-seller$/.test(c.url); }).map(function (c) { return c.corpo; })`);
+      assert.deepStrictEqual(posts[posts.length - 1], { clienteSlug: "loja", rascunhoIds: [101] });
+      const linkVal = await cdp.evaluate(`document.querySelector(".cam-pedido-link").value`);
+      const origem = await cdp.evaluate(`location.origin`);
+      assert.ok(linkVal.indexOf(origem + "/pedido-seller.html?token=") === 0, "link fora do origin");
+      assert.strictEqual(await cdp.evaluate(`document.querySelector(".cam-pedido-link").readOnly`), true, "input do link deveria ser somente leitura");
+      const msgUrl = await cdp.evaluate(`F.chamadas.filter(function (c) { return /\\/pedidos-seller\\/\\d+\\/mensagem/.test(c.url); }).pop().url`);
+      const msgQuery = new URL("http://x" + msgUrl).searchParams;
+      assert.strictEqual(msgQuery.get("clienteSlug"), "loja");
+      assert.strictEqual(msgQuery.get("base"), origem);
+      const bloco = await cdp.evaluate(texto("#cam-pend-pedido"));
+      assert.match(bloco, /Aguardando o seller · vale até 05\/01\/2027/);
+      assert.strictEqual(await cdp.evaluate(`(document.querySelector(".cam-pedido-abrir") || {}).href`), linkVal, "Abrir link sem o href");
+      assert.strictEqual(await cdp.evaluate(`!!document.querySelector(".cam-nav-badge-seller")`), false, "selo Seller respondeu com pedido aberto");
+      await clicar(cdp, ".cam-pedido-copiar");
+      await waitFor(cdp, `window.__copiado === F.ultimaMensagem`, "Copiar mensagem não copiou o texto");
+      assert.match(await cdp.evaluate("window.__copiado"), /Olá!/);
+    });
+
+    await check("PS3 — pedido aberto: Cancelar pedido pede confirmação, cancela e volta ao botão Pedir ao seller", async () => {
+      await cdp.evaluate(`window.__confirmou = null; VF.confirm = function (opts) { window.__confirmou = opts; return Promise.resolve(true); };`);
+      await clicar(cdp, ".cam-pedido-cancelar");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/\\d+\\/cancelar$/.test(c.url); })`, "POST cancelar não chamado");
+      const cancel = await cdp.evaluate(`F.chamadas.filter(function (c) { return /\\/cancelar$/.test(c.url); }).pop()`);
+      assert.deepStrictEqual(cancel.corpo, { clienteSlug: "loja" });
+      assert.ok(await cdp.evaluate(`!!window.__confirmou`), "não pediu confirmação antes de cancelar");
+      await waitFor(cdp, `${q(".cam-pedido-pedir")} && !${q(".cam-pedido-link")}`, "não voltou ao botão Pedir ao seller");
+      assert.strictEqual(await cdp.evaluate(`F.pedidos.filter(function (p) { return p.rascunhoIds.indexOf(101) >= 0; }).pop().status`), "cancelado");
+    });
+
+    await check("PS4 — pedido respondido: selo na navegação, revisar mostra de→para, aplicar envia versões e recarrega o rascunho", async () => {
+      await clicar(cdp, "#cam-ed-back");
+      await waitFor(cdp, `!${q("#cam-inicio")}.hidden`);
+      await cdp.evaluate(`(function(){
+        F.db[104] = { id: 104, clienteSlug: "loja", clienteContaId: 7, origem: "clone", origemRef: "MLB1234567", titulo: "Produto respostas seller", status: "rascunho", versao: 2, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Produto respostas seller", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special", price: 50, available_quantity: 0,
+            pictures: [{ source: "https://img.test/104.jpg" }],
+            attributes: [{ id: "BRAND", value_name: "Marca" }, { id: "MODEL", value_name: "M" }, { id: "SELLER_PACKAGE_LENGTH", value_name: "20 cm", value_struct: { number: 20, unit: "cm" } }] } };
+        F.db[106] = { id: 106, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Outro produto do pedido", status: "rascunho", versao: 1, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Outro produto do pedido", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special", price: 60, available_quantity: 0,
+            attributes: [{ id: "BRAND", value_name: "Marca" }, { id: "MODEL", value_name: "M" }] } };
+        F.pedidos.unshift({ id: 5, status: "respondido", token: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          caminho: "/pedido-seller.html?token=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+          clienteSlug: "loja", rascunhoIds: [104, 106],
+          campos: [
+            { rascunhoId: 104, id: "estoque", rotulo: "Quantas unidades você tem em estoque", tipo: "inteiro", unidade: "un", obrigatorio: true },
+            { rascunhoId: 104, id: "atributo:SELLER_PACKAGE_WIDTH", rotulo: "Largura da caixa", tipo: "cm", unidade: "cm", obrigatorio: true },
+            { rascunhoId: 106, id: "estoque", rotulo: "Quantas unidades você tem em estoque", tipo: "inteiro", unidade: "un", obrigatorio: true }
+          ],
+          respostas: { "104": { estoque: 12, "atributo:SELLER_PACKAGE_WIDTH": 15 }, "106": { estoque: 7 } },
+          criadoEm: "2026-12-03T12:00:00.000Z", expiraEm: "2026-12-17T12:00:00.000Z", respondidoEm: "2026-12-04T12:00:00.000Z", aplicadoEm: null, criadoPor: 3 });
+      })()`);
+      await cdp.evaluate(`document.querySelector("#cam-cliente").dispatchEvent(new Event("change"))`);
+      await waitFor(cdp, q('.cam-rasc-abrir[data-id="104"]'), "rascunho 104 não apareceu");
+      assert.match(await cdp.evaluate(`document.querySelector('.cam-rasc-abrir[data-id="104"]').closest("tr").textContent`), /Seller respondeu/);
+      await clicar(cdp, '.cam-rasc-abrir[data-id="104"]');
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q('.cam-pedido-revisar[data-pedido="5"]')}`, "bloco respondido não apareceu");
+      assert.match(await cdp.evaluate(texto('.cam-ed-nav a[data-secao="preco"] .cam-nav-badge-seller')), /Seller respondeu/);
+      assert.match(await cdp.evaluate(texto('.cam-ed-nav a[data-secao="preco"] .cam-nav-badge')), /^\d+$/, "selo de pendências sumiu");
+      assert.strictEqual(await cdp.evaluate(`document.querySelectorAll(".cam-nav-badge-seller").length`), 1, "selo Seller respondeu fora da seção preço");
+      const versao104 = await cdp.evaluate(`F.db[104].versao`);
+      const versao106 = await cdp.evaluate(`F.db[106].versao`);
+      await clicar(cdp, ".cam-pedido-revisar");
+      await waitFor(cdp, `!${q("#cam-pedido-modal")}.hidden && /Quantas unidades você tem em estoque/.test(${texto("#cam-pedido-revisao")})`, "diálogo de revisão não abriu com de→para");
+      const revTxt = await cdp.evaluate(texto("#cam-pedido-revisao"));
+      assert.match(revTxt, /Produto respostas seller/);
+      assert.match(revTxt, /—\s*→\s*12 un/);
+      assert.match(revTxt, /Largura da caixa/);
+      assert.match(revTxt, /—\s*→\s*15 cm/);
+      assert.match(revTxt, /Outro produto do pedido/);
+      assert.match(revTxt, /—\s*→\s*7 un/);
+      assert.strictEqual(await cdp.evaluate(`document.querySelector("#cam-pedido-modal").contains(document.activeElement)`), true, "foco não foi para o diálogo");
+      await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await waitFor(cdp, `${q("#cam-pedido-modal")}.hidden`, "Esc não fechou o diálogo");
+      assert.strictEqual(await cdp.evaluate(`document.activeElement === ${q(".cam-pedido-revisar")}`), true, "foco não voltou para o botão");
+      await clicar(cdp, ".cam-pedido-revisar");
+      await waitFor(cdp, `!${q("#cam-pedido-modal")}.hidden && ${q(".cam-revisao-aplicar")}`, "revisão não reabriu");
+      await clicar(cdp, ".cam-revisao-aplicar");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/5\\/aplicar$/.test(c.url); })`, "POST aplicar não chamado");
+      const idxAplicar = await cdp.evaluate(`F.chamadas.findIndex(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/5\\/aplicar$/.test(c.url); })`);
+      const aplicar = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/5\\/aplicar$/.test(c.url); }).pop()`);
+      assert.deepStrictEqual(aplicar.corpo, { clienteSlug: "loja", versoes: { "104": versao104, "106": versao106 } });
+      await waitFor(cdp, `F.chamadas.slice(${idxAplicar + 1}).some(function (c) { return c.metodo === "GET" && /rascunhos\\/104(\\?|$)/.test(c.url); })`, "não recarregou o rascunho depois de aplicar");
+      await waitFor(cdp, `${q("#cam-pedido-modal")}.hidden && ${q("#cam-qty")}.value === "12"`, "formulário não recarregou com o estoque aplicado");
+      await waitFor(cdp, `!${q("#cam-embalagem-box")}.hidden && ${q("#cam-embalagem-largura")}.value === "15" && ${q("#cam-embalagem-comprimento")}.value === "20"`, "medidas aplicadas/preservadas não apareceram");
+      await sleep(1600);
+      const puts104 = await cdp.evaluate(`F.chamadas.slice(${idxAplicar + 1}).filter(function (c) { return c.metodo === "PUT" && /rascunhos\\/104$/.test(c.url); }).map(function (c) { return c.corpo; })`);
+      assert.ok(puts104.every((p) => p.versao >= versao104 + 1), "autosave usou versão velha: " + JSON.stringify(puts104.map((p) => p.versao)));
+      for (const p of puts104) {
+        const pkg = (p.dados.attributes || []).filter((a) => /^SELLER_PACKAGE_/.test(a.id));
+        assert.ok(pkg.some((a) => a.id === "SELLER_PACKAGE_WIDTH" && a.value_name === "15 cm"), "PUT apagou a largura aplicada");
+        assert.ok(pkg.some((a) => a.id === "SELLER_PACKAGE_LENGTH" && a.value_name === "20 cm"), "PUT apagou o comprimento existente");
+      }
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-largura")}.value`), "15");
+      assert.strictEqual(await cdp.evaluate(`${q("#cam-embalagem-comprimento")}.value`), "20");
+      await waitFor(cdp, `/Custo do produto/.test(${texto("#cam-pend-list")}) && ${q(".cam-pedido-pedir")} && !${q(".cam-pedido-revisar")}`, "pendências não recarregaram depois de aplicar");
+      assert.strictEqual(await cdp.evaluate(`!!document.querySelector(".cam-nav-badge-seller")`), false, "selo Seller respondeu ficou após aplicar");
+      assert.strictEqual(await cdp.evaluate(`F.db[104].dados.available_quantity`), 12);
+    });
+
+    await check("PS5 — 409 CONFLITO_VERSAO mostra aviso e recarrega a revisão", async () => {
+      await clicar(cdp, "#cam-ed-back");
+      await waitFor(cdp, `!${q("#cam-inicio")}.hidden`);
+      await cdp.evaluate(`(function(){
+        F.db[105] = { id: 105, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Produto conflito", status: "rascunho", versao: 2, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Produto conflito", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special", price: 50, available_quantity: 0,
+            attributes: [{ id: "BRAND", value_name: "Marca" }, { id: "MODEL", value_name: "M" }] } };
+        F.pedidos.unshift({ id: 7, status: "respondido", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          caminho: "/pedido-seller.html?token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          clienteSlug: "loja", rascunhoIds: [105],
+          campos: [{ rascunhoId: 105, id: "estoque", rotulo: "Quantas unidades você tem em estoque", tipo: "inteiro", unidade: "un", obrigatorio: true }],
+          respostas: { "105": { estoque: 9 } },
+          criadoEm: "2026-12-05T12:00:00.000Z", expiraEm: "2026-12-19T12:00:00.000Z", respondidoEm: "2026-12-06T12:00:00.000Z", aplicadoEm: null, criadoPor: 3 });
+      })()`);
+      await cdp.evaluate(`document.querySelector("#cam-cliente").dispatchEvent(new Event("change"))`);
+      await waitFor(cdp, q('.cam-rasc-abrir[data-id="105"]'), "rascunho 105 não apareceu");
+      await clicar(cdp, '.cam-rasc-abrir[data-id="105"]');
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q('.cam-pedido-revisar[data-pedido="7"]')}`, "revisar não apareceu para 105");
+      const versao105 = await cdp.evaluate(`F.db[105].versao`);
+      await clicar(cdp, ".cam-pedido-revisar");
+      await waitFor(cdp, `!${q("#cam-pedido-modal")}.hidden && /—\\s*→\\s*9 un/.test(${texto("#cam-pedido-revisao")})`, "revisão 105 não abriu");
+      const detalhesAntes = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "GET" && /\\/pedidos-seller\\/7$/.test(c.url.split("?")[0]); }).length`);
+      await cdp.evaluate(`F.db[105].versao += 1`);
+      await clicar(cdp, ".cam-revisao-aplicar");
+      await waitFor(cdp, `${q(".cam-revisao-aviso")} && /Este rascunho mudou depois da revisão\\. Revise de novo\\./.test(${texto(".cam-revisao-aviso")})`, "aviso de conflito não apareceu");
+      await waitFor(cdp, `F.chamadas.filter(function (c) { return c.metodo === "GET" && /\\/pedidos-seller\\/7$/.test(c.url.split("?")[0]); }).length > ${detalhesAntes}`, "revisão não foi recarregada após 409");
+      const aplicar105 = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/7\\/aplicar$/.test(c.url); }).pop()`);
+      assert.deepStrictEqual(aplicar105.corpo, { clienteSlug: "loja", versoes: { "105": versao105 } });
+      assert.strictEqual(await cdp.evaluate(`F.db[105].dados.available_quantity`), 0, "409 gravou algo");
+      assert.strictEqual(await cdp.evaluate(`F.db[105].versao`), versao105 + 1);
+      assert.strictEqual(await cdp.evaluate(`!${q("#cam-pedido-modal")}.hidden`), true, "diálogo fechou no 409");
+      await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await waitFor(cdp, `${q("#cam-pedido-modal")}.hidden`, "Esc não fechou o diálogo após conflito");
+    });
+
+    await check("PS6 — edição não salva antes de Revisar e aplicar é salva antes de ler a revisão e preservada ao aplicar", async () => {
+      await clicar(cdp, "#cam-ed-back");
+      await waitFor(cdp, `!${q("#cam-inicio")}.hidden`);
+      await cdp.evaluate(`(function(){
+        F.db[107] = { id: 107, clienteSlug: "loja", clienteContaId: 7, origem: "zero", origemRef: null, titulo: "Produto edição pendente", status: "rascunho", versao: 1, atualizadoEm: new Date().toISOString(),
+          dados: { title: "Produto edição pendente", category_id: "MLB1", category_name: "Garrafas", condition: "new", listing_type_id: "gold_special", price: 50, available_quantity: 0,
+            attributes: [{ id: "BRAND", value_name: "Marca" }, { id: "MODEL", value_name: "M" }] } };
+        F.pedidos.unshift({ id: 8, status: "respondido", token: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          caminho: "/pedido-seller.html?token=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          clienteSlug: "loja", rascunhoIds: [107],
+          campos: [{ rascunhoId: 107, id: "estoque", rotulo: "Quantas unidades você tem em estoque", tipo: "inteiro", unidade: "un", obrigatorio: true }],
+          respostas: { "107": { estoque: 9 } },
+          criadoEm: "2026-12-07T12:00:00.000Z", expiraEm: "2026-12-21T12:00:00.000Z", respondidoEm: "2026-12-08T12:00:00.000Z", aplicadoEm: null, criadoPor: 3 });
+      })()`);
+      await cdp.evaluate(`document.querySelector("#cam-cliente").dispatchEvent(new Event("change"))`);
+      await waitFor(cdp, q('.cam-rasc-abrir[data-id="107"]'), "rascunho 107 não apareceu");
+      await clicar(cdp, '.cam-rasc-abrir[data-id="107"]');
+      await waitFor(cdp, `!${q("#cam-editor")}.hidden && ${q('.cam-pedido-revisar[data-pedido="8"]')}`, "revisar não apareceu para 107");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "PUT" && /rascunhos\\/107$/.test(c.url); })`, "padrões do rascunho 107 não salvaram");
+      await sleep(100);
+      const versaoAntes = await cdp.evaluate(`F.db[107].versao`);
+      await digitar(cdp, "#cam-title", "Título editado antes de revisar");
+      const idxAntes = await cdp.evaluate(`F.chamadas.length`);
+      await clicar(cdp, ".cam-pedido-revisar");
+      await waitFor(cdp, `!${q("#cam-pedido-modal")}.hidden && ${q(".cam-revisao-aplicar")}`, "diálogo de revisão não abriu");
+      const ordem = await cdp.evaluate(`F.chamadas.slice(${idxAntes}).map(function (c) { return c.metodo + " " + c.url.split("?")[0]; })`);
+      const idxPut = ordem.findIndex((s) => /^PUT .*\/rascunhos\/107$/.test(s));
+      const idxGet = ordem.findIndex((s) => /^GET .*\/pedidos-seller\/8$/.test(s));
+      assert.ok(idxPut >= 0, "não salvou a edição antes de revisar: " + JSON.stringify(ordem));
+      assert.ok(idxGet >= 0, "não leu o detalhe da revisão: " + JSON.stringify(ordem));
+      assert.ok(idxPut < idxGet, "GET do detalhe veio antes do PUT da edição: " + JSON.stringify(ordem));
+      const versaoDepoisSave = await cdp.evaluate(`F.db[107].versao`);
+      assert.strictEqual(versaoDepoisSave, versaoAntes + 1, "a edição deveria ter incrementado a versão uma vez");
+      assert.strictEqual(await cdp.evaluate(`F.db[107].dados.title`), "Título editado antes de revisar");
+      await clicar(cdp, ".cam-revisao-aplicar");
+      await waitFor(cdp, `F.chamadas.some(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/8\\/aplicar$/.test(c.url); })`, "POST aplicar não chamado");
+      const aplicar = await cdp.evaluate(`F.chamadas.filter(function (c) { return c.metodo === "POST" && /\\/pedidos-seller\\/8\\/aplicar$/.test(c.url); }).pop()`);
+      assert.deepStrictEqual(aplicar.corpo, { clienteSlug: "loja", versoes: { "107": versaoDepoisSave } });
+      await waitFor(cdp, `${q("#cam-pedido-modal")}.hidden && ${q("#cam-qty")}.value === "9" && ${q("#cam-title")}.value === "Título editado antes de revisar"`, "título editado sumiu ou estoque não aplicou");
+      assert.strictEqual(await cdp.evaluate(`F.db[107].dados.title`), "Título editado antes de revisar");
     });
 
     await check("E1 — modo escuro troca as superfícies pelos tokens", async () => {

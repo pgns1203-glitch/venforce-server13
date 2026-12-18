@@ -110,9 +110,9 @@ function dadosBase(overrides = {}) {
   };
 }
 
-function mockarHooks({ dados = null, carregando = false, erro = null, operacao = operacaoPronta(), entregas = estadoDeEntregas(), periodo = "2026-08" } = {}) {
+function mockarHooks({ dados = null, carregando = false, erro = null, operacao = operacaoPronta(), entregas = estadoDeEntregas(), periodo = "2026-08", contextoValidado = !!dados && !carregando } = {}) {
   mocks.useOperacaoAtual.mockReturnValue(operacao);
-  mocks.useFinanceiro.mockReturnValue({ periodo, setPeriodo: mocks.setPeriodo, dados, carregando, erro, recarregar: vi.fn() });
+  mocks.useFinanceiro.mockReturnValue({ periodo, setPeriodo: mocks.setPeriodo, dados, carregando, erro, contextoValidado, recarregar: vi.fn() });
   mocks.useEntregasFechamento.mockReturnValue(entregas);
 }
 
@@ -139,6 +139,13 @@ describe("FinanceiroPage · modelo B (mesa sem abas)", () => {
     expect(etapas).toEqual(["base", "arquivos", "ajustes", "processar", "pendencias", "publicar"]);
     // Na API, com o sync do mês presente, o próximo passo é processar (a base não é exigida).
     expect(await within(painel).findByRole("button", { name: /Processar fechamento/ })).toBeInTheDocument();
+  });
+
+  it("contexto ainda carregando (troca de conta/competência): Processar fica bloqueado (auditoria 17/12)", async () => {
+    mockarHooks({ dados: null, carregando: true, entregas: estadoDeEntregas({ entregas: [] }) });
+    render(<FinanceiroPage />);
+    const painel = screen.getByRole("complementary", { name: "Etapas do fechamento" });
+    expect(await within(painel).findByRole("button", { name: /Processar fechamento/ })).toBeDisabled();
   });
 
   it("a etapa Base de custos abre o drawer com a origem (API por padrão), base e ajustes", async () => {
@@ -294,7 +301,7 @@ describe("FinanceiroPage · competência do fechamento", () => {
       dados: dadosBase(),
       entregas: estadoDeEntregas({
         entregas: [
-          { id: 8, periodo: "2026-08", publicado: true, token_publico: "a", cliente_conta_id: null },
+          { id: 8, periodo: "2026-08", publicado: true, token_publico: "a", cliente_conta_id: null, marketplace_payload: "meli" },
           { id: 9, periodo: "2026-08", publicado: true, token_publico: "b", cliente_conta_id: 77 },
         ],
       }),
@@ -303,6 +310,21 @@ describe("FinanceiroPage · competência do fechamento", () => {
     expect(screen.getByTestId("status-competencia")).toHaveTextContent("Sem fechamento");
     expect(screen.getByText(/fechamento legado desta competência sem operação registrada/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Despublicar" })).not.toBeInTheDocument();
+  });
+
+  it("legado de OUTRO marketplace e documento Shopee gravado nesta conta MELI não contam para esta conta (auditoria 17/12)", () => {
+    mockarHooks({
+      dados: dadosBase(),
+      entregas: estadoDeEntregas({
+        entregas: [
+          { id: 501, periodo: "2026-08", publicado: true, token_publico: "a", cliente_conta_id: null, marketplace_payload: "shopee" },
+          { id: 506, periodo: "2026-08", publicado: true, token_publico: "b", cliente_conta_id: 42, marketplace_payload: "shopee" },
+        ],
+      }),
+    });
+    render(<FinanceiroPage />);
+    expect(screen.getByTestId("status-competencia")).toHaveTextContent("Sem fechamento");
+    expect(screen.queryByText(/fechamento legado desta competência sem operação registrada/)).not.toBeInTheDocument();
   });
 
   it("sem trabalho em andamento, trocar a competência troca direto", async () => {

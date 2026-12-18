@@ -74,6 +74,15 @@ const {
 } = require("../utils/competenciaCanonica");
 const { getMercadoPagoReconciliationForRange } = require("./centralVendas/centralVendasMp3ReadService");
 const { listarEntregas } = require("./entregasClienteService");
+const { classificarVinculos } = require("../utils/vinculoFechamento");
+const pool = require("../config/database");
+
+// Todas as contas do cliente (ativas ou não), só id + marketplace: é o que a
+// regra de vínculo precisa para saber se um legado só pode ser de UMA conta.
+async function listarMarketplacesDasContas(clienteId) {
+  const { rows } = await pool.query("SELECT id, marketplace FROM cliente_contas WHERE cliente_id = $1", [clienteId]);
+  return rows;
+}
 
 // Quantas entregas do histórico são consideradas. Mantido em 24 (2 anos de
 // fechamento mensal) — o mesmo valor de antes.
@@ -191,8 +200,11 @@ function selecionarFechamentoDoPeriodo(entregas, competencia, clienteContaId = n
 
 // BLOCO G — histórico com competência canônica. `periodo` é sempre YYYY-MM ou
 // null; `periodoBruto` preserva o que está gravado (diagnóstico e migração).
-function montarHistorico(entregas) {
+function montarHistorico(entregas, vinculos = null) {
   return (entregas || []).map((e) => ({
+    // Identidade do documento (utils/vinculoFechamento): conta |
+    // legado_associado | sem_vinculo | incompativel. null = não classificado.
+    vinculo: vinculos ? (vinculos.get(e.id)?.tipo ?? null) : null,
     id: e.id ?? null,
     periodo: normalizarCompetencia(e.periodo),
     periodoBruto: e.periodo ?? null,
@@ -214,6 +226,7 @@ async function obterFinanceiro({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }
     sanitizarConta,
     getMercadoPagoReconciliationForRange,
     listarEntregas,
+    listarMarketplacesDasContas,
     ...deps,
   };
 
@@ -253,33 +266,62 @@ async function obterFinanceiro({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }
   ]);
 
   const entregas = entregasBloco.disponivel ? entregasBloco.dados : [];
-  const { entrega, candidatos } = entregasBloco.disponivel
-    ? selecionarFechamentoDoPeriodo(entregas, competencia, conta.id)
-    : { entrega: null, candidatos: [] };
+  // Identidade do documento (auditoria 17/12/2026): só é resultado DESTA
+  // conta o que é dela e do marketplace dela. Legado sem conta só entra se só
+  // puder ser desta conta; ambíguo não é escolhido (publicação, data e id
+  // nunca decidem de quem é um documento). Falha ao listar as contas =
+  // nenhum legado associado (fail-closed).
+  let contasDoCliente = [];
+  let contasConhecidas = true;
+  try {
+    contasDoCliente = (await d.listarMarketplacesDasContas(cliente.id)) || [];
+  } catch {
+    contasDoCliente = [];
+    contasConhecidas = false;
+  }
+  if (!contasDoCliente.some((c) => Number(c.id) === Number(conta.id))) {
+    contasDoCliente = [...contasDoCliente, { id: conta.id, marketplace: conta.marketplace }];
+  }
+  const vinculos = classificarVinculos({ entregas, contas: contasDoCliente });
+  const daCompetencia = entregas.filter((e) => mesmaCompetencia(e.periodo, competencia));
+  const vinculoDe = (e) => {
+    const v = vinculos.get(e.id) || { tipo: "sem_vinculo" };
+    // Sem a lista de contas não dá para provar que o legado é só desta conta.
+    if (!contasConhecidas && v.tipo === "legado_associado") return { ...v, tipo: "sem_vinculo", contaId: null, motivo: "Não foi possível conferir as contas do cliente." };
+    return v;
+  };
+  const daConta = (e) => Number(vinculoDe(e).contaId) === Number(conta.id);
+  const proprias = daCompetencia.filter((e) => vinculoDe(e).tipo === "conta" && daConta(e));
+  const incompativeis = daCompetencia.filter((e) => vinculoDe(e).tipo === "incompativel" && daConta(e));
+  const legadoAssociado = daCompetencia.filter((e) => vinculoDe(e).tipo === "legado_associado" && daConta(e));
+  const semVinculo = daCompetencia.filter((e) => {
+    const v = vinculoDe(e);
+    return v.tipo === "sem_vinculo" && (v.marketplaceDocumento == null || v.marketplaceDocumento === conta.marketplace);
+  });
 
-  // V3 P2.6 BLOCO F — escopoConta deixa de ser um `false` fixo e passa a dizer
-  // a VERDADE sobre a resposta que esta sendo devolvida:
-  //   true  → a entrega encontrada registra esta operacao (pos-D1);
-  //   false → nao ha entrega, ou a entrega e legada (sem operacao registrada),
-  //           e portanto e do CLIENTE, nao desta conta.
-  // Nao viramos o campo para true no nivel do bloco: enquanto existir entrega
-  // legada, o bloco continua podendo responder client-level, e mentir sobre
-  // isso seria pior que declarar.
-  const entregaDestaConta = !!entrega && Number(entrega.cliente_conta_id) === Number(conta.id);
+  // Mais de uma entrega DESTA conta na competência = versões do mesmo
+  // documento (mesma identidade): vale a ordem determinística de sempre, e a
+  // duplicata é declarada.
+  const { entrega: entregaPropria, candidatos } = selecionarFechamentoDoPeriodo(proprias, competencia, conta.id);
+  const entrega = entregaPropria || (legadoAssociado.length === 1 ? legadoAssociado[0] : null);
+  const entregaDestaConta = !!entregaPropria;
 
   const resultado = {
     disponivel: entregasBloco.disponivel && !!entrega,
     escopoConta: entregaDestaConta,
     dados: entrega ? extrairComposicaoDoFechamento(entrega) : null,
+    entregaId: entrega ? entrega.id ?? null : null,
     motivo: entregasBloco.disponivel
       ? (entrega ? undefined : "Nenhum fechamento gerado para este período.")
       : entregasBloco.motivo,
   };
   if (entrega && !entregaDestaConta) {
-    // Declarado, nunca escondido: o numero na tela e do cliente, nao desta conta.
+    // Declarado, nunca escondido: legado sem conta registrada, associado por
+    // ser o único documento possível desta conta (mesmo marketplace, única
+    // conta dele no cliente, único legado na competência).
     resultado.origemClientLevel = {
-      motivo: "Este fechamento foi salvo antes de a operacao passar a ser registrada; ele e do cliente, nao desta conta.",
-      clienteContaId: entrega.cliente_conta_id ?? null,
+      motivo: "Fechamento salvo antes de a operação ser registrada; associado a esta conta por ser o único documento deste marketplace na competência.",
+      clienteContaId: null,
     };
   }
   if (candidatos.length > 1) {
@@ -290,6 +332,24 @@ async function obterFinanceiro({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }
       ids: candidatos.map((c) => c.id ?? null),
       motivo: "Mais de um fechamento gravado para esta competência (a tabela não tem chave única por cliente/tipo/período).",
     };
+  }
+  if (!entrega && semVinculo.length) {
+    // Legados que PODEM ser desta conta mas não só dela: nada é escolhido.
+    resultado.legadosSemVinculo = semVinculo.map((e) => ({ id: e.id ?? null, motivo: vinculoDe(e).motivo || null }));
+  }
+  if (incompativeis.length) {
+    // Gravados nesta conta, mas de outro marketplace: nunca exibidos aqui.
+    resultado.incompativeis = incompativeis.map((e) => ({ id: e.id ?? null, marketplace: vinculoDe(e).marketplaceDocumento }));
+  }
+
+  // Relatórios desta operação: os dela, o legado que só pode ser dela e os
+  // legados sem vínculo do mesmo marketplace (ou sem marketplace). Documento
+  // de outro marketplace, ou gravado aqui sendo de outro, não entra.
+  function relatorioDestaConta(e) {
+    const v = vinculoDe(e);
+    if (v.tipo === "conta" || v.tipo === "legado_associado") return Number(v.contaId) === Number(conta.id);
+    if (v.tipo === "sem_vinculo") return v.marketplaceDocumento == null || v.marketplaceDocumento === conta.marketplace;
+    return false;
   }
 
   return {
@@ -311,12 +371,13 @@ async function obterFinanceiro({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }
     // operacao registrada. Cada item carrega `clienteContaId` para o frontend
     // distinguir os casos sem que o backend precise mentir no envelope.
     relatorios: entregasBloco.disponivel
-      ? { disponivel: true, escopoConta: false, dados: montarHistorico(entregas) }
+      ? { disponivel: true, escopoConta: false, dados: montarHistorico(entregas.filter(relatorioDestaConta), new Map(entregas.map((e) => [e.id, vinculoDe(e)]))) }
       : entregasBloco,
   };
 }
 
 module.exports = {
+  listarMarketplacesDasContas,
   obterFinanceiro,
   resolverContaObrigatoria,
   parsePeriodo,

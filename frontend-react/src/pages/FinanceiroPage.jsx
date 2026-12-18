@@ -40,7 +40,7 @@ export default function FinanceiroPage() {
   const { snapshot, pronta, clienteId, clienteSlug, clienteNome, clienteContaId, marketplace } = useOperacaoAtual();
   const contaNome = snapshot?.meta?.nome ?? null;
   const contaRotuloExterno = snapshot?.meta?.externalAccountLabel ?? null;
-  const { periodo, setPeriodo, dados, carregando, erro, recarregar: recarregarFinanceiro } = useFinanceiro({ clienteSlug, clienteContaId, pronta });
+  const { periodo, setPeriodo, dados, carregando, erro, contextoValidado: leituraValidada, recarregar: recarregarFinanceiro } = useFinanceiro({ clienteSlug, clienteContaId, pronta });
   const entregas = useEntregasFechamento({ clienteSlug, clienteContaId, habilitado: pronta });
   const [painel, setPainel] = useState(null); // historico | relatorios
   // Biblioteca: documentos salvos do cliente (todas as contas). A mesa fica
@@ -54,6 +54,13 @@ export default function FinanceiroPage() {
     if (cenario && /^\d{1,12}$/.test(cenario)) return { id: `cenario:${cenario}`, tipo: "cenario", cenarioId: Number(cenario) };
     if (q.get("ferramenta") === "versoes") return { id: "versoes", tipo: "versoes" };
     return null;
+  });
+  // Documento EXATO aberto pela Biblioteca (&entrega=<id>): vale só se for
+  // desta conta e competência — nunca muda a conta nem o mês sozinho.
+  const [entregaPedida] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const id = new URLSearchParams(window.location.search).get("entrega");
+    return id && /^\d{1,12}$/.test(id) ? Number(id) : null;
   });
   const [trabalho, setTrabalho] = useState(SEM_TRABALHO);
   const [trocaPendente, setTrocaPendente] = useState(null);
@@ -92,10 +99,26 @@ export default function FinanceiroPage() {
   }
 
   const periodoLabel = rotularCompetencia(periodo);
-  const entregaDaConta = entregaDoPeriodo(entregas.entregas, periodo, clienteContaId);
-  const entregaLegada = entregaLegadaDoPeriodo(entregas.entregas, periodo);
+  // Legado sem conta que o SERVIDOR associou a esta conta (identificação
+  // inequívoca — utils/vinculoFechamento) dá o status da competência; o que
+  // ele declarou sem vínculo fica só no aviso da mesa (Biblioteca).
+  const resultadoServidor = leituraValidada ? dados?.resultado || null : null;
+  const idLegadoAssociado = resultadoServidor?.origemClientLevel ? resultadoServidor.entregaId : null;
+  const legadoAssociado =
+    idLegadoAssociado != null && Array.isArray(entregas.entregas)
+      ? entregas.entregas.find((e) => Number(e.id) === Number(idLegadoAssociado) && e.cliente_conta_id == null) || null
+      : null;
+  // O legado associado NÃO vira a entrega da mesa (publicar, despublicar e
+  // "salvar nova versão" gravariam sobre o registro histórico): ele só dá o
+  // status da competência; a mesa o mostra como leitura (origemClientLevel).
+  const entregaDaConta = entregaDoPeriodo(entregas.entregas, periodo, clienteContaId, { marketplace, preferidaId: entregaPedida });
+  const entregaLegada =
+    legadoAssociado || resultadoServidor?.legadosSemVinculo?.length ? null : entregaLegadaDoPeriodo(entregas.entregas, periodo, marketplace);
+  // Salvar, recalcular e publicar só com a leitura E a lista de entregas do
+  // contexto em tela já de volta do servidor (auditoria 17/12/2026).
+  const contextoValidado = leituraValidada && Array.isArray(entregas.entregas) && !entregas.carregando;
   const status = statusDaCompetencia({
-    entrega: entregaDaConta,
+    entrega: entregaDaConta || legadoAssociado,
     entregaLegada,
     processadoNaoSalvo: trabalho.processadoNaoSalvo,
   });
@@ -191,6 +214,7 @@ export default function FinanceiroPage() {
             resultadoSalvo={dados?.resultado || null}
             conciliacao={dados?.conciliacao || null}
             carregandoLeitura={!dados && carregando}
+            contextoValidado={contextoValidado}
             onSalvo={aoSalvarFechamento}
             onTrabalho={setTrabalho}
             onAbrirBiblioteca={() => setVista("biblioteca")}
@@ -206,6 +230,7 @@ export default function FinanceiroPage() {
             entregas={entregas}
             periodo={periodo}
             clienteContaId={clienteContaId}
+            marketplace={marketplace}
             onEscolherCompetencia={(p) => {
               pedirTroca(p);
               setPainel(null);

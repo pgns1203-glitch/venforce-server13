@@ -22,6 +22,7 @@
 const { listarContasDoCliente } = require("../clienteContas/clienteContaService");
 const { listarSyncRuns } = require("../centralVendas/centralVendasSyncRunService");
 const { listarEntregas } = require("../entregasClienteService");
+const { marketplaceDaEntrega } = require("../../utils/vinculoFechamento");
 const { buscarPerformanceML } = require("../ads/mlAdsService");
 const { blocoSeguro, envelopeIndisponivel } = require("./cliente360V3Envelope");
 
@@ -74,9 +75,13 @@ async function obterSaude({ clienteId, clienteSlug, clienteContaId, marketplace 
     // rotular o escopo REAL da linha encontrada — não uma etiqueta fixa.
     blocoSeguro(async () => {
       const { entregas } = await (deps.listarEntregas || listarEntregas)({
-        query: { cliente_slug: clienteSlug, cliente_conta_id: clienteContaId, tipo: "fechamento_mensal", limit: 1 },
+        query: { cliente_slug: clienteSlug, cliente_conta_id: clienteContaId, tipo: "fechamento_mensal", limit: 5 },
       });
-      const ultimaEntrega = entregas?.[0] || null;
+      // Documento de outro marketplace gravado nesta conta não é entrega dela.
+      const ultimaEntrega = (entregas || []).find((e) => {
+        const mkDoc = marketplaceDaEntrega(e);
+        return !mkDoc || !marketplace || mkDoc === marketplace;
+      }) || null;
       return {
         ultimaEntrega,
         escopoEntrega: ultimaEntrega ? (ultimaEntrega.cliente_conta_id != null ? "account" : "client_legacy") : null,

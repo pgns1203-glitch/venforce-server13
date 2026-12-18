@@ -43,7 +43,7 @@ function sequencia(fim, quantidade) {
   return lista;
 }
 
-export function HistoricoTab({ relatorios, entregas, periodo, clienteContaId, onEscolherCompetencia }) {
+export function HistoricoTab({ relatorios, entregas, periodo, clienteContaId, marketplace = null, onEscolherCompetencia }) {
   if (relatorios && !relatorios.disponivel && !Array.isArray(entregas?.entregas)) return <BlocoIndisponivel motivo={relatorios.motivo} />;
   if (entregas.carregando && !entregas.entregas) return <BlocoSkeleton linhas={6} />;
 
@@ -64,8 +64,8 @@ export function HistoricoTab({ relatorios, entregas, periodo, clienteContaId, on
       )}
       <ul className="vf-fin-historico" aria-label="Competências desta operação">
         {meses.map((m) => {
-          const entrega = entregaDoPeriodo(lista, m, clienteContaId);
-          const legada = entregaLegadaDoPeriodo(lista, m);
+          const entrega = entregaDoPeriodo(lista, m, clienteContaId, { marketplace });
+          const legada = entregaLegadaDoPeriodo(lista, m, marketplace);
           const status = statusDaCompetencia({ entrega, entregaLegada: legada });
           const daContaNoMes = entregasDoPeriodo(lista, m).filter((e) => escopoDaEntrega(e, clienteContaId) === "esta_conta").length;
           const emTela = m === periodo;

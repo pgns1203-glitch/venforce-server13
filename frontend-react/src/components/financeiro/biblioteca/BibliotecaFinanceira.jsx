@@ -32,6 +32,7 @@ import {
   recentes,
   opcoesDePasta,
   linkDoFinanceiro,
+  docSemVinculo,
   rotuloConta,
   rotuloMarketplace,
   pastaArquivada,
@@ -80,7 +81,11 @@ function numeroPrincipal(d) {
 function acoesDoDoc(d, { clienteSlug, onDetalhes, onRenomear, onMover, onArquivar, onCopiarLink }) {
   const navegar = (href) => () => window.location.assign(href);
   return [
-    { id: "abrir", rotulo: "Abrir", onClick: navegar(linkDoDocumento(clienteSlug, d)) },
+    // Sem conta identificável (Legados sem vínculo): "Abrir" mostra o documento
+    // aqui mesmo, sem levar a uma conta qualquer.
+    linkDoDocumento(clienteSlug, d)
+      ? { id: "abrir", rotulo: "Abrir", onClick: navegar(linkDoDocumento(clienteSlug, d)) }
+      : { id: "abrir", rotulo: "Consultar", onClick: () => onDetalhes(d.chave) },
     { id: "detalhes", rotulo: "Detalhes", onClick: () => onDetalhes(d.chave) },
     d.tipo === "cenario" && !d.arquivadoNoSimulador ? { id: "renomear", rotulo: "Renomear", onClick: () => onRenomear(d) } : null,
     !d.arquivadoNoSimulador && !d.arquivado ? { id: "mover", rotulo: "Mover…", onClick: () => onMover(d) } : null,
@@ -238,6 +243,7 @@ function DetalhesDoc({ d, bib, clienteSlug, ocupado, avisos = null, onMover, onA
   const r = d.resumo || {};
   const st = situacao(d);
   const mk = d.contaId != null ? rotuloMarketplace(d.marketplace) : null;
+  const linkMesa = linkDoFinanceiro(clienteSlug, d);
   return (
     <VFDrawer
       title={d.nome}
@@ -330,15 +336,31 @@ function DetalhesDoc({ d, bib, clienteSlug, ocupado, avisos = null, onMover, onA
           </section>
         )}
 
-        {d.tipo === "entrega" && (d.contaId == null || !d.competencia) ? (
+        {d.tipo === "entrega" && docSemVinculo(d) ? (
+          <VFBanner tone="info" role="status" title="Legado sem vínculo">
+            {d.vinculo?.tipo === "incompativel"
+              ? `Documento ${rotuloMarketplace(d.marketplace) || "de outro marketplace"} gravado numa conta de outro marketplace. Não aparece na mesa de nenhuma conta.`
+              : `${d.vinculo?.motivo || "Não é possível saber de qual conta ele é."} Não aparece na mesa de nenhuma conta.`}{" "}
+            Os números e o link publicado continuam exatamente como foram gravados.
+          </VFBanner>
+        ) : d.tipo === "entrega" && d.vinculo?.tipo === "legado_associado" ? (
+          <p className="vf-field__hint">Fechamento salvo antes de a conta ser registrada; é desta conta por ser o único deste marketplace na competência.</p>
+        ) : d.tipo === "entrega" && (d.contaId == null || !d.competencia) ? (
           <p className="vf-field__hint">
-            {d.contaId == null ? "Fechamento legado, sem conta: aparece no Histórico de qualquer operação deste cliente." : "Sem competência reconhecida: aparece no Histórico da conta, em “sem competência”."}
+            {d.contaId == null ? "Fechamento legado, sem conta registrada." : "Sem competência reconhecida: aparece no Histórico da conta, em “sem competência”."}
           </p>
         ) : null}
         <div className="vf-fin-bib-detalhes__abrir">
-          <a className="vf-btn vf-btn--primary" href={linkDoFinanceiro(clienteSlug, d)}>
-            Abrir no Financeiro
-          </a>
+          {linkMesa ? (
+            <a className="vf-btn vf-btn--primary" href={linkMesa}>
+              Abrir no Financeiro
+            </a>
+          ) : null}
+          {!linkMesa && d.tipo === "entrega" && d.tokenPublico ? (
+            <a className="vf-btn vf-btn--secondary" href={linkPublico(d.tokenPublico)} target="_blank" rel="noopener noreferrer">
+              Abrir apresentação publicada
+            </a>
+          ) : null}
           {podeAbrirCenario(d) ? (
             <a className="vf-btn vf-btn--secondary" href={linkDoDocumento(clienteSlug, d, "cenario")}>
               Abrir cenário

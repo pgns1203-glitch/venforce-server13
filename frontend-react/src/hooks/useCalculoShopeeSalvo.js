@@ -15,6 +15,8 @@ const VAZIO = { carregando: false, dados: null, erro: null };
 export function useCalculoShopeeSalvo({ clienteSlug, clienteContaId, periodo, calculoId, habilitado = true }) {
   const [estado, setEstado] = useState(VAZIO);
   const ativo = !!(habilitado && clienteSlug && clienteContaId && periodo && calculoId);
+  // Guardado com o contexto que o pediu (auditoria 17/12/2026).
+  const chave = ativo ? `${clienteSlug}|${clienteContaId}|${periodo}|${calculoId}` : null;
 
   useEffect(() => {
     if (!ativo) {
@@ -22,17 +24,19 @@ export function useCalculoShopeeSalvo({ clienteSlug, clienteContaId, periodo, ca
       return undefined;
     }
     const controlador = new AbortController();
-    setEstado({ carregando: true, dados: null, erro: null });
+    setEstado({ chave, carregando: true, dados: null, erro: null });
     obterCalculoShopeeApi({ clienteSlug, clienteContaId, periodo, calculoId }, { signal: controlador.signal })
       .then((dados) => {
-        if (!controlador.signal.aborted) setEstado({ carregando: false, dados, erro: null });
+        if (!controlador.signal.aborted) setEstado({ chave, carregando: false, dados, erro: null });
       })
       .catch((err) => {
         if (controlador.signal.aborted || err?.name === "AbortError") return;
-        setEstado({ carregando: false, dados: null, erro: err });
+        setEstado({ chave, carregando: false, dados: null, erro: err });
       });
     return () => controlador.abort();
   }, [ativo, clienteSlug, clienteContaId, periodo, calculoId]);
 
-  return estado;
+  if (chave === null) return VAZIO;
+  if (estado.chave !== chave) return { carregando: true, dados: null, erro: null };
+  return { carregando: estado.carregando, dados: estado.dados, erro: estado.erro };
 }

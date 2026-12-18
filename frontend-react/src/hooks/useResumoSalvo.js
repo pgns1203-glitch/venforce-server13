@@ -15,6 +15,10 @@ const VAZIO = { carregando: false, summary: null, detailedRows: [], detailedRows
 // `versao` (ex.: updated_at da entrega) relê quando a MESMA entrega muda.
 export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) {
   const [estado, setEstado] = useState(VAZIO);
+  // Auditoria 17/12/2026: o resumo é guardado com a entrega que o pediu e só
+  // é devolvido para ela — trocar de entrega não mostra o anterior nem por
+  // um render.
+  const chave = habilitado && entregaId != null ? `${entregaId}|${versao ?? ""}` : null;
 
   useEffect(() => {
     if (!habilitado || entregaId == null) {
@@ -22,13 +26,14 @@ export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) 
       return undefined;
     }
     const controlador = new AbortController();
-    setEstado({ ...VAZIO, carregando: true });
+    setEstado({ ...VAZIO, chave, carregando: true });
     buscarEntrega(entregaId, { signal: controlador.signal })
       .then((resposta) => {
         if (controlador.signal.aborted) return;
         const payload = resposta?.entrega?.payload_json || {};
         const summary = payload.summary && typeof payload.summary === "object" ? payload.summary : null;
         setEstado({
+          chave,
           carregando: false,
           summary,
           detailedRows: Array.isArray(payload.detailedRows) ? payload.detailedRows : [],
@@ -43,10 +48,12 @@ export function useResumoSalvo({ entregaId, habilitado = true, versao = null }) 
       })
       .catch((err) => {
         if (err?.name === "AbortError") return;
-        setEstado({ ...VAZIO, erro: err?.message || "Não foi possível ler o fechamento salvo." });
+        setEstado({ ...VAZIO, chave, erro: err?.message || "Não foi possível ler o fechamento salvo." });
       });
     return () => controlador.abort();
   }, [entregaId, habilitado, versao]);
 
+  if (chave === null) return VAZIO;
+  if (estado.chave !== chave) return { ...VAZIO, carregando: true };
   return estado;
 }

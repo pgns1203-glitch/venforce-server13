@@ -7,14 +7,31 @@
 // cliente continua na sua conta e competência.
 //
 // Ids das pastas virtuais: "raiz", "arquivados", "conta:<id>", "conta:sem-<mk>"
-// (legado sem conta, separado por marketplace),
+// (legado sem conta, separado por marketplace — só quando o servidor não manda
+// o vínculo), "conta:sem-vinculo" (Legados sem vínculo: legado ambíguo ou
+// documento gravado numa conta de outro marketplace — auditoria 17/12/2026),
 // "ano:<conta>:<aaaa>", "comp:<conta>:<aaaa-mm>", "pasta:<id>".
 
 import { rotularCompetencia } from "../dates.js";
 import { MK_LABEL } from "./marketplace.js";
 
 export const chaveDoc = (d) => `${d.tipo}:${d.id}`;
-const contaChave = (d) => (d.contaId == null ? `sem-${d.marketplace || "outro"}` : String(d.contaId));
+// Identidade do documento (servidor: utils/vinculoFechamento). Sem o campo
+// (servidor antigo), vale o vínculo gravado.
+export const SEM_VINCULO = "sem-vinculo";
+export function docSemVinculo(d) {
+  const t = d?.vinculo?.tipo;
+  return t === "sem_vinculo" || t === "incompativel";
+}
+export function contaDoDoc(d) {
+  if (docSemVinculo(d)) return null;
+  return d?.vinculo ? d.vinculo.contaId ?? null : d?.contaId ?? null;
+}
+const contaChave = (d) => {
+  if (docSemVinculo(d)) return SEM_VINCULO;
+  const id = contaDoDoc(d);
+  return id == null ? `sem-${d.marketplace || "outro"}` : String(id);
+};
 
 const norm = (t) =>
   String(t ?? "")
@@ -28,7 +45,8 @@ export function montarBiblioteca(dados) {
   const pastas = new Map((dados?.pastas || []).map((p) => [p.id, p]));
   const docs = (dados?.documentos || []).map((d) => {
     const org = organizacao.get(chaveDoc(d)) || null;
-    const conta = d.contaId != null ? contas.get(String(d.contaId)) || null : null;
+    const contaEfetiva = contaDoDoc(d);
+    const conta = contaEfetiva != null ? contas.get(String(contaEfetiva)) || null : null;
     const marketplace = d.marketplace || conta?.marketplace || null;
     return {
       ...d,
@@ -51,6 +69,7 @@ export function nomeDoDoc(d) {
 }
 
 export function rotuloConta(conta, contaId, marketplace = null) {
+  if (contaId === SEM_VINCULO) return "Legados sem vínculo";
   if (contaId == null) {
     const mk = rotuloMarketplace(marketplace);
     return mk ? `Sem conta · ${mk} (legado)` : "Sem conta (legado)";
@@ -73,6 +92,9 @@ export function infoPasta(bib, id) {
   if (id === "raiz") return { id, nome: null, pai: null };
   if (id === "arquivados") return { id, nome: "Arquivados", pai: "raiz", especial: true };
   const [tipo, ...resto] = id.split(":");
+  if (tipo === "conta" && resto[0] === SEM_VINCULO) {
+    return { id, nome: "Legados sem vínculo", pai: "raiz", auto: true, marketplace: null, contaId: null, legado: true, semVinculo: true };
+  }
   if (tipo === "conta") {
     const legado = resto[0].startsWith("sem-");
     const contaId = legado ? null : resto[0];
@@ -194,10 +216,15 @@ export function opcoesDePasta(bib, { excluir = null } = {}) {
   return out;
 }
 
+// Abre o documento pela IDENTIDADE dele: a conta e a competência do próprio
+// documento (nunca a conta que estava na sessão) e, para fechamento, o id
+// exato. Documento sem conta identificável não abre na mesa (null): é
+// consultado na própria Biblioteca.
 export function linkDoFinanceiro(clienteSlug, d) {
-  const q = new URLSearchParams({ cliente: clienteSlug });
-  if (d.contaId != null) q.set("conta", String(d.contaId));
-  if (d.competencia) q.set("periodo", d.competencia);
+  const contaId = contaDoDoc(d);
+  if (contaId == null || !d.competencia) return null;
+  const q = new URLSearchParams({ cliente: clienteSlug, conta: String(contaId), periodo: d.competencia });
+  if (d.tipo === "entrega" && d.id != null) q.set("entrega", String(d.id));
   return `financeiro-v3.html?${q.toString()}`;
 }
 
@@ -225,6 +252,7 @@ export function ordenarDocs(docs, ordem = "recentes") {
 // fechamento (abre o Modo simulação com os parâmetros dele).
 export function linkDoDocumento(clienteSlug, d, acao = "abrir") {
   const base = linkDoFinanceiro(clienteSlug, d);
+  if (!base) return null;
   if (acao === "versoes") return `${base}&ferramenta=versoes`;
   if (acao === "cenario" && d.tipo === "cenario") return `${base}&cenario=${encodeURIComponent(String(d.id))}`;
   return base;

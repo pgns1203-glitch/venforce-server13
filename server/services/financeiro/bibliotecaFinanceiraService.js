@@ -17,6 +17,7 @@
 // item E a pasta forem desse cliente; a pasta-pai também.
 
 const pool = require("../../config/database");
+const { classificarVinculos } = require("../../utils/vinculoFechamento");
 const { ensureFinanceiroBibliotecaSchema } = require("../schema/schemaEnsure");
 const { normalizarCompetencia } = require("../../utils/competenciaCanonica");
 
@@ -73,6 +74,7 @@ async function listarBiblioteca({ clienteId }, deps = {}) {
             e.created_at, e.updated_at, e.published_at,
             u.nome AS criado_por_nome,
             COALESCE(cc.marketplace, e.payload_json->>'marketplace', e.payload_json->'metadados'->>'marketplace') AS marketplace,
+            COALESCE(e.payload_json->>'marketplace', e.payload_json->'metadados'->>'marketplace') AS marketplace_payload,
             e.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas,
             CASE WHEN e.publicado THEN e.token_publico END AS token_publico,
             e.payload_json->'metadados'->'shopeeApi'->>'calculoId' AS calculo_id,
@@ -123,6 +125,14 @@ async function listarBiblioteca({ clienteId }, deps = {}) {
     [id]
   );
 
+  // Identidade de cada fechamento (utils/vinculoFechamento — a MESMA regra da
+  // mesa): da conta, legado associado sem ambiguidade, sem vínculo ou
+  // incompatível (documento de outro marketplace gravado na conta).
+  const vinculos = classificarVinculos({
+    entregas: entregas.rows,
+    contas: contas.rows.map((c) => ({ id: c.id, marketplace: c.marketplace })),
+  });
+
   return {
     ok: true,
     contas: contas.rows.map((c) => ({ id: c.id, marketplace: c.marketplace, nome: c.nome, ativo: c.ativo !== false })),
@@ -131,7 +141,13 @@ async function listarBiblioteca({ clienteId }, deps = {}) {
         tipo: "entrega",
         id: e.id,
         contaId: e.cliente_conta_id,
-        marketplace: e.marketplace ? String(e.marketplace).toLowerCase() : null,
+        // Documento incompatível mostra o marketplace DELE, não o da conta.
+        marketplace: (vinculos.get(e.id)?.tipo === "incompativel" ? vinculos.get(e.id).marketplaceDocumento : null)
+          || (e.marketplace ? String(e.marketplace).toLowerCase() : null),
+        vinculo: (() => {
+          const v = vinculos.get(e.id);
+          return v ? { tipo: v.tipo, contaId: v.contaId ?? null, motivo: v.motivo || null } : null;
+        })(),
         // Mesmo critério do Histórico (normalizarCompetencia do periodo): o
         // legado em texto livre ("Maio 2026") entra no mês; o que não for
         // reconhecível fica "sem competência", como já aparece no Histórico.

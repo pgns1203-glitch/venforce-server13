@@ -45,6 +45,7 @@ function depsBase(overrides = {}) {
     },
     sanitizarConta: (row) => row,
     listarEntregas: async () => ({ ok: true, entregas: [] }),
+    listarMarketplacesDasContas: async () => [contaMeli, contaShopee, contaInativa].map((c) => ({ id: c.id, marketplace: c.marketplace })),
     getMercadoPagoReconciliationForRange: async () => ({ ok: true, summary: { conciliados: 3180, total: 3201 } }),
     ...overrides,
   };
@@ -67,7 +68,7 @@ async function run() {
         ok: true,
         entregas: [
           {
-            id: 5, periodo: "2026-08", status: "publicado", created_at: "2026-09-01", published_at: "2026-09-01", publicado: true, token_publico: "abc123",
+            id: 5, cliente_conta_id: 10, periodo: "2026-08", status: "publicado", created_at: "2026-09-01", published_at: "2026-09-01", publicado: true, token_publico: "abc123",
             payload_json: { cards: [{ chave: "faturamento_bruto", label: "Faturamento bruto", valor: 412880 }, { chave: "frete", label: "Frete", valor: null }] },
           },
         ],

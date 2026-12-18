@@ -40,9 +40,9 @@ async function rejeitaCom(label, promise, verificar) {
 
 // Cliente 1 tem contas 10 e 11 (duas MELI). Cliente 2 tem a conta 20.
 const CONTAS = [
-  { id: 10, cliente_id: 1, nome: "ML Principal", ativo: true },
-  { id: 11, cliente_id: 1, nome: "ML Secundaria", ativo: true },
-  { id: 20, cliente_id: 2, nome: "Outro cliente", ativo: true },
+  { id: 10, cliente_id: 1, nome: "ML Principal", ativo: true, marketplace: "meli" },
+  { id: 11, cliente_id: 1, nome: "ML Secundaria", ativo: true, marketplace: "meli" },
+  { id: 20, cliente_id: 2, nome: "Outro cliente", ativo: true, marketplace: "meli" },
 ];
 const CLIENTES = [
   { id: 1, slug: "n97", nome: "N97" },
@@ -58,7 +58,7 @@ function mockDb({ entregas = [], duplicatas = [] } = {}) {
       const q = String(sql).replace(/\s+/g, " ").trim();
       capturas.push({ q, params });
 
-      if (q.startsWith("SELECT id, cliente_id, nome, ativo FROM cliente_contas WHERE id = $1")) {
+      if (q.startsWith("SELECT id, cliente_id, nome, ativo, marketplace FROM cliente_contas WHERE id = $1")) {
         const c = CONTAS.find((x) => x.id === Number(params[0]));
         return { rows: c ? [c] : [] };
       }
@@ -201,6 +201,7 @@ async function run() {
       sanitizarConta: (r) => ({ ...r, marketplace: "meli" }),
       getMercadoPagoReconciliationForRange: async () => ({ ok: true }),
       listarEntregas: async ({ query }) => ({ ok: true, entregas: aplicarFiltroJs(entregas, query) }),
+      listarMarketplacesDasContas: async () => CONTAS.filter((c) => c.cliente_id === 1).map((c) => ({ id: c.id, marketplace: c.marketplace })),
     };
   }
   function aplicarFiltroJs(entregas, query) {
@@ -229,9 +230,11 @@ async function run() {
       { id: 3, cliente_conta_id: null, periodo: "2026-08", status: "publicado", publicado: true, payload_json: { cards: [{ chave: "x", valor: 3 }] } },
     ];
     const r = await obterFinanceiro({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, depsFinanceiro(entregas));
-    ok("entrega legada ainda e encontrada (historico nao some)", r.resultado.disponivel === true);
-    ok("entrega legada NAO e declarada como account-aware", r.resultado.escopoConta === false);
-    ok("a limitacao e DECLARADA em origemClientLevel, nao escondida", !!r.resultado.origemClientLevel);
+    // 17/12/2026: o cliente tem DUAS contas MELI e o legado nao diz de qual e
+    // (nem o marketplace): nao e atribuido a nenhuma — fica sem vinculo.
+    ok("legado ambiguo NAO e exibido como resultado desta conta", r.resultado.disponivel === false);
+    ok("legado ambiguo NAO e declarado como account-aware", r.resultado.escopoConta === false);
+    ok("o legado e DECLARADO em legadosSemVinculo, nao escondido", (r.resultado.legadosSemVinculo || [])[0]?.id === 3);
   }
 
   {
@@ -321,8 +324,20 @@ async function run() {
     ok("outro TIPO na mesma competencia continua livre (so fechamento_mensal e unico)", db.capturas.some((c) => c.q.startsWith("INSERT INTO entregas_cliente")));
   });
   await comDb({ duplicatas: JA_EXISTE }, async (db) => {
-    await servico.criarEntrega({ userId: 5, body: { tipo: "fechamento_mensal", titulo: "F", cliente_id: 1, cliente_conta_id: 10 } });
-    ok("entrega SEM competencia nunca e tratada como duplicata", db.capturas.some((c) => c.q.startsWith("INSERT INTO entregas_cliente")));
+    await rejeitaCom(
+      "fechamento novo sem competencia nem conta → 422 (nao nasce sem identidade)",
+      servico.criarEntrega({ userId: 5, body: { tipo: "fechamento_mensal", titulo: "F", cliente_id: 1 } }),
+      (e) => e.statusCode === 422 && e.code === "COMPETENCIA_OBRIGATORIA"
+    );
+    ok("...e nada e gravado", !db.capturas.some((c) => c.q.startsWith("INSERT INTO entregas_cliente")));
+  });
+  await comDb({}, async () => {
+    // 17/12/2026: fechamento de uma CONTA precisa de competencia.
+    await rejeitaCom(
+      "fechamento de conta SEM competencia → 422 COMPETENCIA_OBRIGATORIA",
+      servico.criarEntrega({ userId: 5, body: { tipo: "fechamento_mensal", titulo: "F", cliente_id: 1, cliente_conta_id: 10 } }),
+      (e) => e.statusCode === 422 && e.code === "COMPETENCIA_OBRIGATORIA"
+    );
   });
   await comDb({ duplicatas: JA_EXISTE }, async () => {
     await rejeitaCom(

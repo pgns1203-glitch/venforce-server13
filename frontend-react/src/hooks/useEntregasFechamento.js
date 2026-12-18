@@ -33,6 +33,9 @@ function normalizarErro(err) {
 
 export function useEntregasFechamento({ clienteSlug, clienteContaId = null, habilitado }) {
   const [entregas, setEntregas] = useState(null);
+  // De qual operação é a lista em memória (auditoria 17/12/2026): ao trocar de
+  // conta, a lista anterior deixa de ser devolvida no mesmo render.
+  const [chaveDaLista, setChaveDaLista] = useState(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(null);
   const [acaoEmCurso, setAcaoEmCurso] = useState(null); // id da entrega
@@ -50,11 +53,13 @@ export function useEntregasFechamento({ clienteSlug, clienteContaId = null, habi
   const carregar = useCallback(() => {
     if (!habilitado || !clienteSlug) {
       setEntregas(null);
+      setChaveDaLista(null);
       setErro(null);
       setCarregando(false);
       return Promise.resolve();
     }
     const seq = ++seqRef.current;
+    const chaveDoPedido = `${clienteSlug ?? ""}|${clienteContaId ?? ""}`;
     abortRef.current?.abort();
     const controlador = new AbortController();
     abortRef.current = controlador;
@@ -66,10 +71,12 @@ export function useEntregasFechamento({ clienteSlug, clienteContaId = null, habi
       .then((payload) => {
         if (seq !== seqRef.current) return;
         setEntregas(Array.isArray(payload?.entregas) ? payload.entregas : []);
+        setChaveDaLista(chaveDoPedido);
       })
       .catch((err) => {
         if (err?.name === "AbortError" || seq !== seqRef.current) return;
         setEntregas(null);
+        setChaveDaLista(chaveDoPedido);
         setErro(normalizarErro(err));
       })
       .finally(() => {
@@ -117,10 +124,11 @@ export function useEntregasFechamento({ clienteSlug, clienteContaId = null, habi
   // fica na tela. Depois do sucesso, o mesmo GET autoritativo.
   const excluir = useCallback((id) => executar(id, excluirEntrega), [executar]);
 
+  const daOperacao = chaveDaLista === chave;
   return {
-    entregas,
-    carregando,
-    erro,
+    entregas: daOperacao ? entregas : null,
+    carregando: habilitado && !!clienteSlug ? carregando || !daOperacao : carregando,
+    erro: daOperacao ? erro : null,
     recarregar: carregar,
     acaoEmCurso,
     erroDeAcao,
@@ -136,6 +144,20 @@ export function useEntregasFechamento({ clienteSlug, clienteContaId = null, habi
 //   "legado"      → sem operação registrada (anterior ao P2.6). É do CLIENTE,
 //                   nunca atribuída automaticamente à conta atual;
 //   "outra_conta" → registra OUTRA operação do cliente.
+export function marketplaceDoDocumento(entrega) {
+  const mk = entrega?.marketplace_payload ?? entrega?.payload_json?.marketplace ?? entrega?.payload_json?.metadados?.marketplace ?? null;
+  return mk ? String(mk).trim().toLowerCase() : null;
+}
+
+// O documento declara um marketplace diferente do da operação (auditoria
+// 17/12/2026: fechamento Shopee gravado na conta Mercado Livre). Sem
+// marketplace declarado não há como acusar a diferença.
+export function documentoDeOutroMarketplace(entrega, marketplace) {
+  const doc = marketplaceDoDocumento(entrega);
+  const alvo = marketplace ? String(marketplace).trim().toLowerCase() : null;
+  return !!(doc && alvo && doc !== alvo);
+}
+
 export function escopoDaEntrega(entrega, clienteContaId) {
   const conta = entrega?.cliente_conta_id ?? entrega?.clienteContaId ?? null;
   if (conta == null) return "legado";
@@ -171,13 +193,27 @@ export function entregasDoPeriodo(entregas, periodo) {
   return entregas.filter((e) => mesmaCompetencia(e.periodo, periodo));
 }
 
-export function entregaDoPeriodo(entregas, periodo, clienteContaId = null) {
+// `marketplace` (da operação): documento de outro marketplace gravado nesta
+// conta nunca é "a entrega desta conta". `preferidaId`: a Biblioteca abriu um
+// documento EXATO — se ele é desta conta e competência, é ele que vale.
+export function entregaDoPeriodo(entregas, periodo, clienteContaId = null, { marketplace = null, preferidaId = null } = {}) {
   if (clienteContaId == null) return null;
-  const daConta = entregasDoPeriodo(entregas, periodo).filter((e) => escopoDaEntrega(e, clienteContaId) === "esta_conta");
+  const daConta = entregasDoPeriodo(entregas, periodo).filter(
+    (e) => escopoDaEntrega(e, clienteContaId) === "esta_conta" && !documentoDeOutroMarketplace(e, marketplace)
+  );
+  if (preferidaId != null) {
+    const exata = daConta.find((e) => Number(e.id) === Number(preferidaId));
+    if (exata) return exata;
+  }
   return daConta.sort(ordemDeEntrega)[0] || null;
 }
 
-export function entregaLegadaDoPeriodo(entregas, periodo) {
-  const legadas = entregasDoPeriodo(entregas, periodo).filter((e) => escopoDaEntrega(e, null) === "legado");
+// Existe legado (sem conta) DESTE marketplace, ou que não diz de qual é, na competência? Só serve para
+// sinalizar — quem decide se ele é desta conta é o servidor (vinculoFechamento).
+export function entregaLegadaDoPeriodo(entregas, periodo, marketplace = null) {
+  const alvo = marketplace ? String(marketplace).trim().toLowerCase() : null;
+  const legadas = entregasDoPeriodo(entregas, periodo).filter(
+    (e) => escopoDaEntrega(e, null) === "legado" && (!alvo || !marketplaceDoDocumento(e) || marketplaceDoDocumento(e) === alvo)
+  );
   return legadas.sort(ordemDeEntrega)[0] || null;
 }

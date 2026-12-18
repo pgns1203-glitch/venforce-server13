@@ -55,6 +55,8 @@ class MockDb {
     if (q.startsWith("SELECT id, slug, nome FROM clientes WHERE slug = $1")) {
       return { rows: this.clientes.filter((c) => c.slug === params[0]) };
     }
+    if (q.startsWith("SELECT marketplace FROM cliente_contas")) return { rows: [{ marketplace: "meli" }] };
+    if (q.startsWith("SELECT id, status, publicado, token_publico")) return { rows: [] };
     if (q.startsWith("INSERT INTO entregas_cliente")) {
       const entrega = {
         id: this.nextId++,
@@ -114,7 +116,7 @@ async function run() {
 
     const salvo = await criarEntrega({
       userId: 1,
-      body: { tipo: "fechamento_mensal", titulo: "Fechamento", cliente_slug: "cliente-a", payload_json: payloadDe("cliente-a") },
+      body: { tipo: "fechamento_mensal", titulo: "Fechamento", periodo: "2026-08", cliente_slug: "cliente-a", payload_json: payloadDe("cliente-a") },
     });
     ok("salvar para o mesmo cliente do payload é aceito", salvo.entrega.cliente_slug === "cliente-a");
 

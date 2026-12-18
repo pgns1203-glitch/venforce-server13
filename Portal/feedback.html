@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <script src="./vf-theme.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VenForce — Feedback</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./css/vf-tokens-v2.css">
+  <link rel="stylesheet" href="./css/vf-components-v2.css">
+  <link rel="stylesheet" href="./css/vf-shell.css">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <style>
+    .fb-page { width: min(100% - 40px, 980px); margin: 0 auto; padding: 40px 0 56px; }
+    .fb-header { margin-bottom: 24px; }
+    .fb-eyebrow { color: var(--vf-text-muted, #6b7285); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+    .fb-header h1 { margin: 7px 0 8px; color: var(--vf-text, #1b1d28); font: 700 26px/1.2 Manrope, sans-serif; }
+    .fb-header p { margin: 0; color: var(--vf-text-secondary, #545b6e); }
+    .fb-tabs { margin-bottom: 20px; }
+    .fb-card { background: var(--vf-surface, #fff); border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius, 10px); padding: 24px; }
+    .fb-form { display: grid; gap: 16px; }
+    .fb-fieldset { display: grid; gap: 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+    .fb-tipos { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+    .fb-tipos legend { margin-bottom: 6px; padding: 0; font-size: var(--vf-fs-xs, 12px); font-weight: 600; color: var(--vf-text-secondary, #545b6e); }
+    .fb-tipo { position: relative; display: inline-flex; cursor: pointer; }
+    .fb-tipo input { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; margin: 0; opacity: 0; }
+    .fb-tipo span { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1px solid var(--vf-border-strong, #d6d9e4); border-radius: var(--vf-radius-pill, 999px); background: var(--vf-surface, #fff); color: var(--vf-text-secondary, #545b6e); font-size: var(--vf-fs-sm, 14px); font-weight: 500; transition: background-color var(--vf-duration, .18s) var(--vf-ease, ease), border-color var(--vf-duration, .18s) var(--vf-ease, ease), color var(--vf-duration, .18s) var(--vf-ease, ease); }
+    .fb-tipo:hover span { border-color: var(--vf-border-hover, #c2c7d6); color: var(--vf-text, #1b1d28); }
+    .fb-tipo input:checked + span { background: var(--vf-primary-soft, #f4eef9); border-color: var(--vf-primary, #5a2a8f); color: var(--vf-primary-strong, #452073); font-weight: 600; }
+    .fb-tipo input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--vf-primary, #5a2a8f) 22%, transparent); outline-offset: 1px; }
+    .fb-contador { margin: 0; font-size: var(--vf-fs-xs, 12px); color: var(--vf-text-muted, #6b7285); font-variant-numeric: tabular-nums; }
+    .fb-contador--desc { text-align: right; }
+    .fb-drop { padding: var(--vf-sp-5, 20px); margin: 0; }
+    .fb-drop.is-dragging { border-color: var(--vf-primary, #5a2a8f); background: var(--vf-primary-soft, #f4eef9); }
+    .fb-drop__ico { font-size: var(--vf-fs-lg, 18px); font-weight: 700; }
+    .fb-drop__btn { margin-top: 2px; }
+    .fb-imagens-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .fb-miniaturas { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; }
+    .fb-miniaturas:empty { display: none; }
+    .fb-miniatura { position: relative; aspect-ratio: 4 / 3; border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius-sm, 6px); overflow: hidden; background: var(--vf-bg-2, #eef0f6); }
+    .fb-miniatura img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .fb-miniatura__remover { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--vf-border-strong, #d6d9e4); border-radius: var(--vf-radius-pill, 999px); background: var(--vf-surface, #fff); color: var(--vf-danger-strong, #a81f1f); font-size: 15px; line-height: 1; cursor: pointer; box-shadow: var(--vf-shadow-xs, 0 1px 2px rgba(18, 22, 45, .05)); }
+    .fb-miniatura__remover:hover { background: var(--vf-danger-bg, #fdecec); }
+    .fb-contexto { display: grid; gap: 4px; margin: 0; padding: 12px 14px; border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius-sm, 6px); background: var(--vf-surface-2, #fafbfd); color: var(--vf-text-secondary, #545b6e); font-size: var(--vf-fs-xs, 12px); }
+    .fb-contexto__titulo { margin: 0 0 2px; font-weight: 600; color: var(--vf-text-secondary, #545b6e); }
+    .fb-contexto__linha { margin: 0; overflow-wrap: anywhere; }
+    .fb-contexto__rotulo { color: var(--vf-text-muted, #6b7285); }
+    .fb-acoes { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .fb-status { margin: 0; font-size: var(--vf-fs-sm, 14px); }
+    .fb-status[data-kind="success"] { color: var(--vf-success-strong, #0a5c3d); }
+    .fb-status[data-kind="info"] { color: var(--vf-text-secondary, #545b6e); }
+    .fb-erro { margin: 0; font-size: var(--vf-fs-sm, 14px); color: var(--vf-danger-strong, #a81f1f); }
+    .fb-lista { display: grid; gap: 14px; }
+    .fb-envio { display: grid; gap: 10px; padding: 16px 18px; border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius, 10px); background: var(--vf-surface, #fff); min-width: 0; }
+    .fb-envio__topo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .fb-envio__data { margin-left: auto; font-size: var(--vf-fs-xs, 12px); color: var(--vf-text-muted, #6b7285); white-space: nowrap; }
+    .fb-envio__titulo { margin: 0; font: 600 var(--vf-fs-md, 15px)/1.3 var(--vf-font-display, Manrope, sans-serif); color: var(--vf-text, #1b1d28); overflow-wrap: anywhere; }
+    .fb-envio__desc { margin: 0; color: var(--vf-text-secondary, #545b6e); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .fb-envio__meta { margin: 0; font-size: var(--vf-fs-xs, 12px); color: var(--vf-text-muted, #6b7285); overflow-wrap: anywhere; }
+    .fb-envio__nota { margin: 0; padding: 9px 12px; border-left: 3px solid var(--vf-primary, #5a2a8f); border-radius: 0 var(--vf-radius-sm, 6px) var(--vf-radius-sm, 6px) 0; background: var(--vf-primary-soft, #f4eef9); color: var(--vf-text, #1b1d28); font-size: var(--vf-fs-sm, 14px); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .fb-envio__nota strong { color: var(--vf-primary-strong, #452073); }
+    .fb-envio__ua { font-size: var(--vf-fs-xs, 12px); color: var(--vf-text-muted, #6b7285); }
+    .fb-envio__ua summary { cursor: pointer; color: var(--vf-text-secondary, #545b6e); }
+    .fb-envio__ua p { margin: 4px 0 0; overflow-wrap: anywhere; }
+    .fb-anexos { display: flex; flex-wrap: wrap; gap: 8px; }
+    .fb-anexo { display: inline-flex; align-items: center; justify-content: center; width: 88px; height: 66px; padding: 0; border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius-sm, 6px); overflow: hidden; background: var(--vf-bg-2, #eef0f6); cursor: zoom-in; }
+    .fb-anexo:disabled { cursor: default; }
+    .fb-anexo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .fb-anexo__indisponivel { padding: 4px; color: var(--vf-text-muted, #6b7285); font-size: var(--vf-fs-2xs, 11px); line-height: 1.2; text-align: center; }
+    .fb-admin-controles { display: grid; gap: 10px; padding-top: 10px; border-top: 1px dashed var(--vf-border, #e7e9f0); }
+    .fb-admin-linha { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+    .fb-admin-linha .vf-field { flex: 1 1 170px; }
+    .fb-admin-nota { display: grid; gap: 4px; }
+    .fb-admin-acoes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .fb-filtros { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .fb-filtros .vf-field { flex: 1 1 160px; }
+    .fb-filtros .fb-busca { flex: 2 1 220px; }
+    .fb-estado { display: grid; gap: 10px; justify-items: center; padding: 26px 16px; color: var(--vf-text-secondary, #545b6e); text-align: center; }
+    .fb-estado p { margin: 0; }
+    .fb-carregar-mais { margin-top: 12px; }
+    dialog.fb-dialogo { position: fixed; margin: auto; padding: 14px; max-width: min(92vw, 1100px); max-height: 92vh; border: 1px solid var(--vf-border, #e7e9f0); border-radius: var(--vf-radius-lg, 12px); background: var(--vf-surface, #fff); color: var(--vf-text, #1b1d28); box-shadow: var(--vf-shadow-modal, 0 12px 32px rgba(27, 29, 40, .18)); }
+    dialog.fb-dialogo::backdrop { background: rgba(15, 16, 24, 0.62); }
+    .fb-dialogo__fechar { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--vf-border-strong, #d6d9e4); border-radius: var(--vf-radius-pill, 999px); background: var(--vf-surface, #fff); color: var(--vf-text, #1b1d28); font-size: 16px; line-height: 1; cursor: pointer; }
+    .fb-dialogo__fechar:hover { background: var(--vf-bg-2, #eef0f6); }
+    .fb-dialogo img { display: block; max-width: calc(92vw - 44px); max-height: calc(92vh - 70px); border-radius: var(--vf-radius-sm, 6px); object-fit: contain; }
+    @media (max-width: 600px) {
+      .fb-page { width: min(100% - 28px, 980px); padding-top: 28px; }
+      .fb-card { padding: 18px; }
+      .fb-envio { padding: 14px; }
+      .fb-envio__data { margin-left: 0; }
+    }
+  </style>
+</head>
+<body class="vf-page" data-vf-scope="global" data-vf-module="feedback">
+  <main class="fb-page">
+    <header class="fb-header">
+      <div class="fb-eyebrow">VenForce</div>
+      <h1>Feedback</h1>
+      <p>Envie sugestões, bugs ou dúvidas sobre o Portal. Você pode anexar imagens e prints da tela.</p>
+    </header>
+
+    <div class="vf-tabs fb-tabs" role="tablist" aria-label="Seções de feedback" id="feedback-abas">
+      <button type="button" class="vf-tab is-active" role="tab" id="feedback-tab-enviar" aria-controls="feedback-painel-enviar" aria-selected="true" tabindex="0">Enviar</button>
+      <button type="button" class="vf-tab" role="tab" id="feedback-tab-meus" aria-controls="feedback-painel-meus" aria-selected="false" tabindex="-1">Meus envios</button>
+      <button type="button" class="vf-tab" role="tab" id="feedback-tab-todos" aria-controls="feedback-painel-todos" aria-selected="false" tabindex="-1" hidden>Todos os envios</button>
+    </div>
+
+    <section id="feedback-painel-enviar" role="tabpanel" aria-labelledby="feedback-tab-enviar">
+      <div class="fb-card">
+        <form id="feedback-form" class="fb-form" method="post" novalidate>
+          <fieldset disabled id="feedback-fieldset" class="fb-fieldset">
+            <fieldset class="fb-tipos">
+              <legend>Tipo</legend>
+              <label class="fb-tipo"><input type="radio" name="tipo" value="sugestao" checked><span>Sugestão</span></label>
+              <label class="fb-tipo"><input type="radio" name="tipo" value="bug"><span>Bug</span></label>
+              <label class="fb-tipo"><input type="radio" name="tipo" value="duvida"><span>Dúvida</span></label>
+              <label class="fb-tipo"><input type="radio" name="tipo" value="outro"><span>Outro</span></label>
+            </fieldset>
+
+            <div class="vf-field">
+              <label class="vf-field__label" for="feedback-titulo">Título</label>
+              <input class="vf-input" id="feedback-titulo" name="titulo" type="text" autocomplete="off" required aria-describedby="feedback-titulo-dica">
+              <p class="vf-field__hint" id="feedback-titulo-dica">De 3 a 120 caracteres.</p>
+            </div>
+
+            <div class="vf-field">
+              <label class="vf-field__label" for="feedback-descricao">Descrição</label>
+              <textarea class="vf-textarea" id="feedback-descricao" name="descricao" rows="6" required aria-describedby="feedback-descricao-contador"></textarea>
+              <p class="fb-contador fb-contador--desc" id="feedback-descricao-contador" aria-live="off">0 / 5000</p>
+            </div>
+
+            <div class="vf-field">
+              <span class="vf-field__label" id="feedback-imagens-rotulo">Imagens (até 5)</span>
+              <input id="feedback-imagens" name="imagens" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+              <div class="vf-dropzone fb-drop" id="feedback-dropzone" aria-describedby="feedback-imagens-rotulo feedback-imagens-dica">
+                <div class="fb-drop__ico" aria-hidden="true">＋</div>
+                <p class="vf-dropzone__title">Arraste e solte imagens aqui</p>
+                <p class="vf-dropzone__hint" id="feedback-imagens-dica">ou cole um print com Ctrl+V · PNG, JPEG ou WebP · até 5 imagens</p>
+                <button type="button" class="vf-btn vf-btn--ghost fb-drop__btn" id="feedback-escolher-imagens">Escolher imagens</button>
+              </div>
+              <div class="fb-imagens-linha">
+                <p class="fb-contador" id="feedback-imagens-contagem">0 de 5 imagens</p>
+                <p class="fb-contador" id="feedback-imagens-aviso" role="status" aria-live="polite"></p>
+              </div>
+              <div class="fb-miniaturas" id="feedback-miniaturas"></div>
+            </div>
+
+            <div class="fb-contexto">
+              <p class="fb-contexto__titulo">Enviaremos junto: página de origem, navegador e tamanho da janela</p>
+              <p class="fb-contexto__linha"><span class="fb-contexto__rotulo">Origem:</span> <span id="feedback-contexto-origem"></span></p>
+              <p class="fb-contexto__linha"><span class="fb-contexto__rotulo">Tamanho da janela:</span> <span id="feedback-contexto-viewport"></span></p>
+              <p class="fb-contexto__linha"><span class="fb-contexto__rotulo">Navegador:</span> <span id="feedback-contexto-ua"></span></p>
+            </div>
+
+            <div class="fb-acoes">
+              <button type="submit" class="vf-btn vf-btn--primary" id="feedback-enviar" disabled>Enviar feedback</button>
+              <p class="fb-status" id="feedback-status" role="status" aria-live="polite"></p>
+            </div>
+            <p class="fb-erro" id="feedback-erro" role="alert"></p>
+          </fieldset>
+        </form>
+      </div>
+    </section>
+
+    <section id="feedback-painel-meus" role="tabpanel" aria-labelledby="feedback-tab-meus" hidden>
+      <div class="fb-card">
+        <div id="feedback-meus-lista" class="fb-lista"></div>
+        <div id="feedback-meus-estado" class="fb-estado" hidden>
+          <p id="feedback-meus-estado-texto"></p>
+          <button type="button" class="vf-btn vf-btn--ghost" id="feedback-meus-tentar" hidden>Tentar novamente</button>
+        </div>
+        <button type="button" class="vf-btn vf-btn--ghost fb-carregar-mais" id="feedback-meus-carregar-mais" hidden>Carregar mais</button>
+      </div>
+    </section>
+
+    <section id="feedback-painel-todos" role="tabpanel" aria-labelledby="feedback-tab-todos" hidden>
+      <div class="fb-card">
+        <div class="fb-filtros">
+          <div class="vf-field">
+            <label class="vf-field__label" for="feedback-filtro-status">Status</label>
+            <select class="vf-select" id="feedback-filtro-status">
+              <option value="">Todos</option>
+              <option value="novo">Novo</option>
+              <option value="em_analise">Em análise</option>
+              <option value="resolvido">Resolvido</option>
+              <option value="descartado">Descartado</option>
+            </select>
+          </div>
+          <div class="vf-field">
+            <label class="vf-field__label" for="feedback-filtro-tipo">Tipo</label>
+            <select class="vf-select" id="feedback-filtro-tipo">
+              <option value="">Todos</option>
+              <option value="sugestao">Sugestão</option>
+              <option value="bug">Bug</option>
+              <option value="duvida">Dúvida</option>
+              <option value="outro">Outro</option>
+            </select>
+          </div>
+          <div class="vf-field fb-busca">
+            <label class="vf-field__label" for="feedback-filtro-q">Buscar</label>
+            <input class="vf-input" id="feedback-filtro-q" type="search" placeholder="Título, descrição, autor ou e-mail" autocomplete="off">
+          </div>
+        </div>
+        <div id="feedback-todos-lista" class="fb-lista"></div>
+        <div id="feedback-todos-estado" class="fb-estado" hidden>
+          <p id="feedback-todos-estado-texto"></p>
+          <button type="button" class="vf-btn vf-btn--ghost" id="feedback-todos-tentar" hidden>Tentar novamente</button>
+        </div>
+        <button type="button" class="vf-btn vf-btn--ghost fb-carregar-mais" id="feedback-todos-carregar-mais" hidden>Carregar mais</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="fb-dialogo" id="feedback-dialogo" aria-label="Imagem ampliada">
+    <button type="button" class="fb-dialogo__fechar" id="feedback-dialogo-fechar" aria-label="Fechar imagem">×</button>
+    <img id="feedback-dialogo-img" alt="Imagem ampliada do anexo">
+  </dialog>
+
+  <noscript><p class="fb-page" role="status">Ative o JavaScript para enviar seu feedback e acompanhar seus envios.</p></noscript>
+  <script type="module" src="./vf-shell.js"></script>
+  <script type="module" src="./feedback.js"></script>
+</body>
+</html>

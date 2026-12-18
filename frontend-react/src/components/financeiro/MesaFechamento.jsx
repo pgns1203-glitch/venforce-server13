@@ -67,6 +67,7 @@ import { classificarPendenciasShopee, resumoPendenciasShopee } from "../../utils
 import { ReceitaAoResultado } from "./mesa/ReceitaAoResultado.jsx";
 import { PainelEtapas, AcaoPrincipal, ICONES } from "./mesa/PainelEtapas.jsx";
 import { ProdutosMesa } from "./mesa/ProdutosMesa.jsx";
+import { ComposicaoProvider } from "./mesa/composicao/contexto.jsx";
 import { DetalhesFechamento } from "./mesa/DetalhesFechamento.jsx";
 
 const TITULO_ETAPA = {
@@ -1262,6 +1263,7 @@ export function MesaFechamento({
   ) : null;
 
   return (
+    <ComposicaoProvider clienteSlug={clienteSlug} clienteContaId={clienteContaId} periodo={periodo} processamento={shopeeApi || pSalvoShopee ? pv : null}>
     <div className={`vf-fin-mesa${shopeeApi ? " vf-fin-mesa--compacta vf-fin-mesa--shopee-v3" : ""}`}>
       <div className="vf-fin-mesa__topo">
         <div className={`vf-fin-mesa__principal${processando && p ? " is-atualizando" : ""}`} aria-busy={processando ? "true" : undefined}>
@@ -1736,5 +1738,6 @@ export function MesaFechamento({
         </VFDrawer>
       )}
     </div>
+    </ComposicaoProvider>
   );
 }

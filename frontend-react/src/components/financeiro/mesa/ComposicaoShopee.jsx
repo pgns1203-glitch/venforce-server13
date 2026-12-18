@@ -10,6 +10,7 @@ import { VFDrawer } from "../../ui/VFDrawer/index.js";
 import { VFTabs } from "../../ui/VFTabs/index.js";
 import { VFButton } from "../../ui/VFButton/index.js";
 import { formatarValor } from "../shared/ValorFinanceiro.jsx";
+import { IdPedido } from "./composicao/partes.jsx";
 import { formatarDataHora } from "../../../utils/dates.js";
 import {
   COMPONENTES_SHOPEE,
@@ -478,7 +479,7 @@ function PedidosDoComponente({ chave, pedidos, linhas }) {
             const prods = linhas.get(p["ID do pedido"])?.produtos || [];
             return (
               <tr key={p["ID do pedido"]} data-pedido={p["ID do pedido"]}>
-                <td className="vf-mono">{p["ID do pedido"]}</td>
+                <td><IdPedido id={p["ID do pedido"]} /></td>
                 <td className="vf-fin-composicao__produto" title={prods.join(" + ")}>
                   <span>{prods[0] || "—"}</span>
                   {prods.length > 1 && <span className="vf-field__hint"> +{prods.length - 1}</span>}

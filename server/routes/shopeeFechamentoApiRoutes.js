@@ -15,6 +15,7 @@ const { authMiddleware } = require("../middlewares/authMiddleware");
 const { requireAutomacoesAccess } = require("../middlewares/accessMiddleware");
 const { requireClienteNaCarteira } = require("../middlewares/carteiraMiddleware");
 const controllerPadrao = require("../controllers/shopeeFechamentoApiController");
+const composicaoPadrao = require("../controllers/shopeeComposicaoController");
 
 function gestoresLiberados(env = process.env) {
   return String(env.SHOPEE_FECHAMENTO_API_GESTORES || "").trim().toLowerCase() === "true";
@@ -35,7 +36,7 @@ function requireAcessoFechamentoShopeeApi(req, res, next, { env = process.env } 
 }
 
 // `autenticar`, `carteira` e `controller` só são trocados em teste.
-function criarRouter({ env = process.env, autenticar = authMiddleware, carteira = requireClienteNaCarteira("cliente", { estrita: true }), controller = controllerPadrao } = {}) {
+function criarRouter({ env = process.env, autenticar = authMiddleware, carteira = requireClienteNaCarteira("cliente", { estrita: true }), controller = controllerPadrao, composicao = composicaoPadrao } = {}) {
   const router = express.Router();
   const guardas = [
     autenticar,
@@ -62,6 +63,10 @@ function criarRouter({ env = process.env, autenticar = authMiddleware, carteira 
   // Preços (E5): simulação apenas — nunca altera preço na Shopee.
   router.post("/:cliente/shopee/fechamento-api/precos/simular", express.json({ limit: "512kb" }), ...guardas, controller.simularPrecos);
   router.get("/:cliente/shopee/fechamento-api/precos/validacao", ...guardas, controller.validarPrecos);
+  // Composição por produto e pedido: só leitura (POST porque o corpo leva a origem e os filtros).
+  for (const acao of ["ficha", "pedidos", "produto", "populacoes", "verificacoes", "comparar", "conferir"]) {
+    router.post(`/:cliente/shopee/fechamento-api/composicao/${acao}`, express.json({ limit: "64kb" }), ...guardas, composicao[acao]);
+  }
   router.post("/:cliente/shopee/fechamento-api", express.json({ limit: "64kb" }), ...guardas, controller.gerar);
   return router;
 }

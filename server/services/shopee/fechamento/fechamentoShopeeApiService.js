@@ -783,4 +783,12 @@ module.exports = {
   cardsShopee,
   reproduzirCalculoSalvo,
   APP,
+  // Reutilizados pela composição (services/shopee/composicao), só leitura.
+  defaultDeps,
+  resolverCustos,
+  carregarExtracaoSalva,
+  carregarCalculoComExtracao,
+  selecionarVisao,
+  validarVisao,
+  calcular,
 };

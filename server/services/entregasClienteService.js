@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { marketplaceDoPayload, normalizarMarketplace } = require("../utils/vinculoFechamento");
 const { isDeepStrictEqual } = require("util");
 const pool = require("../config/database");
 const { normalizarCompetencia } = require("../utils/competenciaCanonica");
@@ -150,7 +151,12 @@ function normalizarPeriodoParaEscrita(periodoRaw) {
 // Ausencia continua valida e significa "sem operacao registrada" (entrega
 // antiga ou fluxo legado). NUNCA escolhemos uma conta sozinhos: nem a primeira,
 // nem a is_primary, nem a do marketplace.
-async function resolverContaDaEntrega({ clienteContaIdRaw, clienteId }, db = pool) {
+async function resolverContaDaEntrega(args, db = pool) {
+  const conta = await resolverContaCompletaDaEntrega(args, db);
+  return conta ? conta.id : null;
+}
+
+async function resolverContaCompletaDaEntrega({ clienteContaIdRaw, clienteId }, db = pool) {
   if (clienteContaIdRaw === null || clienteContaIdRaw === undefined || String(clienteContaIdRaw).trim() === "") {
     return null;
   }
@@ -165,7 +171,7 @@ async function resolverContaDaEntrega({ clienteContaIdRaw, clienteId }, db = poo
     });
   }
   const { rows } = await db.query(
-    "SELECT id, cliente_id, nome, ativo FROM cliente_contas WHERE id = $1",
+    "SELECT id, cliente_id, nome, ativo, marketplace FROM cliente_contas WHERE id = $1",
     [id]
   );
   const conta = rows[0];
@@ -179,7 +185,88 @@ async function resolverContaDaEntrega({ clienteContaIdRaw, clienteId }, db = poo
       erro: "Esta conta nao pertence ao cliente informado.",
     });
   }
-  return conta.id;
+  return { id: conta.id, marketplace: conta.marketplace ?? null };
+}
+
+// Auditoria 17/12/2026 — um fechamento Shopee chegou a ser gravado (e
+// publicado) na conta Mercado Livre do mesmo cliente: o
+// servidor conferia o CLIENTE da conta, mas nao o MARKETPLACE. Fechamento
+// mensal de uma conta agora exige:
+//   · competencia canonica (AAAA-MM) — sem ela nao ha mes a que pertencer;
+//   · documento do MESMO marketplace da conta (quando o documento o declara);
+//   · competencia do documento (quando declarada) igual a da entrega.
+// Vale para criar, para PATCH que mude tipo/periodo/conteudo/conta e para
+// publicar. Registros historicos nao sao tocados: so novas escritas.
+function validarCoerenciaComConta({ tipo, periodo, payload, conta }) {
+  if (tipo !== "fechamento_mensal" || !conta) return;
+  if (!periodo || !/^\d{4}-\d{2}$/.test(String(periodo))) {
+    throw criarErroHttp(422, {
+      ok: false,
+      code: "COMPETENCIA_OBRIGATORIA",
+      erro: "O fechamento de uma conta precisa de competencia no formato AAAA-MM.",
+    });
+  }
+  const mkDoc = marketplaceDoPayload(payload);
+  const mkConta = normalizarMarketplace(conta.marketplace);
+  if (mkDoc && mkConta && mkDoc !== mkConta) {
+    throw criarErroHttp(409, {
+      ok: false,
+      code: "MARKETPLACE_INCOMPATIVEL",
+      erro: `Este fechamento e de ${mkDoc}, mas a conta e de ${mkConta}. Selecione a conta correta e processe novamente.`,
+      marketplaceDocumento: mkDoc,
+      marketplaceConta: mkConta,
+    });
+  }
+  const declaradas = [
+    payload && typeof payload === "object" ? payload.periodo : null,
+    payload && payload.competencia && typeof payload.competencia === "object" ? payload.competencia.periodoSolicitado : null,
+  ]
+    .map((v) => (v ? normalizarCompetencia(String(v)) : null))
+    .filter(Boolean);
+  if (declaradas.some((c) => c !== periodo)) {
+    throw criarErroHttp(409, {
+      ok: false,
+      code: "COMPETENCIA_DIVERGENTE",
+      erro: "A competencia gravada no fechamento nao e a mesma da entrega. Processe novamente para a competencia correta.",
+    });
+  }
+}
+
+// Fechamento novo que nasceria sem identidade (auditoria 17/12/2026): sem mes
+// ninguem sabe de que competencia e; sem conta, quando o cliente tem duas ou
+// mais contas ativas do marketplace do documento, ninguem sabe de qual e. Os
+// legados que ja existem nao passam por aqui.
+async function exigirIdentidadeDoFechamento({ tipo, periodo, payload, conta, clienteId }, db = pool) {
+  if (tipo !== "fechamento_mensal" || conta) return;
+  if (!periodo || !/^\d{4}-\d{2}$/.test(String(periodo))) {
+    throw criarErroHttp(422, {
+      ok: false,
+      code: "COMPETENCIA_OBRIGATORIA",
+      erro: "Informe a competencia do fechamento (mes e ano) antes de salvar.",
+    });
+  }
+  const mkDoc = marketplaceDoPayload(payload);
+  if (!mkDoc || clienteId == null) return;
+  const { rows } = await db.query(
+    "SELECT marketplace FROM cliente_contas WHERE cliente_id = $1 AND ativo = true",
+    [clienteId]
+  );
+  const contas = (rows || []).filter((c) => normalizarMarketplace(c.marketplace) === mkDoc).length;
+  if (contas > 1) {
+    throw criarErroHttp(422, {
+      ok: false,
+      code: "CONTA_OBRIGATORIA",
+      erro: `Este cliente tem ${contas} contas ${mkDoc}. Selecione a conta do fechamento antes de salvar.`,
+    });
+  }
+}
+
+// `status` e `publicado` dizem a mesma coisa: quem decide e publicar/
+// despublicar. Um PATCH/POST de status nunca deixa os dois discordando
+// (há registro publicado com status rascunho).
+function statusCoerente(status, publicado) {
+  if (publicado) return "publicado";
+  return String(status).toLowerCase() === "publicado" ? "rascunho" : status;
 }
 
 // V3 P2.6 D4 — duas entregas publicadas da MESMA competencia significam DOIS
@@ -228,7 +315,7 @@ async function criarEntrega({ userId, body }) {
   const periodo = normalizarPeriodoParaEscrita(body?.periodo);
 
   const statusRaw = String(body?.status || "").trim().toLowerCase();
-  const status = statusRaw ? statusRaw : "rascunho";
+  const status = statusCoerente(statusRaw ? statusRaw : "rascunho", false);
 
   const origemTipoRaw = body?.origem_tipo;
   const origemTipo =
@@ -256,10 +343,13 @@ async function criarEntrega({ userId, body }) {
   validarIdentidadeFechamento({ payloadJson: body?.payload_json, clienteSlugResolvido: cliente_slug });
 
   // V3 P2.6 D1 — a operacao que gerou o numero passa a ficar registrada.
-  const cliente_conta_id = await resolverContaDaEntrega({
+  const contaDaEntrega = await resolverContaCompletaDaEntrega({
     clienteContaIdRaw: body?.cliente_conta_id ?? body?.clienteContaId,
     clienteId: cliente_id,
   });
+  const cliente_conta_id = contaDaEntrega ? contaDaEntrega.id : null;
+  validarCoerenciaComConta({ tipo, periodo, payload: body?.payload_json, conta: contaDaEntrega });
+  await exigirIdentidadeDoFechamento({ tipo, periodo, payload: body?.payload_json, conta: contaDaEntrega, clienteId: cliente_id });
 
   // V3 P2.6 D4 — reprocessar nao pode duplicar em silencio.
   const existente = await encontrarEntregaDaCompetencia({
@@ -543,10 +633,12 @@ async function atualizarEntrega({ idRaw, body, userId = null }) {
   if (Object.prototype.hasOwnProperty.call(body || {}, "status")) {
     const status = String(body?.status || "").trim();
     if (!status) throw criarErroHttp(400, { ok: false, erro: "status inválido." });
-    params.push(status);
+    params.push(statusCoerente(status, atual.rows[0].publicado === true));
     patches.push(`status = $${params.length}`);
   }
 
+  let contaFinalId = atual.rows[0].cliente_conta_id ?? null;
+  let contaFinal = null;
   let cliente_slug_final = atual.rows[0].cliente_slug;
   let clienteIdFinal = atual.rows[0].cliente_id;
 
@@ -596,10 +688,13 @@ async function atualizarEntrega({ idRaw, body, userId = null }) {
     const bruto = Object.prototype.hasOwnProperty.call(body || {}, "cliente_conta_id")
       ? body.cliente_conta_id
       : body.clienteContaId;
-    const contaId = await resolverContaDaEntrega({
+    const contaResolvida = await resolverContaCompletaDaEntrega({
       clienteContaIdRaw: bruto,
       clienteId: clienteIdFinal,
     });
+    const contaId = contaResolvida ? contaResolvida.id : null;
+    contaFinal = contaResolvida;
+    contaFinalId = contaId;
     if (comLink && (contaId ?? null) !== (atual.rows[0].cliente_conta_id ?? null)) {
       camposHistoricosAlterados.push("cliente_conta_id");
     }
@@ -613,6 +708,7 @@ async function atualizarEntrega({ idRaw, body, userId = null }) {
     if (atual.rows[0].cliente_conta_id != null && clienteIdFinal !== atual.rows[0].cliente_id) {
       params.push(null);
       patches.push(`cliente_conta_id = $${params.length}`);
+      contaFinalId = null;
     }
   }
 
@@ -628,6 +724,33 @@ async function atualizarEntrega({ idRaw, body, userId = null }) {
 
   if (!patches.length) {
     throw criarErroHttp(400, { ok: false, erro: "Nenhum campo para atualizar." });
+  }
+
+  // Coerencia conta x marketplace x competencia com os valores FINAIS, so
+  // quando o PATCH mexe no que define o documento (status/expires_at sozinhos
+  // nao revalidam registros antigos).
+  const temCampo = (c) => Object.prototype.hasOwnProperty.call(body || {}, c);
+  if (["tipo", "periodo", "payload_json", "cliente_conta_id", "clienteContaId", "cliente_id", "cliente_slug"].some(temCampo)) {
+    if (contaFinalId != null && !contaFinal) {
+      const r = await pool.query("SELECT id, marketplace FROM cliente_contas WHERE id = $1", [contaFinalId]);
+      contaFinal = (r && r.rows && r.rows[0]) || { id: contaFinalId, marketplace: null };
+    }
+    validarCoerenciaComConta({
+      tipo: temCampo("tipo") ? validarTipo(body.tipo) : atual.rows[0].tipo,
+      periodo: temCampo("periodo") ? normalizarPeriodoParaEscrita(body?.periodo) : normalizarPeriodoParaEscrita(atual.rows[0].periodo),
+      payload: temCampo("payload_json") ? body.payload_json : atual.rows[0].payload_json,
+      conta: contaFinalId != null ? contaFinal : null,
+    });
+    // Tirar a conta de um fechamento que a tinha nao pode cria-lo ambiguo.
+    if (contaFinalId == null && atual.rows[0].cliente_conta_id != null) {
+      await exigirIdentidadeDoFechamento({
+        tipo: temCampo("tipo") ? validarTipo(body.tipo) : atual.rows[0].tipo,
+        periodo: normalizarPeriodoParaEscrita(temCampo("periodo") ? body?.periodo : atual.rows[0].periodo),
+        payload: temCampo("payload_json") ? body.payload_json : atual.rows[0].payload_json,
+        conta: null,
+        clienteId: clienteIdFinal,
+      });
+    }
   }
 
   patches.push(`updated_at = NOW()`);
@@ -739,12 +862,33 @@ async function publicarEntrega({ idRaw }) {
   }
 
   const atual = await pool.query(
-    `SELECT id, token_publico,
-            payload_json->'metadados'->>'fonteVendas' AS fonte_vendas
-       FROM entregas_cliente WHERE id = $1`,
+    `SELECT e.id, e.token_publico, e.tipo, e.cliente_conta_id,
+            e.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas,
+            COALESCE(e.payload_json->>'marketplace', e.payload_json->'metadados'->>'marketplace') AS marketplace_payload,
+            cc.marketplace AS marketplace_conta
+       FROM entregas_cliente e
+       LEFT JOIN cliente_contas cc ON cc.id = e.cliente_conta_id
+      WHERE e.id = $1`,
     [id]
   );
   if (!atual.rows.length) throw criarErroHttp(404, { ok: false, erro: "Entrega não encontrada." });
+
+  // Documento de outro marketplace gravado nesta conta (auditoria 17/12): nao
+  // ganha link novo nem e republicado. O que ja foi publicado nao e tocado.
+  {
+    const r = atual.rows[0];
+    const mkDoc = normalizarMarketplace(r.marketplace_payload);
+    const mkConta = normalizarMarketplace(r.marketplace_conta);
+    if (r.tipo === "fechamento_mensal" && r.cliente_conta_id != null && mkDoc && mkConta && mkDoc !== mkConta) {
+      throw criarErroHttp(409, {
+        ok: false,
+        code: "MARKETPLACE_INCOMPATIVEL",
+        erro: `Este fechamento e de ${mkDoc}, mas esta gravado numa conta ${mkConta}. Ele nao pode ser publicado.`,
+        marketplaceDocumento: mkDoc,
+        marketplaceConta: mkConta,
+      });
+    }
+  }
 
   // Fechamento Shopee via API: o relatório público ainda não foi homologado
   // para o summary 2.0 (bruto comercial × receita concluída). Até lá a entrega

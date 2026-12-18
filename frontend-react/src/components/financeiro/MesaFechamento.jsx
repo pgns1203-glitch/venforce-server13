@@ -124,12 +124,13 @@ export function MesaFechamento({
   resultadoSalvo = null,
   conciliacao = null,
   carregandoLeitura = false,
+  contextoValidado = true,
   onSalvo,
   onTrabalho,
   onAbrirBiblioteca = null,
   pedidoInicial = null,
 }) {
-  const f = useFechamentoNativo({ clienteSlug, clienteNome, clienteId, clienteContaId, marketplace, periodo, onSalvo });
+  const f = useFechamentoNativo({ clienteSlug, clienteNome, clienteId, clienteContaId, marketplace, periodo, onSalvo, contextoValidado });
   const [drawer, setDrawer] = useState(null); // preparar | pendencias | detalhes | entrega
   const [confirmando, setConfirmando] = useState(null); // salvar_publicar | publicar
   const [apresentacaoAlterada, setApresentacaoAlterada] = useState(false);
@@ -307,6 +308,10 @@ export function MesaFechamento({
   const restaurarVersao = useCallback(
     async ({ confirmarLegado = false } = {}) => {
       if (!versaoVista || !pSalvoShopee?.resultadoSha256) return;
+      if (!contextoValidado) {
+        setRestauro((r) => ({ ...r, erro: "Aguarde: a conta e a competência ainda estão carregando." }));
+        return;
+      }
       setRestauro((r) => ({ ...r, estado: "salvando", erro: null }));
       try {
         const r = await restaurarVersaoShopeeApi({
@@ -328,8 +333,24 @@ export function MesaFechamento({
         setRestauro((r) => ({ ...r, estado: "idle", erro: err?.message || "Não foi possível restaurar a versão." }));
       }
     },
-    [versaoVista, pSalvoShopee, clienteSlug, clienteContaId, periodo, onSalvo, recarregarVersoes]
+    [versaoVista, pSalvoShopee, clienteSlug, clienteContaId, periodo, onSalvo, recarregarVersoes, contextoValidado]
   );
+
+  // Documentos desta competência que o servidor NÃO atribuiu a esta conta
+  // (auditoria 17/12/2026): legados ambíguos e documento de outro marketplace
+  // gravado nela. Nunca viram resultado aqui — ficam consultáveis na Biblioteca.
+  const nSemVinculo = (resultadoSalvo?.legadosSemVinculo?.length || 0) + (resultadoSalvo?.incompativeis?.length || 0);
+  const avisoSemVinculo = nSemVinculo > 0 ? (
+    <p className="vf-field__hint" data-testid="aviso-legados-sem-vinculo">
+      {nSemVinculo === 1 ? "Há 1 fechamento antigo desta competência sem vínculo com esta conta" : `Há ${nSemVinculo} fechamentos antigos desta competência sem vínculo com esta conta`}{" "}
+      — não é exibido aqui para não misturar contas.{" "}
+      {onAbrirBiblioteca ? (
+        <VFButton variant="ghost" size="sm" onClick={onAbrirBiblioteca}>
+          Consultar na Biblioteca
+        </VFButton>
+      ) : null}
+    </p>
+  ) : null;
 
   const summary = pv?.summary || (salvoSemProcessar ? salvo.summary : null);
   // A leitura (GET /financeiro) tem um fechamento gravado da competência —
@@ -463,12 +484,14 @@ export function MesaFechamento({
 
   async function salvarEPublicar() {
     setConfirmando(null);
+    if (!contextoValidado) return;
     const gravada = await f.salvar();
     if (gravada?.id != null && entregas?.publicar) await entregas.publicar(gravada.id);
   }
 
   function publicar() {
     setConfirmando(null);
+    if (!contextoValidado) return;
     if (entrega?.id != null) entregas?.publicar?.(entrega.id);
   }
 
@@ -624,11 +647,11 @@ export function MesaFechamento({
       : { rotulo: nomesDosArquivos.length || p ? "Trocar" : "Enviar", onClick: abrirPreparar },
     ajustes: { rotulo: "Editar", onClick: abrirPreparar },
     processar: p
-      ? { rotulo: shopeeApi ? "Recalcular com a base atual" : "Refazer", onClick: shopeeApi ? recalcularComBaseAtual : f.reprocessar, disabled: processando || salvando }
+      ? { rotulo: shopeeApi ? "Recalcular com a base atual" : "Refazer", onClick: shopeeApi ? recalcularComBaseAtual : f.reprocessar, disabled: processando || salvando || !contextoValidado }
       : salvoSemProcessar
         ? { rotulo: entregaShopeeApi ? "Recalcular com a base atual" : "Reprocessar", onClick: abrirPreparar }
         : f.validacao.ok
-          ? { rotulo: "Processar", onClick: f.processar, disabled: processando }
+          ? { rotulo: "Processar", onClick: f.processar, disabled: processando || !contextoValidado }
           : null,
     pendencias: summary && pend.produtos > 0 ? { rotulo: "Ver", onClick: verPendencias } : null,
     publicar: entrega && !(entregaShopeeApi && !entrega.publicado) ? { rotulo: "Apresentação", onClick: () => setDrawer("entrega") } : null,
@@ -723,7 +746,7 @@ export function MesaFechamento({
           titulo={salvando ? "Salvando…" : "Salvar nova versão"}
           apoio={nVersoes ? `Grava a v${nVersoes + 1}; as anteriores continuam no histórico` : "Grava a v1 desta competência"}
           icone={ICONES.enviar}
-          disabled={salvando || !salvavel || f.custosDesatualizados}
+          disabled={salvando || !salvavel || f.custosDesatualizados || !contextoValidado}
           aria-busy={salvando ? "true" : undefined}
           onClick={() => f.salvar(novaVersaoDireta ? { substituir: true } : undefined)}
         />
@@ -770,11 +793,11 @@ export function MesaFechamento({
           titulo={salvando ? "Salvando…" : "Salvar e publicar"}
           apoio="Gera o link do cliente"
           icone={ICONES.enviar}
-          disabled={salvando || bloqueadoPorConfirmacao || ocupadaEntrega}
+          disabled={salvando || bloqueadoPorConfirmacao || ocupadaEntrega || !contextoValidado}
           aria-busy={salvando ? "true" : undefined}
           onClick={() => setConfirmando("salvar_publicar")}
         />
-        <VFButton disabled={salvando || bloqueadoPorConfirmacao} onClick={() => f.salvar()}>
+        <VFButton disabled={salvando || bloqueadoPorConfirmacao || !contextoValidado} onClick={() => f.salvar()}>
           Salvar como rascunho
         </VFButton>
         <p className="vf-fin-mesa-painel__nota">
@@ -794,7 +817,7 @@ export function MesaFechamento({
           titulo={ocupadaEntrega ? "Enviando…" : "Publicar"}
           apoio="Gera o link do cliente"
           icone={ICONES.enviar}
-          disabled={ocupadaEntrega || apresentacaoAlterada}
+          disabled={ocupadaEntrega || apresentacaoAlterada || !contextoValidado}
           onClick={() => setConfirmando("publicar")}
         />
         <VFButton onClick={() => setDrawer("entrega")}>Editar apresentação</VFButton>
@@ -832,6 +855,7 @@ export function MesaFechamento({
             : modoApi ? "Vendas sincronizadas e pronta para processar" : "Base e planilhas prontas"
         }
         icone={ICONES.processar}
+        disabled={!contextoValidado}
         onClick={f.processar}
       />
     );
@@ -1015,7 +1039,9 @@ export function MesaFechamento({
   // Entrada Shopee: a próxima ação e o menu de ações da faixa de contexto.
   // Nenhuma ação extrai sozinha: "Sincronizar" abre o preparo com a nova
   // extração escolhida; a extração só acontece ao confirmar.
-  const proximaShopee = !shopeeApi || processando || salvando
+  // Contexto ainda não validado (troca de conta/cliente/competência): nenhuma
+  // ação de processar, recalcular ou sincronizar (auditoria 17/12/2026).
+  const proximaShopee = !shopeeApi || processando || salvando || !contextoValidado
     ? null
     : pv && !(p && f.estado !== "salvo")
       ? { rotulo: "Recalcular com a base atual", dica: "Mesmas vendas gravadas, custos de agora — sem consultar a Shopee", onClick: recalcularComBaseAtual }
@@ -1032,8 +1058,8 @@ export function MesaFechamento({
           id: "sincronizar",
           rotulo: "Sincronizar com a Shopee",
           dica: "Abre o preparo com nova extração; nada é extraído até você confirmar",
-          disabled: !shopeeApta || processando || salvando,
-          motivo: "Conta sem autorização para extrair",
+          disabled: !shopeeApta || processando || salvando || !contextoValidado,
+          motivo: !contextoValidado ? "Aguarde: a conta e a competência ainda estão carregando" : "Conta sem autorização para extrair",
           onClick: () => {
             f.definirOrigemShopee("shopee");
             abrirPreparar();
@@ -1043,8 +1069,8 @@ export function MesaFechamento({
           id: "extracao",
           rotulo: "Usar extração existente",
           dica: f.ultimaExtracaoShopee ? `Gravada em ${formatarDataHora(f.ultimaExtracaoShopee.extraidoEm)} · não consulta a Shopee` : "Sem extração gravada neste mês",
-          disabled: !f.ultimaExtracaoShopee || processando || salvando,
-          motivo: "Sem extração gravada neste mês",
+          disabled: !f.ultimaExtracaoShopee || processando || salvando || !contextoValidado,
+          motivo: !contextoValidado ? "Aguarde: a conta e a competência ainda estão carregando" : "Sem extração gravada neste mês",
           onClick: () => {
             f.definirOrigemShopee("salva");
             abrirPreparar();
@@ -1054,7 +1080,7 @@ export function MesaFechamento({
           id: "recalcular",
           rotulo: "Recalcular com a base atual",
           dica: "Mesmas vendas, custos de agora",
-          disabled: !pv || processando || salvando,
+          disabled: !pv || processando || salvando || !contextoValidado,
           motivo: "Abra ou processe um fechamento primeiro",
           onClick: recalcularComBaseAtual,
         },
@@ -1247,6 +1273,7 @@ export function MesaFechamento({
       <div className="vf-card vf-fin-mesa-vazio">
         <h3 className="vf-fin-mesa-vazio__titulo">{periodoLabel} ainda não foi fechado</h3>
         <p className="vf-fin-mesa-vazio__texto">Siga as etapas do painel. {texto}</p>
+        {avisoSemVinculo}
       </div>
     );
   }

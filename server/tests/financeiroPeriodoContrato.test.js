@@ -36,15 +36,29 @@ async function rejeitaCom(label, promise, verificar) {
 const cliente = { id: 1, nome: "N97 Comercial", slug: "n97", ativo: true };
 const contaMeli = { id: 10, cliente_id: 1, marketplace: "meli", nome: "ML 1", ativo: true };
 
+// Regra de vínculo (17/12/2026): legado sem conta só é associado quando o
+// documento declara o marketplace e o cliente tem UMA conta dele. As fixtures
+// deste arquivo testam COMPETÊNCIA, então declaram o marketplace da conta.
+function comMarketplace(entregas) {
+  return (entregas || []).map((e) => ({ ...e, payload_json: { marketplace: "meli", ...(e.payload_json || {}) } }));
+}
+
 function depsBase(overrides = {}) {
-  return {
+  const deps = {
     resolverClientePorIdOuSlug: async () => cliente,
     obterConta: async () => contaMeli,
     sanitizarConta: (row) => row,
     listarEntregas: async () => ({ ok: true, entregas: [] }),
+    listarMarketplacesDasContas: async () => [{ id: contaMeli.id, marketplace: "meli" }],
     getMercadoPagoReconciliationForRange: async () => ({ ok: true, summary: {} }),
     ...overrides,
   };
+  const listar = deps.listarEntregas;
+  deps.listarEntregas = async (...a) => {
+    const r = await listar(...a);
+    return r && Array.isArray(r.entregas) ? { ...r, entregas: comMarketplace(r.entregas) } : r;
+  };
+  return deps;
 }
 
 async function run() {
@@ -146,14 +160,27 @@ async function run() {
   {
     const deps = depsBase({
       listarEntregas: async () => ({ ok: true, entregas: [
+        { id: 1, cliente_conta_id: 10, periodo: "2026-08", status: "rascunho", created_at: "2026-09-01T10:00:00Z", publicado: false, payload_json: { cards: [{ chave: "x", valor: 1 }] } },
+        { id: 2, cliente_conta_id: 10, periodo: "2026-08", status: "publicado", created_at: "2026-09-02T10:00:00Z", publicado: true, payload_json: { cards: [{ chave: "x", valor: 2 }] } },
+      ] }),
+    });
+    const r = await obterFinanceiro({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, deps);
+    ok("fechamento duplicado DA CONTA (versoes): publicada vence rascunho", r.resultado.dados.composicao[0].valor === 2);
+    ok("fechamento duplicado e DECLARADO, nao escondido", r.resultado.ambiguidade && r.resultado.ambiguidade.total === 2);
+    ok("ambiguidade diz qual foi escolhido", r.resultado.ambiguidade.escolhidoId === 2);
+  }
+  {
+    // Dois LEGADOS (sem conta) do mesmo marketplace na competencia: identidade
+    // ambigua — publicacao/data/id NAO decidem; nada e exibido.
+    const deps = depsBase({
+      listarEntregas: async () => ({ ok: true, entregas: [
         { id: 1, periodo: "2026-08", status: "rascunho", created_at: "2026-09-01T10:00:00Z", publicado: false, payload_json: { cards: [{ chave: "x", valor: 1 }] } },
         { id: 2, periodo: "2026-08", status: "publicado", created_at: "2026-09-02T10:00:00Z", publicado: true, payload_json: { cards: [{ chave: "x", valor: 2 }] } },
       ] }),
     });
     const r = await obterFinanceiro({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, deps);
-    ok("fechamento duplicado: publicada vence rascunho", r.resultado.dados.composicao[0].valor === 2);
-    ok("fechamento duplicado e DECLARADO, nao escondido", r.resultado.ambiguidade && r.resultado.ambiguidade.total === 2);
-    ok("ambiguidade diz qual foi escolhido", r.resultado.ambiguidade.escolhidoId === 2);
+    ok("dois legados na competencia: nenhum e escolhido", r.resultado.disponivel === false);
+    ok("...e os dois sao declarados como sem vinculo", (r.resultado.legadosSemVinculo || []).map((x) => x.id).sort().join(",") === "1,2");
   }
   {
     // Sem publicada: vence a mais recente; empate de data → maior id.

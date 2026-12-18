@@ -61,7 +61,7 @@ function criarBanco() {
         params = params.slice(0, -1);
       }
 
-      if (q.startsWith("SELECT id, cliente_id, nome, ativo FROM cliente_contas WHERE id = $1")) {
+      if (q.startsWith("SELECT id, cliente_id, nome, ativo, marketplace FROM cliente_contas WHERE id = $1")) {
         const c = CONTAS.find((x) => x.id === Number(params[0]));
         return { rows: c ? [c] : [] };
       }
@@ -99,11 +99,16 @@ function criarBanco() {
       if (q.startsWith("SELECT * FROM entregas_cliente WHERE id = $1")) {
         return { rows: linhas.filter((e) => e.id === Number(params[0])).map(copia) };
       }
-      if (q.startsWith("SELECT id, token_publico, payload_json->'metadados'->>'fonteVendas' AS fonte_vendas FROM entregas_cliente WHERE id = $1")) {
+      if (q.startsWith("SELECT e.id, e.token_publico, e.tipo, e.cliente_conta_id, e.payload_json->'metadados'->>'fonteVendas' AS fonte_vendas")) {
         return {
           rows: linhas
             .filter((e) => e.id === Number(params[0]))
-            .map((e) => ({ ...copia(e), fonte_vendas: e.payload_json?.metadados?.fonteVendas ?? null })),
+            .map((e) => ({
+              ...copia(e),
+              fonte_vendas: e.payload_json?.metadados?.fonteVendas ?? null,
+              marketplace_payload: e.payload_json?.marketplace ?? e.payload_json?.metadados?.marketplace ?? null,
+              marketplace_conta: null,
+            })),
         };
       }
 

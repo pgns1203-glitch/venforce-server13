@@ -82,6 +82,31 @@ describe("utils da Biblioteca", () => {
 
   it("abrir leva ao Financeiro da conta e competência do documento", () => {
     expect(linkDoFinanceiro("loja", { contaId: 11, competencia: "2026-11" })).toBe("financeiro-v3.html?cliente=loja&conta=11&periodo=2026-11");
+    expect(linkDoFinanceiro("loja", { tipo: "entrega", id: 5, contaId: 11, competencia: "2026-11" })).toBe("financeiro-v3.html?cliente=loja&conta=11&periodo=2026-11&entrega=5");
+    // Legado sem conta identificável nunca abre numa conta qualquer.
+    expect(linkDoFinanceiro("loja", { tipo: "entrega", id: 6, contaId: null, competencia: "2026-07" })).toBeNull();
+  });
+
+  it("vínculo do servidor (auditoria 17/12): legado associado vai para a conta; ambíguo e incompatível vão para Legados sem vínculo", () => {
+    const b = montarBiblioteca({
+      ...DADOS,
+      documentos: [
+        ...DADOS.documentos,
+        { tipo: "entrega", id: 501, contaId: null, marketplace: "meli", competencia: "2026-07", vinculo: { tipo: "legado_associado", contaId: 11 }, resumo: {} },
+        { tipo: "entrega", id: 503, contaId: null, marketplace: "shopee", competencia: "2026-07", vinculo: { tipo: "sem_vinculo", contaId: null, motivo: "O cliente tem 2 contas shopee; o documento não diz de qual é." }, resumo: {} },
+        { tipo: "entrega", id: 506, contaId: 11, marketplace: "shopee", competencia: "2026-09", publicado: true, tokenPublico: "tok506", vinculo: { tipo: "incompativel", contaId: 11 }, resumo: {} },
+      ],
+    });
+    expect(conteudoDaPasta(b, "raiz").pastas).toEqual(["conta:10", "conta:11", "conta:sem-vinculo", "pasta:1", "arquivados"]);
+    expect(infoPasta(b, "conta:sem-vinculo")).toMatchObject({ nome: "Legados sem vínculo", semVinculo: true });
+    expect(conteudoDaPasta(b, "comp:11:2026-07").docs.map((d) => d.chave)).toEqual(["entrega:501"]);
+    expect(conteudoDaPasta(b, "comp:sem-vinculo:2026-07").docs.map((d) => d.chave)).toEqual(["entrega:503"]);
+    expect(conteudoDaPasta(b, "comp:sem-vinculo:2026-09").docs.map((d) => d.chave)).toEqual(["entrega:506"]);
+    expect(conteudoDaPasta(b, "comp:11:2026-09").docs).toEqual([]);
+    const assoc = b.docs.find((d) => d.id === 501);
+    expect(linkDoFinanceiro("loja", assoc)).toBe("financeiro-v3.html?cliente=loja&conta=11&periodo=2026-07&entrega=501");
+    expect(linkDoFinanceiro("loja", b.docs.find((d) => d.id === 503))).toBeNull();
+    expect(linkDoFinanceiro("loja", b.docs.find((d) => d.id === 506))).toBeNull();
   });
 });
 
@@ -110,7 +135,30 @@ describe("BibliotecaFinanceira", () => {
     const det = screen.getByTestId("biblioteca-detalhes");
     expect(det).toHaveTextContent("R$ 1.500,25");
     expect(det).toHaveTextContent("Publicado");
-    expect(within(det).getByRole("link", { name: "Abrir no Financeiro" })).toHaveAttribute("href", "financeiro-v3.html?cliente=loja&conta=11&periodo=2026-11");
+    // Abre o documento EXATO (id) na conta e competência dele — nunca a conta da sessão.
+    expect(within(det).getByRole("link", { name: "Abrir no Financeiro" })).toHaveAttribute("href", "financeiro-v3.html?cliente=loja&conta=11&periodo=2026-11&entrega=101");
+  });
+
+  it("Legados sem vínculo: consulta os números gravados e o link publicado, sem abrir numa conta", async () => {
+    api.listar.mockResolvedValue({
+      ...DADOS,
+      documentos: [
+        ...DADOS.documentos,
+        { tipo: "entrega", id: 506, contaId: 11, marketplace: "shopee", competencia: "2026-09", publicado: true, tokenPublico: "tok506", vinculo: { tipo: "incompativel", contaId: 11 }, resumo: { resultadoFinal: 500.5, lc: null, mc: null, cobertura: null } },
+      ],
+    });
+    const u = userEvent.setup();
+    render(<BibliotecaFinanceira clienteSlug="loja" clienteNome="Loja" />);
+    await within(bib()).findByRole("button", { name: /Legados sem vínculo/ });
+    await abrir(u, "Legados sem vínculo");
+    await abrir(u, "^2026");
+    await abrir(u, "Setembro/2026");
+    await u.click(within(bib()).getByRole("button", { name: /Fechamento Setembro\/2026: detalhes/ }));
+    const det = screen.getByTestId("biblioteca-detalhes");
+    expect(det).toHaveTextContent("R$ 500,50");
+    expect(det).toHaveTextContent("Legado sem vínculo");
+    expect(within(det).queryByRole("link", { name: "Abrir no Financeiro" })).not.toBeInTheDocument();
+    expect(within(det).getByRole("link", { name: "Abrir apresentação publicada" }).getAttribute("href")).toContain("tok506");
   });
 
   it("criar pasta grava só a organização e relê a Biblioteca", async () => {
@@ -220,6 +268,6 @@ describe("Biblioteca · ações de documento (menu ⋯, lote, atalhos)", () => {
     const api100 = b.docs.find((d) => d.chave === "entrega:100");
     expect(podeCompararVersoes(api100)).toBe(true);
     expect(podeCompararVersoes(b.docs.find((d) => d.chave === "entrega:101"))).toBe(false);
-    expect(linkDoDocumento("loja", api100, "versoes")).toBe("financeiro-v3.html?cliente=loja&conta=10&periodo=2026-11&ferramenta=versoes");
+    expect(linkDoDocumento("loja", api100, "versoes")).toBe("financeiro-v3.html?cliente=loja&conta=10&periodo=2026-11&entrega=100&ferramenta=versoes");
   });
 });

@@ -48,6 +48,7 @@ function depsBase(overrides = {}) {
     obterResumoMargem: async () => ({ ok: true }),
     buscarPerformanceML: async () => ({ ok: true }),
     listarEntregas: async () => ({ ok: true, entregas: [] }),
+    listarMarketplacesDasContas: async () => [{ id: 10, marketplace: "meli" }, { id: 11, marketplace: "shopee" }],
     listarSyncRuns: async () => ({ ok: true, runs: [] }),
     ...overrides,
   };
@@ -106,7 +107,7 @@ async function run() {
   {
     const deps = depsBase({
       listarEntregas: async () => ({ ok: true, entregas: [
-        { id: 1, periodo: "Julho 2026", status: "publicado" },
+        { id: 1, periodo: "Julho 2026", status: "publicado", marketplace_payload: "meli" },
         { id: 2, periodo: "Agosto 2026", status: "rascunho" },
       ] }),
     });
@@ -117,8 +118,8 @@ async function run() {
     // Duplicata na mesma competencia: publicada vence, ordem deterministica.
     const deps = depsBase({
       listarEntregas: async () => ({ ok: true, entregas: [
-        { id: 1, periodo: "2026-08", status: "rascunho", publicado: false, created_at: "2026-09-02T10:00:00Z" },
-        { id: 2, periodo: "2026-08", status: "publicado", publicado: true, created_at: "2026-09-01T10:00:00Z" },
+        { id: 1, cliente_conta_id: 10, periodo: "2026-08", status: "rascunho", publicado: false, created_at: "2026-09-02T10:00:00Z" },
+        { id: 2, cliente_conta_id: 10, periodo: "2026-08", status: "publicado", publicado: true, created_at: "2026-09-01T10:00:00Z" },
       ] }),
     });
     const r = await obterVisao({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, deps);

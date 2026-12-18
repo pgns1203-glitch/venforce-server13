@@ -51,6 +51,7 @@ function depsBase(overrides = {}) {
     obterResumoMargem: async () => ({ ok: true, placar: { margemMedia: 0.2 } }),
     buscarPerformanceML: async () => ({ codigo: "OK", investimentoAds: 50 }),
     listarEntregas: async () => ({ ok: true, entregas: [] }),
+    listarMarketplacesDasContas: async () => [{ id: 10, marketplace: "meli" }, { id: 11, marketplace: "shopee" }],
     listarSyncRuns: async () => ([{ id: 1, status: "completed" }]),
     ...overrides,
   };
@@ -129,12 +130,17 @@ async function run() {
         ok: true,
         entregas: [
           { id: 1, periodo: "2026-07", status: "publicado" },
-          { id: 2, periodo: "2026-08", status: "rascunho" },
+          { id: 2, periodo: "2026-08", status: "rascunho", marketplace_payload: "meli" },
+          { id: 3, periodo: "2026-08", status: "publicado", publicado: true, marketplace_payload: "shopee" },
         ],
       }),
     });
     const resultado = await obterVisao({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, deps);
     ok("fechamento encontra a entrega do período pedido, não a mais recente cega", resultado.fechamento.dados.id === 2);
+    const shopee = await obterVisao({ clienteSlugRaw: "n97", clienteContaIdRaw: "11", periodoRaw: "2026-08" }, deps);
+    ok("cada conta vê o documento do próprio marketplace", shopee.fechamento.dados.id === 3);
+    const duas = await obterVisao({ clienteSlugRaw: "n97", clienteContaIdRaw: "10", periodoRaw: "2026-08" }, { ...deps, listarMarketplacesDasContas: async () => [{ id: 10, marketplace: "meli" }, { id: 14, marketplace: "meli" }] });
+    ok("legado ambíguo (duas contas MELI) não é escolhido", duas.fechamento.dados === null);
   }
 
   console.log(`\nvisaoServiceComposicao.test.js: ${checks} verificações passaram.`);

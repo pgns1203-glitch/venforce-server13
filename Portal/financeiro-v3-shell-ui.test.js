@@ -162,7 +162,7 @@ let previewPlanilhaFake = { ok: true, dados_importacao: [], resumo: { linhas_lid
 function payloadSemFechamento() {
   return {
     ok: true,
-    contexto: { clienteId: 87, clienteSlug: "n97", clienteContaId: 42, marketplace: "meli", periodo: "2026-09" },
+    contexto: { clienteId: 87, clienteSlug: "n97", clienteContaId: 42, marketplace: "meli", periodo: "2026-08" },
     resultado: {
       disponivel: false, escopoConta: false,
       dados: { status: "nao_gerado", geradoEm: null, publicadoEm: null, cards: [], composicao: [] },

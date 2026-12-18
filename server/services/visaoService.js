@@ -38,6 +38,8 @@ const { getCentralVendasReadBootstrap } = require("./centralVendas/centralVendas
 const { obterResumo: obterResumoMargem } = require("./motorMargem/motorMargemService");
 const { buscarPerformanceML } = require("./ads/mlAdsService");
 const { listarEntregas } = require("./entregasClienteService");
+const { listarMarketplacesDasContas } = require("./financeiroVisaoService");
+const { fechamentosDaConta } = require("../utils/vinculoFechamento");
 const { listarSyncRuns } = require("./centralVendas/centralVendasSyncRunService");
 
 function criarErroHttp(statusCode, mensagem, extra = {}) {
@@ -150,6 +152,7 @@ async function obterVisao({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, dep
     obterResumoMargem,
     buscarPerformanceML,
     listarEntregas,
+    listarMarketplacesDasContas,
     listarSyncRuns,
     ...deps,
   };
@@ -181,18 +184,21 @@ async function obterVisao({ clienteSlugRaw, clienteContaIdRaw, periodoRaw }, dep
       d.buscarPerformanceML(cliente.slug, periodo.competencia, null, conta.id, { strictIdentity: true })
     ),
 
-    // Fechamento: entregas_cliente não tem cliente_conta_id — escopo é o
-    // cliente inteiro. Filtra pela competência pedida no chamador (a query
-    // do serviço não filtra por período).
+    // Fechamento: só o documento desta conta ou o legado sem conta que só pode
+    // ser dela (utils/vinculoFechamento, a mesma regra do Financeiro). Filtra
+    // pela competência pedida (a query do serviço não filtra por período).
     bloco({ escopoConta: false }, async () => {
       const { entregas } = await d.listarEntregas({
-        query: { cliente_slug: cliente.slug, tipo: "fechamento_mensal", limit: 12 },
+        query: { cliente_slug: cliente.slug, tipo: "fechamento_mensal", limit: 24, cliente_conta_id: conta.id, incluir_sem_conta: "true" },
       });
       // BLOCO E — era `String(e.periodo).includes(competencia)`, que fazia uma
       // entrega gravada como "2026-07 a 2026-08" responder por Julho E por
       // Agosto. Agora é igualdade sobre a competência normalizada, com a mesma
       // ordem determinística do Financeiro quando há duplicata.
-      const doPeriodo = (entregas || []).filter((e) => mesmaCompetencia(e.periodo, periodo.competencia));
+      const daCompetencia = (entregas || []).filter((e) => mesmaCompetencia(e.periodo, periodo.competencia));
+      if (!daCompetencia.length) return null;
+      const contas = await d.listarMarketplacesDasContas(cliente.id);
+      const doPeriodo = fechamentosDaConta({ entregas: daCompetencia, contas, conta });
       if (!doPeriodo.length) return null;
       return doPeriodo.sort(compararEntregas)[0];
     }),

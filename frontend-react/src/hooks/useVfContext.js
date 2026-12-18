@@ -29,7 +29,7 @@
 // como parte da MESMA execução de script que monta o React — antes de
 // vf-shell.js sequer começar a rodar. Nenhum emit é perdido.
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 const BOOT_SNAPSHOT = { state: "BOOT", context: null, meta: null, integration: { grant: null, base: null }, error: null };
 
@@ -43,19 +43,20 @@ if (typeof document !== "undefined") {
   });
 }
 
+// useSyncExternalStore (auditoria 17/12/2026): a troca de conta/cliente no
+// Shell muda o cabeçalho (DOM puro) na hora; com setState em lote o React só
+// re-renderizava no quadro seguinte — 1–2 quadros com o cabeçalho na conta
+// nova e os números da conta anterior. Atualização de store externo é
+// renderizada de forma síncrona, antes da próxima pintura. O snapshot lido é
+// sempre o último emitido (listener do módulo, acima), como antes.
+const assinar = (fn) => {
+  assinantes.add(fn);
+  return () => assinantes.delete(fn);
+};
+const lerSnapshot = () => ultimoSnapshot;
+
 export function useVfContext() {
-  const [snapshot, setSnapshot] = useState(() => ultimoSnapshot);
-
-  useEffect(() => {
-    // Captura qualquer emit que tenha chegado entre o module-load (acima) e
-    // este efeito — o listener do módulo já está ativo desde antes de
-    // vf-shell.js rodar, então `ultimoSnapshot` está sempre atualizado.
-    setSnapshot(ultimoSnapshot);
-    assinantes.add(setSnapshot);
-    return () => assinantes.delete(setSnapshot);
-  }, []);
-
-  return snapshot;
+  return useSyncExternalStore(assinar, lerSnapshot, lerSnapshot);
 }
 
 // Açúcar para o caso comum: "estou pronto pra buscar dado desta conta?"

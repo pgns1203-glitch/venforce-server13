@@ -119,7 +119,13 @@ function normalizarErro(err) {
   return { mensagem: err?.message || "Erro inesperado.", codigo: "desconhecido", status: 0 };
 }
 
-export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null, clienteContaId, marketplace, periodo, onSalvo }) {
+const AGUARDE_CONTEXTO = "Aguarde: a conta e a competência ainda estão carregando.";
+
+export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null, clienteContaId, marketplace, periodo, onSalvo, contextoValidado = true }) {
+  // Auditoria 17/12/2026: enquanto a leitura da conta/competência em tela não
+  // voltou do servidor, nada é processado, salvo, substituído ou recalculado.
+  const contextoValidadoRef = useRef(contextoValidado);
+  contextoValidadoRef.current = contextoValidado;
   const [estado, setEstado] = useState("form"); // form | processando | preview | salvando | salvo
   const estadoRef = useRef("form");
   estadoRef.current = estado;
@@ -472,6 +478,10 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   // isso, o recálculo usaria os campos da mesa (vazios ao só abrir a versão) e
   // perderia Ads/Afiliados/FULL e a visão gravados.
   const processar = useCallback(async (opcoes) => {
+    if (!contextoValidadoRef.current) {
+      setErro({ mensagem: AGUARDE_CONTEXTO, codigo: "contexto_carregando", status: 0 });
+      return false;
+    }
     const custosDaBaseAtual = opcoes?.custosDaBaseAtual === true;
     const fonte = modoShopeeApi && opcoes?.fonte && typeof opcoes.fonte === "object" ? opcoes.fonte : null;
     const aposGravarCustos = modoShopeeApi && opcoes?.aposGravarCustos === true;
@@ -664,6 +674,10 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   const salvar = useCallback(
     async ({ substituir = false, confirmarLegado = false } = {}) => {
       if (!processamento) return;
+      if (!contextoValidadoRef.current) {
+        setErro({ mensagem: AGUARDE_CONTEXTO, codigo: "contexto_carregando", status: 0 });
+        return;
+      }
       if (modoShopeeApi && custosDesatualizadosDe === processamento) {
         setErro({ mensagem: "Os custos mudaram depois deste cálculo. Recalcule com a base atual antes de salvar.", codigo: "CUSTOS_DESATUALIZADOS", status: 0 });
         return;
@@ -903,6 +917,7 @@ export function useFechamentoNativo({ clienteSlug, clienteNome, clienteId = null
   return {
     estado,
     trabalho,
+    contextoValidado,
     marketplace: mkt,
     marketplaceSuportado,
     fonteVendas,

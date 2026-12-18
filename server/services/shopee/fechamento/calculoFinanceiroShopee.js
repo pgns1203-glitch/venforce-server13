@@ -235,7 +235,16 @@ function fecharResultado(r) {
 // `custoDaLinha` (opcional, só o simulador de cenários): recebe a linha e a
 // linha de custo que a base resolveu e devolve a linha de custo a usar
 // ({ cost, taxPercent }) ou null. Ausente, o cálculo é exatamente o oficial.
-function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodologia = VERSAO_CALCULO, custoDaLinha = null }) {
+//
+// `ganchos` (opcional, só versões ajustadas/simulações — services/shopee/
+// composicao/ajustes.js): pontos de entrada tipados para o que o snapshot não
+// representa. Ausente, nenhum campo novo aparece e o resultado é o oficial:
+//   classeOriginal(orderSn)           → classe do cálculo original (ou null)
+//   participa(orderSn)                → false tira o pedido do resultado
+//   repasseDasLinhas(orderSn, nets)   → repasse por linha (a soma é o do pedido)
+//   despesaDaLinha(orderSn, i)        → despesa (+) ou crédito (−) da linha no LC
+//   despesasDoPeriodo                 → despesa (+) ou crédito (−) no resultado
+function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodologia = VERSAO_CALCULO, custoDaLinha = null, ganchos = null }) {
   if (!snapshot || !Array.isArray(snapshot.pedidos)) throw new TypeError("snapshot inválido");
   if (!METODOLOGIAS_SUPORTADAS.includes(metodologia)) {
     const e = new Error(`Metodologia de cálculo não suportada: ${metodologia}.`);
@@ -338,16 +347,19 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       (devolucoes.length > 0 && escrowLiquido !== null && Math.abs(escrowLiquido) <= TOLERANCIA)
     );
     if (projetado && integral && [CLASSES.CONCLUIDA, CLASSES.EM_ANDAMENTO].includes(classe)) classe = CLASSES.DEVOLUCAO_INTEGRAL;
+    // Um ajuste de valor nunca muda a classe do pedido (evento do marketplace).
+    if (ganchos) classe = ganchos.classeOriginal(orderSn) || classe;
     const emAndamentoElegivel = classe === CLASSES.EM_ANDAMENTO && (!projetado || (
       pago && STATUS_VALIDOS_EM_ANDAMENTO.has(String(statusRaw || "").toUpperCase())
     ));
-    const noResultado = classe === CLASSES.CONCLUIDA || emAndamentoElegivel;
-    const alvo = classe === CLASSES.CONCLUIDA ? concluidas : emAndamentoElegivel ? andamento : null;
+    const ignorado = !!ganchos && (classe === CLASSES.CONCLUIDA || emAndamentoElegivel) && !ganchos.participa(orderSn);
+    const noResultado = (classe === CLASSES.CONCLUIDA || emAndamentoElegivel) && !ignorado;
+    const alvo = ignorado ? null : classe === CLASSES.CONCLUIDA ? concluidas : emAndamentoElegivel ? andamento : null;
     const devolucao = classe === CLASSES.DEVOLUCAO_EM_ANDAMENTO ? "Em andamento"
       : classe === CLASSES.DEVOLUCAO_INTEGRAL ? "Integral"
       : reembolso > TOLERANCIA ? "Parcial" : devolucoes.length ? "Sinalizada pela Shopee" : null;
     if (projetado && noResultado && devolucao === "Parcial") devolucoesParciais += 1;
-    const criterio = projetado && classe === CLASSES.EM_ANDAMENTO
+    const criterio = ignorado ? "Ignorado nesta versão ajustada (conta no bruto, fora do resultado)" : projetado && classe === CLASSES.EM_ANDAMENTO
       ? emAndamentoElegivel ? "Incluída na projeção: pedido pago em preparação, envio ou confirmação"
         : "Fora da projeção: falta pagamento confirmado ou status elegível"
       : CRITERIO_CLASSE[classe];
@@ -523,9 +535,11 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
 
     if (orderGross === null) continue;
 
-    const netByLine = orderNet === null
+    let netByLine = orderNet === null
       ? linhas.map(() => null)
       : allocateByRevenue(orderNet, linhas.map((l) => ({ units: l.quantity || 0, productRevenue: l.grossRevenue })));
+    if (ganchos && orderNet !== null) netByLine = ganchos.repasseDasLinhas(orderSn, netByLine);
+    let pedExtra = 0;
     let pedCmv = 0;
     let pedTax = 0;
     let pedLc = 0;
@@ -553,7 +567,8 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       const aliquota = projetado && (cmv === null || impostoAusente) ? null : costRow && costRow.taxPercent > 0 ? costRow.taxPercent : 0;
       const tax = aliquota === null ? null : round2(lineGross * (aliquota / 100));
       const calculavel = cmv !== null && lineNet !== null && tax !== null;
-      const lc = calculavel ? round2(lineNet - cmv - tax) : null;
+      const extra = ganchos ? round2(ganchos.despesaDaLinha(orderSn, i)) : 0;
+      const lc = calculavel ? round2(lineNet - cmv - tax - extra) : null;
       const mc = lc === null ? null : safeRatio(lc, lineApos);
 
       if (calculavel) {
@@ -564,6 +579,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         alvo.lc = round2(alvo.lc + lc);
         alvo.cmv = round2(alvo.cmv + cmv);
         alvo.imposto = round2(alvo.imposto + tax);
+        if (ganchos) { alvo.despesasAdicionais = round2((alvo.despesasAdicionais || 0) + extra); pedExtra = round2(pedExtra + extra); }
         pedCmv += cmv;
         pedTax += tax;
         pedLc += lc;
@@ -603,6 +619,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
         CMV: cmv,
         "Alíquota (%)": aliquota,
         Imposto: calculavel ? tax : null,
+        ...(ganchos ? { "Despesas adicionais": calculavel ? extra : null } : {}),
         "Match de custo": costRow !== costMatch.costRow ? "simulado" : costMatch.source,
         LC: lc,
         MC: mc === null ? null : round2(mc * 100),
@@ -615,6 +632,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       linhaPedido.CMV = round2(pedCmv);
       linhaPedido.Imposto = round2(pedTax);
       linhaPedido.LC = round2(pedLc);
+      if (ganchos) linhaPedido["Despesas adicionais"] = pedExtra;
       linhaPedido["MC (%)"] = pedRecCusto > 0 ? round2((pedLc / pedRecCusto) * 100) : null;
     }
     linhaPedido["Cobertura de custo"] = linhasComCusto === linhas.length ? "completa" : linhasComCusto > 0 ? "parcial" : "sem custo";
@@ -623,7 +641,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
   const rConcluidas = fecharResultado(concluidas);
   const rAndamento = fecharResultado(andamento);
   const r = projetado ? fecharResultado(Object.fromEntries(
-    Object.keys(concluidas).map((k) => [k, round2(concluidas[k] + andamento[k])])
+    [...new Set([...Object.keys(concluidas), ...(ganchos ? Object.keys(andamento) : [])])].map((k) => [k, round2((concluidas[k] || 0) + (andamento[k] || 0))])
   )) : rConcluidas;
   if (projetado) {
     if (r.pedidos === 0 && pedidosSemReceita > 0) {
@@ -683,7 +701,8 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
   const ads = adsInformado ?? 0;
   const venforce = v20 ? venforceInformado ?? 0 : 0;
   const fullCost = fullInformado ?? 0;
-  const finalResult = despesasPendentes.length > 0 || r.lc === null ? null : round2(r.lc - ads - venforce - affiliates - fullCost);
+  const outrasDespesas = ganchos ? round2(ganchos.despesasDoPeriodo || 0) : 0;
+  const finalResult = despesasPendentes.length > 0 || r.lc === null ? null : round2(r.lc - ads - venforce - affiliates - fullCost - outrasDespesas);
 
   const evidLiquido = {
     liquidado: { count: concluidas.pedidosLiquidados + andamento.pedidosLiquidados, valor: round2(concluidas.repasseLiquidado + andamento.repasseLiquidado) },
@@ -731,6 +750,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       a.CMV = round2(a.CMV + r.CMV);
       a.Imposto = round2(a.Imposto + r.Imposto);
       a.LC = round2(a.LC + r.LC);
+      if (ganchos) a["Despesas adicionais"] = round2((a["Despesas adicionais"] || 0) + r["Despesas adicionais"]);
       a["Receita com custo"] = round2(a["Receita com custo"] + r["Receita após cupons"]);
     }
     produtosMap.set(k, a);
@@ -805,6 +825,7 @@ function calcularFechamentoShopeeApi({ snapshot, costMap, ajustes = {}, metodolo
       affiliatesTotal: affiliates,
       affiliatesInformado,
       fullCostTotal: fullInformado,
+      ...(ganchos ? { despesasAdicionaisTotal: round2(r.despesasAdicionais || 0), outrasDespesasTotal: outrasDespesas } : {}),
       ordersTotalCount: snapshot.pedidos.length,
       paidOrdersCount: brutoPago.pedidos,
       completedCount: cont("concluida"),

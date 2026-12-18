@@ -52,6 +52,12 @@ vi.mock("../../services/fechamentoViaApiApi.js", async (orig) => ({
 // Modo API Shopee (GET status + POST processamento) — controlado por teste.
 const shopeeApi = vi.hoisted(() => ({ status: vi.fn(), processar: vi.fn(), salvar: vi.fn(), calculo: vi.fn(), baixar: vi.fn(), versoes: vi.fn(), comparar: vi.fn(), restaurar: vi.fn(), consultarCustos: vi.fn(), aplicarCustos: vi.fn(),
   simular: vi.fn(), salvarCenario: vi.fn(), listarCenarios: vi.fn(), abrirCenario: vi.fn(), atualizarCenario: vi.fn() }));
+const composicao = vi.hoisted(() => ({ consultar: vi.fn() }));
+vi.mock("../../services/composicaoShopeeApi.js", async (orig) => ({ ...(await orig()), consultarComposicao: composicao.consultar }));
+beforeEach(() => {
+  composicao.consultar.mockReset();
+  composicao.consultar.mockRejectedValue(Object.assign(new Error("desligada"), { codigo: "COMPOSICAO_DESLIGADA", status: 503 }));
+});
 vi.mock("../../services/fechamentoShopeeApi.js", () => ({
   obterStatusFechamentoShopeeApi: shopeeApi.status,
   processarFechamentoShopeeApi: shopeeApi.processar,
@@ -1577,13 +1583,13 @@ describe("Mesa · origem API Shopee", () => {
     expect(comSobra.find((d) => d.chave === "residuo").valor).toBe(-5);
   });
 
-  it("detalhe por pedido filtra por classe e expande a composição de um pedido", async () => {
+  it("camada de composição desligada: a lista de sempre filtra por classe e expande um pedido", async () => {
     const usuario = userEvent.setup();
     const drawer = await escolherApiShopee(usuario);
     await within(drawer).findByText("Conta autorizada e apta ao processamento");
     await usuario.click(within(drawer).getByRole("button", { name: "Processar fechamento" }));
+    await usuario.click(await screen.findByRole("tab", { name: /^Pedidos/ }));
     const pedidos = await screen.findByTestId("pedidos-shopee-api");
-    await usuario.click(screen.getByRole("tab", { name: /^Pedidos/ }));
     expect(within(pedidos).getByRole("button", { name: "A1" })).toBeInTheDocument();
     await usuario.click(within(pedidos).getByRole("button", { name: /Cancelamentos/ }));
     expect(within(pedidos).queryByRole("button", { name: "A1" })).not.toBeInTheDocument();

@@ -23,6 +23,8 @@ import { CustoRapido } from "./CustoRapido.jsx";
 import { contarPorFiltro, filtrarLinhas, FILTROS_PRODUTO } from "../../../utils/financeiro/produtos.js";
 import { numOuNull } from "../../../utils/financeiro/resumoFechamento.js";
 import { formatarValor } from "../shared/ValorFinanceiro.jsx";
+import { useComposicao } from "./composicao/contexto.jsx";
+import { ProdutoAbas } from "./composicao/ProdutoAbas.jsx";
 import { ProdutoFinanceiroStatus } from "../produtos/ProdutoFinanceiroStatus.jsx";
 
 const TAMANHOS_PAGINA = [25, 50, 100];
@@ -140,7 +142,17 @@ function ComposicaoDoProduto({ l }) {
 }
 
 function LinhaExpandida({ l, motivoCusto = null }) {
+  const composicao = useComposicao();
   const itens = DETALHES.filter(([k]) => l[k] !== null && l[k] !== undefined && l[k] !== "");
+  // Fechamento Shopee pela API: composição completa, pedidos, variações e comparação.
+  if (composicao && l.itemId) {
+    return (
+      <>
+        {motivoCusto && <p className="vf-field__hint vf-fin-custo-rapido__motivo"><strong>Custo não pode ser cadastrado por aqui:</strong> {motivoCusto} <a href="bases.html" target="_blank" rel="noopener noreferrer">Abrir Bases de Custo ↗</a></p>}
+        <ProdutoAbas itemId={l.itemId} modelId={l.modelId} />
+      </>
+    );
+  }
   return (
     <div className="vf-fin-mesa-produto__detalhe">
       <div>

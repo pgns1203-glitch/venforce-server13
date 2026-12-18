@@ -234,6 +234,11 @@ async function escrita() {
     await rejeitaCom("F: sem conta e DUAS contas Shopee → 422 CONTA_OBRIGATORIA", servico.criarEntrega({ userId: 1, body: semConta() }), "CONTA_OBRIGATORIA");
     await rejeitaCom("F: PATCH que tira a conta de um fechamento → 422", servico.atualizarEntrega({ idRaw: 901, body: { cliente_conta_id: null } }), "CONTA_OBRIGATORIA");
     ok("F: recusas não gravam nada", inserts.length === 2);
+    contasDoCliente = [{ id: 51, marketplace: "tiktok" }, { id: 52, marketplace: "tiktok" }];
+    await servico.criarEntrega({ userId: 1, body: semConta({ payload_json: { marketplace: "tiktok" } }) });
+    ok("F: TikTok não exige conta (a tela não oferece a escolha)", inserts.length === 3);
+    await servico.criarEntrega({ userId: 1, body: { tipo: "fechamento_mensal", titulo: "F", periodo: "", payload_json: { marketplace: "meli" } } });
+    ok("F: fechamento avulso, sem cliente, segue livre", inserts.length === 4);
     const statusGravado = async (idRaw, status) => { await servico.atualizarEntrega({ idRaw, body: { status } }); return updates.at(-1)[1][0]; };
     ok("G: PATCH 'rascunho' numa publicada mantém 'publicado'", (await statusGravado(902, "rascunho")) === "publicado");
     ok("G: PATCH 'publicado' num rascunho não finge publicação", (await statusGravado(901, "publicado")) === "rascunho");

@@ -1,0 +1,101 @@
+/* Composição financeira por produto e pedido (Financeiro V3, Shopee). */
+.vf-fin-comp-produto { display: grid; gap: 12px; grid-column: 1 / -1; min-width: 0; padding: 4px 16px 16px; border-bottom: 1px solid var(--vf-border); background: var(--vf-surface-2); }
+.vf-fin-comp-id { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.vf-fin-comp-id__abrir, .vf-fin-comp-link, .vf-fin-comp-tabela__nome { appearance: none; padding: 0; border: 0; background: none; font: inherit; color: var(--vf-primary-strong); cursor: pointer; text-align: left; }
+.vf-fin-comp-id__abrir { font-family: var(--vf-font-mono); font-size: var(--vf-fs-xs); user-select: text; }
+.vf-fin-comp-id__abrir:hover, .vf-fin-comp-link:hover, .vf-fin-comp-tabela__nome:hover { text-decoration: underline; }
+.vf-fin-comp-tabela__nome { color: inherit; font-weight: inherit; text-decoration: underline dotted var(--vf-border-strong); text-underline-offset: 3px; }
+.vf-fin-comp-copiar { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--vf-radius-sm); background: none; color: var(--vf-text-muted); cursor: pointer; }
+.vf-fin-comp-copiar:hover { background: var(--vf-surface-hover); color: var(--vf-text); }
+.vf-fin-comp-copiar[data-estado="ok"] { color: var(--vf-success-strong); }
+.vf-fin-comp-id__abrir:focus-visible, .vf-fin-comp-copiar:focus-visible, .vf-fin-comp-link:focus-visible, .vf-fin-comp-tabela__nome:focus-visible { outline: 2px solid var(--vf-focus-color); outline-offset: 1px; border-radius: 3px; }
+
+.vf-fin-comp-tabela { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.vf-fin-comp-tabela > .vf-table { border: 1px solid var(--vf-border); border-radius: var(--vf-radius); background: var(--vf-surface); overflow: hidden; }
+.vf-fin-comp-tabela th[scope="row"], .vf-fin-comp-comparar th[scope="row"] { font-weight: 400; text-align: left; }
+.vf-fin-comp-tabela__bloco th { text-align: left; padding: 8px 12px 4px; font-size: var(--vf-fs-2xs); font-weight: var(--vf-fw-semibold); color: var(--vf-text-secondary); background: var(--vf-surface-2); }
+.vf-table tr.is-total > * { font-weight: var(--vf-fw-bold); background: var(--vf-surface-2); }
+.vf-fin-comp-tabela__explica td { color: var(--vf-text-secondary); font-size: var(--vf-fs-xs); background: var(--vf-surface-2); white-space: normal; }
+.vf-fin-comp-selo { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); white-space: nowrap; }
+.vf-fin-comp-selo.is-confirmado { color: var(--vf-success-strong); }
+.vf-fin-comp-selo.is-previsto, .vf-fin-comp-selo.is-estimado { color: var(--vf-warning-strong); }
+.vf-table td.is-positivo, .vf-fin-ficha__numeros .is-positivo { color: var(--vf-success-strong); }
+.vf-table td.is-negativo, .vf-fin-ficha__numeros .is-negativo { color: var(--vf-danger-strong); }
+
+.vf-fin-comp-memoria { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.vf-fin-comp-memoria > li { padding: 10px 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius); background: var(--vf-surface); }
+.vf-fin-comp-memoria__titulo { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: var(--vf-fs-sm); font-weight: var(--vf-fw-semibold); }
+.vf-fin-comp-memoria__conta { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 0; font-variant-numeric: tabular-nums; }
+.vf-fin-comp-memoria__termo { display: inline-flex; align-items: baseline; gap: 6px; }
+.vf-fin-comp-memoria__termo > span { display: grid; }
+.vf-fin-comp-memoria__termo em { font-style: normal; font-weight: var(--vf-fw-semibold); }
+.vf-fin-comp-memoria__termo small { font-size: var(--vf-fs-2xs); color: var(--vf-text-secondary); }
+.vf-fin-comp-memoria__termo b { color: var(--vf-text-muted); }
+.vf-fin-comp-memoria__termo.is-resultado em { color: var(--vf-primary-strong); }
+
+.vf-fin-comp-lista__ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vf-fin-comp-lista__ferramentas > .vf-search { flex: 1 1 260px; max-width: 420px; }
+.vf-fin-comp-lista__ferramentas > select { width: auto; max-width: 280px; }
+.vf-fin-comp-lista__mais { position: relative; font-size: var(--vf-fs-sm); }
+.vf-fin-comp-lista__mais > summary { cursor: pointer; color: var(--vf-text-secondary); font-weight: var(--vf-fw-semibold); }
+.vf-fin-comp-lista__mais > div { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: 250px; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius); background: var(--vf-surface); box-shadow: var(--vf-shadow-popover); }
+.vf-fin-comp-lista__mais .vf-cluster { flex-wrap: nowrap; }
+.vf-fin-comp-lista { max-height: min(560px, 62vh); }
+.vf-fin-comp-lista thead th { position: sticky; top: 0; z-index: 2; background: var(--vf-surface); }
+.vf-fin-comp-lista thead th:first-child { left: 0; z-index: 3; }
+.vf-fin-comp-lista tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--vf-surface); }
+.vf-fin-comp-lista td { white-space: nowrap; }
+.vf-fin-comp-lista tr.is-fora td:not(:first-child) { color: var(--vf-text-muted); }
+.vf-fin-comp-lista[aria-busy="true"] tbody { opacity: .55; }
+.vf-fin-comp-lista__produto { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; color: var(--vf-text-secondary); font-size: var(--vf-fs-2xs); }
+.vf-fin-comp-lista__rodape { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+
+.vf-fin-comp-explica { margin: 0; padding: 10px 12px; border: 1px solid var(--vf-border); border-radius: var(--vf-radius); background: var(--vf-surface-2); font-size: var(--vf-fs-sm); font-variant-numeric: tabular-nums; }
+.vf-fin-comp-explica small { color: var(--vf-text-secondary); }
+.vf-fin-comp-alertas { margin: 4px 0 0; padding-left: 18px; font-size: var(--vf-fs-xs); }
+.vf-fin-comp-comparar { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 20px; align-items: start; }
+.vf-fin-comp-candidatos { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.vf-fin-comp-candidatos button { width: 100%; display: grid; gap: 1px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--vf-radius-sm); background: none; font: inherit; font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); text-align: left; cursor: pointer; }
+.vf-fin-comp-candidatos button:hover { background: var(--vf-surface-hover); }
+.vf-fin-comp-candidatos button[aria-pressed="true"] { border-color: var(--vf-primary-border); background: var(--vf-primary-soft); }
+.vf-fin-comp-candidatos .vf-mono { color: var(--vf-text); }
+.vf-fin-comp-eixos { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--vf-fs-sm); }
+.vf-fin-comp-ids { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 0; }
+
+.vf-fin-ficha__titulo { display: inline-flex; align-items: center; gap: 6px; }
+.vf-fin-ficha__cabeca { display: grid; gap: 8px; }
+.vf-fin-ficha__cabeca p { margin: 0; }
+.vf-fin-ficha__numeros { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; border: 1px solid var(--vf-border); border-radius: var(--vf-radius); }
+.vf-fin-ficha__numeros > div { padding: 8px 14px; border-left: 1px solid var(--vf-border); }
+.vf-fin-ficha__numeros > div:first-child { border-left: 0; }
+.vf-fin-ficha__numeros dt { font-size: var(--vf-fs-xs); color: var(--vf-text-secondary); }
+.vf-fin-ficha__numeros dd { margin: 0; font-size: var(--vf-fs-lg); font-weight: var(--vf-fw-bold); font-variant-numeric: tabular-nums; }
+.vf-fin-ficha__selos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.vf-fin-ficha__produto { display: block; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-fin-ficha__rodape { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.vf-fin-ficha__tempo { list-style: none; margin: 0; padding: 0; }
+.vf-fin-ficha__tempo li { position: relative; display: grid; grid-template-columns: 240px 170px minmax(0, 1fr); gap: 12px; padding: 8px 0 8px 22px; font-size: var(--vf-fs-sm); }
+.vf-fin-ficha__tempo li::before { content: ""; position: absolute; left: 3px; top: 13px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--vf-border-strong); background: var(--vf-surface); z-index: 1; }
+.vf-fin-ficha__tempo li:not(:last-child)::after { content: ""; position: absolute; left: 8px; top: 22px; bottom: -13px; width: 1px; background: var(--vf-border-strong); }
+.vf-fin-ficha__tempo li.is-ok::before { border-color: var(--vf-success); background: var(--vf-success); }
+.vf-fin-ficha__tempo li.is-previsto::before { border-color: var(--vf-warning); }
+.vf-fin-ficha__tempo li.is-nao { color: var(--vf-text-muted); }
+.vf-fin-ficha__tempo small { color: var(--vf-text-secondary); font-size: var(--vf-fs-xs); }
+@media (max-width: 900px) {
+  .vf-fin-ficha__numeros { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vf-fin-comp-comparar, .vf-fin-ficha__tempo li { grid-template-columns: minmax(0, 1fr); }
+}
+.vf-fin-comp-copiar .vf-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.vf-fin-comp-abrir { justify-self: start; align-self: flex-start; }
+
+/* Números alinhados à direita e cabeçalho de linha igual às demais células. */
+.vf-fin-comp-produto .vf-table .vf-num, .vf-fin-ficha .vf-table .vf-num, .vf-fin-comp-lista .vf-table .vf-num, .vf-fin-comp-pop .vf-table .vf-num { text-align: right; font-family: inherit; font-variant-numeric: tabular-nums; }
+.vf-fin-comp-produto .vf-table tbody th[scope="row"], .vf-fin-ficha .vf-table tbody th[scope="row"], .vf-fin-comp-pop .vf-table tbody th[scope="row"] { padding: 6px 12px; border-bottom: 1px solid var(--vf-border); font-weight: 400; text-align: left; }
+.vf-fin-ficha .vf-table tr.is-total th[scope="row"], .vf-fin-comp-produto .vf-table tr.is-total th[scope="row"], .vf-fin-comp-pop .vf-table tr.is-total th[scope="row"] { font-weight: var(--vf-fw-bold); }
+.vf-fin-comp-pop .vf-table th[scope="row"] { min-width: 170px; }
+.vf-fin-comp-lista .vf-table th, .vf-fin-comp-lista .vf-table td { padding-left: 9px; padding-right: 9px; }
+.vf-fin-comp-lista .vf-fin-ordenar { font: inherit; letter-spacing: inherit; text-transform: inherit; }
+.vf-fin-ficha .vf-tabs, .vf-fin-comp-produto .vf-tabs { margin: 0; }
+.vf-fin-ficha__corpo { margin-top: 0; }
+.vf-fin-comp-pop th small { display: block; font-weight: 400; }
+.vf-fin-comp-lista td.is-texto { white-space: normal; max-width: 118px; }

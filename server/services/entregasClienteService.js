@@ -237,16 +237,18 @@ function validarCoerenciaComConta({ tipo, periodo, payload, conta }) {
 // mais contas ativas do marketplace do documento, ninguem sabe de qual e. Os
 // legados que ja existem nao passam por aqui.
 async function exigirIdentidadeDoFechamento({ tipo, periodo, payload, conta, clienteId }, db = pool) {
-  if (tipo !== "fechamento_mensal" || conta) return;
+  // Avulso (sem cliente) nunca aparece em conta nenhuma: segue livre.
+  if (tipo !== "fechamento_mensal" || conta || clienteId == null) return;
   if (!periodo || !/^\d{4}-\d{2}$/.test(String(periodo))) {
     throw criarErroHttp(422, {
       ok: false,
       code: "COMPETENCIA_OBRIGATORIA",
-      erro: "Informe a competencia do fechamento (mes e ano) antes de salvar.",
+      erro: "Informe o mes e o ano do fechamento antes de salvar (ex.: Novembro 2026).",
     });
   }
   const mkDoc = marketplaceDoPayload(payload);
-  if (!mkDoc || clienteId == null) return;
+  // TikTok: a tela ainda nao oferece a escolha da conta.
+  if (!mkDoc || mkDoc === "tiktok") return;
   const { rows } = await db.query(
     "SELECT marketplace FROM cliente_contas WHERE cliente_id = $1 AND ativo = true",
     [clienteId]

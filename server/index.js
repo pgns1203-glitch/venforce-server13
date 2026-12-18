@@ -75,6 +75,7 @@ const fechamentoIncidentesRoutes = require("./routes/fechamentoIncidentesRoutes"
 const mlRoutes = require("./routes/mlRoutes");
 const clienteContasRoutes = require("./routes/clienteContasRoutes");
 const meRoutes = require("./routes/meRoutes");
+const feedbackRoutes = require("./routes/feedbackRoutes");
 const squadsRoutes = require("./routes/squadsRoutes");
 const painelContasRoutes = require("./routes/painelContasRoutes");
 const clienteResponsaveisRoutes = require("./routes/clienteResponsaveisRoutes");
@@ -888,6 +889,7 @@ app.use("/chat-ia", chatIaRoutes);
 app.use("/", mlRoutes);
 app.use("/", clienteContasRoutes);
 app.use("/me", meRoutes);
+app.use("/feedback", feedbackRoutes);
 app.use("/squads", squadsRoutes);
 app.use("/painel-contas", painelContasRoutes);
 app.use("/sentinel", require("./routes/sentinelRoutes"));

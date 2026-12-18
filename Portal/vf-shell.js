@@ -127,6 +127,8 @@ export const GLOBAIS = [
   // aba Financeiro › Relatórios existir de verdade.
   { id: "relatorios", label: "Relatórios", rota: "relatorios.html" },
   { id: "pessoas", label: "Pessoas", rota: "usuarios.html" },
+  // Área de Feedback (sugestões/bugs) — global, disponível a todos os perfis internos.
+  { id: "feedback", label: "Feedback", rota: "feedback.html" },
   { id: "guia", label: "Guia do Vendedor", rota: "guia-vendedor.html" },
 ];
 
@@ -208,6 +210,8 @@ const ICONS = {
   "promocoes-ml": ICON_TAG + '<path d="m8 14 6-6"></path>',
   resgate: '<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><path d="m5.6 5.6 3.6 3.6"></path><path d="m14.8 14.8 3.6 3.6"></path><path d="m14.8 9.2 3.6-3.6"></path><path d="m5.6 18.4 3.6-3.6"></path>',
   pessoas: ICON_PESSOAS,
+  // Feedback — balão de mensagem (sugestões/bugs)
+  feedback: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>',
   // Clientes e Contas — maleta
   "clientes-contas": '<rect x="3" y="7" width="18" height="13" rx="2"></rect><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M3 13h18"></path>',
   // Relatórios — documento com linhas
@@ -391,7 +395,7 @@ export const GRUPOS_NAV = [
   { titulo: "Operação", ids: ["visao", "painel-contas"] },
   { titulo: "Performance", ids: ["central-vendas", "financeiro", "ads", "anuncios", "central-full", "curva-abc"] },
   { titulo: "Execução", ids: ["automacoes", "ferramentas", "shopee-flash-sale"] },
-  { titulo: "Gestão", ids: ["pessoas", "clientes-contas", "relatorios", "bases"] },
+  { titulo: "Gestão", ids: ["pessoas", "clientes-contas", "relatorios", "bases", "feedback"] },
 ];
 
 // Navegação do ROLE global `admin`: o menu novo (GRUPOS_NAV) MAIS as ferramentas operacionais

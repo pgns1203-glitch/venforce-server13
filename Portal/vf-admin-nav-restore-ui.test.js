@@ -36,7 +36,7 @@ const PROD_HOST = "venforce-server.onrender.com";
 // 27/11/2026: Diagnósticos, Promoções ML e Resgate saíram da sidebar (abrem por URL);
 // Ferramentas foi para o grupo Execução.
 // Central de Vendas voltou para todos os perfis no grupo Performance.
-const MENU_NAO_ADMIN = ["visao", "painel-contas", "central-vendas", "financeiro", "ads", "anuncios", "central-full", "curva-abc", "automacoes", "ferramentas", "pessoas", "clientes-contas", "relatorios", "bases"];
+const MENU_NAO_ADMIN = ["visao", "painel-contas", "central-vendas", "financeiro", "ads", "anuncios", "central-full", "curva-abc", "automacoes", "ferramentas", "pessoas", "clientes-contas", "relatorios", "bases", "feedback"];
 // 07/12/2026: Relâmpago Shopee (shopee-flash-sale) entra no grupo Execução só para admin
 // (papeis: ["admin"] — as rotas /shopee/live/flash-sale são requireAdmin). 08/12/2026: virou
 // módulo de CONTA (marketplaces: ["shopee"]) — a loja vem da sidebar, não de seletor da tela.

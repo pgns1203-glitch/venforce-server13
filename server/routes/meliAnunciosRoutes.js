@@ -38,6 +38,12 @@
 //   POST   /anuncios-meli/criacao/margem                   (margem cotada no ML, só leitura)
 //   POST   /anuncios-meli/criacao/opcoes-venda             (comissão Clássico/Premium e frete do seller, só leitura)
 //   GET    /anuncios-meli/criacao/custos-padrao            (imposto/taxa padrão da Base)
+//   POST   /anuncios-meli/criacao/pedidos-seller           (pedido ao seller: cria ou amplia o aberto do cliente)
+//   GET    /anuncios-meli/criacao/pedidos-seller           (pedidos do cliente)
+//   GET    /anuncios-meli/criacao/pedidos-seller/:id       (detalhe + revisão de→para)
+//   POST   /anuncios-meli/criacao/pedidos-seller/:id/cancelar
+//   POST   /anuncios-meli/criacao/pedidos-seller/:id/aplicar  (respostas → rascunhos, com versão)
+//   GET    /anuncios-meli/criacao/pedidos-seller/:id/mensagem (texto pronto para o WhatsApp)
 //   GET    /anuncios-meli/criacao/promocoes                (promoções DEAL/SELLER_CAMPAIGN da conta)
 //   POST   /anuncios-meli/:itemId/otimizar        (Otimizador IA — admin-only)
 //   POST   /anuncios-meli/:itemId/seo/titulos     (Title Engine SEO — admin-only, sem escrita)
@@ -86,6 +92,7 @@ const { requireClienteNaCarteira } = require("../middlewares/carteiraMiddleware"
 const ctrl = require("../controllers/meliAnunciosController");
 const rascunhosCtrl = require("../controllers/meliRascunhosController");
 const rascunhosFotosCtrl = require("../controllers/meliRascunhosFotosController");
+const pedidosSellerCtrl = require("../controllers/meliPedidosSellerController");
 const imagemValidator = require("../services/designImage/designImageValidator");
 
 // Upload de imagem do anúncio: memória, como o resto do servidor (o disco do
@@ -286,6 +293,16 @@ router.post("/criacao/margem", rascunhosCtrl.margem);
 router.post("/criacao/opcoes-venda", rascunhosCtrl.opcoesVenda);
 router.get("/criacao/custos-padrao", rascunhosCtrl.custosPadrao);
 router.get("/criacao/promocoes", rascunhosCtrl.promocoes);
+// Pedido ao seller (link público sem login para custo, estoque, código de
+// barras e medidas da caixa). Um pedido aberto por cliente; as respostas só
+// entram nos rascunhos quando a operação clica em aplicar. Nada vai ao ML.
+// A rota pública fica em pedidosSellerPublicRoutes.js.
+router.post("/criacao/pedidos-seller", pedidosSellerCtrl.criar);
+router.get("/criacao/pedidos-seller", pedidosSellerCtrl.listar);
+router.get("/criacao/pedidos-seller/:id", pedidosSellerCtrl.ler);
+router.post("/criacao/pedidos-seller/:id/cancelar", pedidosSellerCtrl.cancelar);
+router.post("/criacao/pedidos-seller/:id/aplicar", pedidosSellerCtrl.aplicar);
+router.get("/criacao/pedidos-seller/:id/mensagem", pedidosSellerCtrl.mensagem);
 router.post(
   "/criacao/:itemId/precos-atacado",
   ctrl.retryPrecosAtacado

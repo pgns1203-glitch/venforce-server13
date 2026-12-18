@@ -207,7 +207,7 @@
               photoIndex += 1;
               const n = photoIndex;
               const src = entry.source != null ? entry.source : entry.url;
-              const caption = entry.name || (entry.source != null ? entry.source : "Imagem " + n);
+              const caption = entry.name || (n === 1 ? "Capa" : "Foto " + n);
               const isFirst = n === 1;
               const isLast = n === totalPhotos;
               return (

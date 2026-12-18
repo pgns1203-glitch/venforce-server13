@@ -88,6 +88,7 @@ const { verificarDependenciasCliente } = require("./services/clientes/clienteDep
 const { purgarClientePermanentemente } = require("./services/clientes/clientePurgeService");
 const automacoesRoutes = require("./routes/automacoesRoutes");
 const entregasClienteRoutes = require("./routes/entregasClienteRoutes");
+const pedidosSellerPublicRoutes = require("./routes/pedidosSellerPublicRoutes");
 const financeiroBibliotecaRoutes = require("./routes/financeiroBibliotecaRoutes");
 const basesRoutes = require("./routes/basesRoutes");
 const baseVinculosRoutes = require("./routes/baseVinculosRoutes");
@@ -187,6 +188,9 @@ app.use(cors({
   exposedHeaders: ["X-Request-Id"],
 }));
 app.options(/.*/, cors());
+// Link do seller: corpo limitado a 64 KB por bytes lidos (inclusive chunked),
+// ANTES do parser global de 20 MB (ver pedidosSellerPublicRoutes.js).
+app.use("/public/pedidos-seller", pedidosSellerPublicRoutes.parserCorpo);
 app.use(express.json({ limit: "20mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
@@ -904,6 +908,8 @@ app.use("/shopee/live/flash-sale", shopeeFlashSaleRecorrenciaRoutes);
 app.use("/integracoes", integracoesMatrizRoutes);
 app.use("/", automacoesRoutes);
 app.use("/", entregasClienteRoutes);
+// Link do seller (upagem ML): GET/POST /public/pedidos-seller/:token, sem login.
+app.use("/", pedidosSellerPublicRoutes);
 app.use("/", financeiroBibliotecaRoutes);
 app.use("/", basesRoutes);
 app.use("/base-vinculos", baseVinculosRoutes);

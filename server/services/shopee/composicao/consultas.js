@@ -3,7 +3,7 @@
 // SQL por pedido e nenhuma chamada à Shopee.
 const { abrirPedido, motorDoPedido } = require("./ajustes");
 const { zero, cent } = require("./pedido");
-const { COMPONENTES, DO_REPASSE, AGREGADOS, GRUPOS } = require("./componentes");
+const { reais, COMPONENTES, DO_REPASSE, AGREGADOS, GRUPOS } = require("./componentes");
 const { regrasDoPedido } = require("./tarifas");
 const { CRITERIO_CLASSE, ROTULO_CLASSE, VISAO_VALIDAS } = require("../fechamento/calculoFinanceiroShopee");
 
@@ -392,11 +392,11 @@ function verificacoes(base, meta) {
   return [
     it("contexto", "Conta e competência da extração", !base.snapshot.competencia || base.snapshot.competencia === meta.competencia, `extração de ${base.snapshot.competencia || "—"}`),
     it("duplicidade", "Pedidos repetidos na extração", repetidos.length === 0, repetidos.length ? `${repetidos.length} repetido(s)` : "nenhum", repetidos),
-    it("componentes", "Componentes somam o repasse da Shopee", residuo.length === 0, residuo.length ? `${residuo.length} pedido(s) com componente ainda não identificado, no total de R$ ${(residuo.reduce((t, x) => t + cent(x.residuo), 0) / 100).toFixed(2)}` : `${linhas.length - semFin.length} pedido(s) fecham ao centavo`, residuo.map((x) => x.id), "metodologia"),
+    it("componentes", "Componentes somam o repasse da Shopee", residuo.length === 0, residuo.length ? `${residuo.length} pedido(s) com componente ainda não identificado, no total de ${reais((residuo.reduce((t, x) => t + cent(x.residuo), 0) / 100))}` : `${linhas.length - semFin.length} pedido(s) fecham ao centavo`, residuo.map((x) => x.id), "metodologia"),
     it("liberado", "Repasse informado × liberado", payout.length === 0, payout.length ? `${payout.length} pedido(s) com valor liberado diferente` : "iguais em todos os pedidos liberados", payout.map((x) => x.id), "metodologia"),
     it("rateio", "Rateio entre itens soma o pedido", rateio.length === 0, rateio.length ? `${rateio.length} pedido(s)` : "soma exata", rateio),
-    it("produtos", "Soma dos produtos = LC do fechamento", prod === lc, `produtos R$ ${(prod / 100).toFixed(2)} · fechamento R$ ${(lc / 100).toFixed(2)}`),
-    it("pedidos", "Soma dos pedidos = LC do fechamento", ped === lc, `pedidos R$ ${(ped / 100).toFixed(2)} · fechamento R$ ${(lc / 100).toFixed(2)}`),
+    it("produtos", "Soma dos produtos = LC do fechamento", prod === lc, `produtos ${reais((prod / 100))} · fechamento ${reais((lc / 100))}`),
+    it("pedidos", "Soma dos pedidos = LC do fechamento", ped === lc, `pedidos ${reais((ped / 100))} · fechamento ${reais((lc / 100))}`),
     it("coleta", "Pedidos sem dados financeiros", semFin.length === 0, semFin.length ? `${semFin.length} pedido(s) não coletados` : "todos coletados", semFin.map((x) => x.id), "coleta"),
   ];
 }

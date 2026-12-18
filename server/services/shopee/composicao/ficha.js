@@ -3,7 +3,7 @@
 const { abrirPedido, motorDoPedido, aliquotaEfetiva } = require("./ajustes");
 const { zero, cent, servicoDeAfiliados } = require("./pedido");
 const { somarLinhas, internos, listarComponentes, equacoes, regrasParaTela, resumirPedido, detalhePorPedido } = require("./consultas");
-const { COMPONENTES } = require("./componentes");
+const { reais, COMPONENTES } = require("./componentes");
 const { VISAO_VALIDAS } = require("../fechamento/calculoFinanceiroShopee");
 
 const r = (c) => (c === null || c === undefined ? null : c / 100);
@@ -40,9 +40,9 @@ function linhaDoTempo(pedido, row, lib) {
     cancelado ? ev("cancelamento", "Cancelamento", null, "ocorreu", [d.cancel_by ? `por ${d.cancel_by}` : null, d.cancel_reason || null, SEM_DATA].filter(Boolean).join(" · ")) : null,
     st === "COMPLETED" ? ev("conclusao", "Conclusão", null, "ocorreu", SEM_DATA) : null,
     devolucoes.length ? ev("devolucao", "Devolução", null, "ocorreu", `${devolucoes.length} devolução(ões) · ${SEM_DATA}`) : null,
-    row["Reembolso ao comprador"] ? ev("reembolso", "Reembolso ao comprador", null, "ocorreu", `R$ ${Math.abs(row["Reembolso ao comprador"]).toFixed(2)}`) : null,
-    lib && lib.escrowReleaseTime ? ev("liberacao", "Liberação financeira", iso(lib.escrowReleaseTime), "ocorreu", `R$ ${Number(lib.payoutAmount).toFixed(2)} liberados`) : ev("liberacao", "Liberação financeira", null, cancelado ? "nao_se_aplica" : "nao_ocorreu", cancelado ? null : "repasse previsto pelo escrow"),
-    ajuste ? ev("ajuste", "Ajuste posterior da Shopee", null, "ocorreu", `R$ ${ajuste.toFixed(2)}`) : null,
+    row["Reembolso ao comprador"] ? ev("reembolso", "Reembolso ao comprador", null, "ocorreu", `${reais(Math.abs(row["Reembolso ao comprador"]))}`) : null,
+    lib && lib.escrowReleaseTime ? ev("liberacao", "Liberação financeira", iso(lib.escrowReleaseTime), "ocorreu", `${reais(Number(lib.payoutAmount))} liberados`) : ev("liberacao", "Liberação financeira", null, cancelado ? "nao_se_aplica" : "nao_ocorreu", cancelado ? null : "repasse previsto pelo escrow"),
+    ajuste ? ev("ajuste", "Ajuste posterior da Shopee", null, "ocorreu", `${reais(ajuste)}`) : null,
     ev("atualizacao", "Última atualização na Shopee", iso(d.update_time), Number(d.update_time) > 0 ? "ocorreu" : "nao_informado"),
   ].filter(Boolean);
 }
@@ -77,7 +77,7 @@ function evidencias(w, pedido, lib, meta) {
     campos, naoMapeados, derivados,
     transformacoes: [
       "Valores convertidos para centavos inteiros; o sinal vem do papel do componente, não do campo.",
-      `Taxa de serviço separada da de afiliados pela lista de regras (${(servicoDeAfiliados(oi) / 100).toFixed(2)} de afiliados).`,
+      `Taxa de serviço separada da de afiliados pela lista de regras (${reais(servicoDeAfiliados(oi) / 100)} de afiliados).`,
       w.linhas.length > 1 ? "Componentes do pedido rateados entre os itens pela receita de cada um (regra do motor)." : "Um item: sem rateio.",
     ],
   };
@@ -89,8 +89,8 @@ function verificar(w, itens, comps, situacao) {
   const residuo = comps.find((c) => c.id === "nao_identificado").valor;
   const rep = comps.find((c) => c.id === "repasse").valor;
   return [
-    ok("consistencia", "Consistência matemática", !residuo, residuo ? `Componente ainda não identificado: R$ ${residuo.toFixed(2)}` : "os componentes somam o repasse ao centavo"),
-    ok("repasse", "Confirmação do repasse", situacao === "liquidado", situacao === "liquidado" ? `R$ ${zero(d.payout) / 100} liberado pela Shopee${d.payout === d.escrowFinal ? ", igual ao escrow" : ", diferente do escrow"}` : "repasse ainda previsto: a Shopee não liberou o valor"),
+    ok("consistencia", "Consistência matemática", !residuo, residuo ? `Componente ainda não identificado: ${reais(residuo)}` : "os componentes somam o repasse ao centavo"),
+    ok("repasse", "Confirmação do repasse", situacao === "liquidado", situacao === "liquidado" ? `${reais(zero(d.payout) / 100)} liberado pela Shopee${d.payout === d.escrowFinal ? ", igual ao escrow" : ", diferente do escrow"}` : "repasse ainda previsto: a Shopee não liberou o valor"),
     ok("premissas", "Premissas internas", itens.every((i) => i.custo !== null && i.aliquota !== null), itens.every((i) => i.custo !== null) ? "custo e alíquota vêm da base da conta; a Shopee não os confirma" : "há item sem custo na base"),
     ok("rateio", "Soma dos itens", itens.reduce((t, i) => t + zero(cent(i.repasse)), 0) === cent(rep), itens.length > 1 ? "parcelas dos itens somam o pedido" : "um item"),
   ];

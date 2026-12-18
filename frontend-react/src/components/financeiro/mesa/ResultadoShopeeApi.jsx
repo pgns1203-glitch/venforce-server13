@@ -25,6 +25,10 @@ import { PainelComposicaoShopee } from "./ComposicaoShopee.jsx";
 import { PainelResultado } from "./PainelResultado.jsx";
 import { modeloDoResumo, ponteDoBrutoShopee } from "../../../utils/financeiro/resultadoUnificado.js";
 import { VFTabs } from "../../ui/VFTabs/index.js";
+import { useComposicao } from "./composicao/contexto.jsx";
+import { ListaPedidos } from "./composicao/ListaPedidos.jsx";
+import { IdPedido } from "./composicao/partes.jsx";
+import { Populacoes, VerificacoesDeIntegridade } from "./composicao/Populacoes.jsx";
 
 
 const ORDEM_CLASSES = ["concluida", "emAndamento", "canceladaPaga", "canceladaNaoPaga", "naoPaga", "devolucaoIntegral", "devolucaoEmAndamento"];
@@ -609,6 +613,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
   const [componente, setComponente] = useState(null);
   const [abaInterna, setAbaInterna] = useState("comercial");
   const aba = abaDetalhe ?? abaInterna;
+  const composicao = useComposicao();
   const trocarAba = (v) => (onAbaDetalhe ? onAbaDetalhe(v) : setAbaInterna(v));
   const degrauAberto = useMemo(() => (componente ? degrausShopee(s).find((d) => d.chave === componente) || null : null), [componente, s]);
 
@@ -694,14 +699,18 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
         />
         <div role="tabpanel" id="vf-shopee-aba-comercial" hidden={aba !== "comercial"} className="vf-fin-sv3-aba">
           <DesempenhoComercial summary={s} />
+          <Populacoes />
         </div>
         <div role="tabpanel" id="vf-shopee-aba-pedidos" hidden={aba !== "pedidos"} className="vf-fin-sv3-aba" data-testid="detalhe-pedidos">
-          <PedidosShopee pedidos={pedidos} projetado={projetado} />
+          {composicao
+            ? aba === "pedidos" && <ListaPedidos grupoInicial={projetado ? "validas" : "todos"} />
+            : <PedidosShopee pedidos={pedidos} projetado={projetado} />}
         </div>
         <div role="tabpanel" id="vf-shopee-aba-regras" hidden={aba !== "regras"} className="vf-fin-sv3-aba">
           <RegrasDeCobranca regras={processamento?.ruleRows} projetado={projetado} />
         </div>
         <div role="tabpanel" id="vf-shopee-aba-evidencias" hidden={aba !== "evidencias"} className="vf-fin-sv3-aba">
+          <VerificacoesDeIntegridade ativo={aba === "evidencias"} />
           <p className="vf-field__hint">Evidências do repasse ({vendas}) — componentes do escrow da Shopee.</p>
           <table className="vf-table vf-table--compact">
             <tbody>
@@ -755,6 +764,7 @@ export function ResultadoShopeeApi({ processamento, periodoLabel, salvoEm = null
                         <li key={`${p.codigo}-${p.pedido || i}`} className="vf-field__hint">
                           {p.severidade === "bloqueante" && <strong>Bloqueante: </strong>}
                           {textoPendenciaShopee(p)}
+                          {composicao && p.pedido && <> <IdPedido id={p.pedido} /></>}
                         </li>
                       ))}
                       {itens.length > 20 && <li className="vf-field__hint">E mais {itens.length - 20} — veja a aba 12 do Excel.</li>}

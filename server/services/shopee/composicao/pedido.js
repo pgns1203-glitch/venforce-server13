@@ -41,6 +41,7 @@ function valoresDoEscrow(oi, brutoCent, cupomItensCent) {
     desconto_shopee: campo("shopee_discount"),
     receita_bruta: brutoCent,
     cupom_vendedor: cupomItensCent,
+    estorno_venda: campo("order_discounted_price") === null || brutoCent === null ? 0 : campo("order_discounted_price") - brutoCent,
     ajuste_cupom: campo("voucher_from_seller") === null ? 0 : cupomItensCent - campo("voucher_from_seller"),
     cupom_shopee: campo("voucher_from_shopee"),
     moedas: campo("coins"),
@@ -68,7 +69,6 @@ function valoresDoEscrow(oi, brutoCent, cupomItensCent) {
     reembolso: cent(money(oi.seller_return_refund ?? oi.refund_amount_to_buyer)),
     compensacao_extravio: campo("seller_lost_compensation"),
   };
-  const brutoEscrow = campo("order_discounted_price");
   const escrow = campo("escrow_amount");
   const escrowFinal = campo("escrow_amount_after_adjustment");
   // Soma dos componentes conhecidos (os que entram no escrow).
@@ -76,7 +76,7 @@ function valoresDoEscrow(oi, brutoCent, cupomItensCent) {
   for (const c of DO_REPASSE) if (v[c.id] !== undefined && v[c.id] !== null) soma += c.sinal * v[c.id];
   v.nao_identificado = escrow === null || brutoCent === null ? null : escrow - soma;
   v.ajustes_pedido = escrow === null || escrowFinal === null ? 0 : escrowFinal - escrow;
-  return { v, escrow, escrowFinal: escrowFinal ?? escrow, brutoEscrow };
+  return { v, escrow, escrowFinal: escrowFinal ?? escrow };
 }
 
 // `liberacao` = { payoutAmount, escrowReleaseTime } | null; `repasseMotor` = o

@@ -41,6 +41,7 @@ const COMPONENTES = Object.freeze([
   def("receita_bruta", "comercial", "Preço praticado", "repasse", "receita", 1, "items[].discounted_price", "Comprador", "Preço de venda com o desconto do vendedor, antes do cupom. Ponto de partida do repasse.", { essencial: true, editavel: true, rateio: "item" }),
   def("cupom_vendedor", "comercial", "Cupom da loja", "repasse", "despesa", -1, "items[].discount_from_voucher_seller", "Vendedor", "Cupom pago pelo vendedor. Reduz a receita.", { editavel: true, rateio: "item" }),
   def("receita", "comercial", "Receita comercial reconhecida", "subtotal", "subtotal", 1, "preço praticado − cupom da loja", "—", "Receita após cupons: denominador da margem.", { essencial: true, origem: "motor", dependeDe: ["receita_bruta", "cupom_vendedor"] }),
+  def("estorno_venda", "comercial", "Preço estornado ou ajustado pela Shopee", "repasse", "ajuste", 1, "order_discounted_price − soma dos itens", "Shopee", "A Shopee zera o preço do pedido quando a venda é cancelada ou devolvida, mas mantém o preço nos itens; também aparece quando ela considera um preço diferente do item.", { origem: "motor" }),
   def("ajuste_cupom", "comercial", "Cupom: diferença entre item e repasse", "repasse", "ajuste", 1, "discount_from_voucher_seller − voucher_from_seller", "Shopee", "O cupom do item não é o mesmo que a Shopee aplicou no repasse (zerado na devolução, ou rateado por receita entre os itens).", { origem: "motor" }),
   def("cupom_shopee", "comercial", "Cupom da Shopee", "informativo", "informativa", 0, "order_income.voucher_from_shopee", "Shopee", "Pago pela Shopee: o vendedor recebe sobre o preço cheio."),
   def("moedas", "comercial", "Moedas Shopee", "informativo", "informativa", 0, "order_income.coins", "Shopee", "Moedas usadas pelo comprador, pagas pela Shopee."),
@@ -95,11 +96,13 @@ const AGREGADOS = Object.freeze({
   taxas: ["comissao", "servico", "transacao", "processamento"],
   afiliados: ["afiliados_comissao", "afiliados_servico"],
   frete: ["frete_comprador", "frete_subsidio", "frete_real", "frete_reverso", "protecao_frete"],
-  outros: ["recarga_ads", "cashback_vendedor", "ajuste_cupom", "nao_identificado", "ajustes_pedido", "diferenca_liberacao", "ajuste_repasse", "arredondamento"],
+  outros: ["recarga_ads", "cashback_vendedor", "estorno_venda", "ajuste_cupom", "nao_identificado", "ajustes_pedido", "diferenca_liberacao", "ajuste_repasse", "arredondamento"],
 });
 
 function componente(id) {
   return POR_ID.get(id) || null;
 }
 
-module.exports = { GRUPOS, COMPONENTES, DO_REPASSE, AGREGADOS, componente };
+const reais = (v) => `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+module.exports = { reais, GRUPOS, COMPONENTES, DO_REPASSE, AGREGADOS, componente };

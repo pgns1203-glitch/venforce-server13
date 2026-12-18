@@ -47,6 +47,10 @@ const bermudas = () => base(F.snapshotShopee([F.bermudaComAfiliado(), F.bermudaS
   eq("resíduo não vira taxa inventada", [d.valores.nao_identificado, d.valores.ajustes_pedido, d.repasse], [-150, 200, 4550]);
   const r = decompor(F.pedidoShopee("TESTEDEVOL0001", { itens: [{ item: 1, preco: 50, cupom: 3 }], cupom: 0, comissao: 5 }), {});
   eq("cupom estornado na devolução aparece como componente", [r.valores.ajuste_cupom, r.valores.receita, r.repasse, r.valores.nao_identificado], [300, 4700, 4500, 0]);
+  // Cancelada/devolvida: a Shopee zera o preço do pedido e mantém o do item.
+  const estornada = F.pedidoShopee("TESTEESTORNO01", { itens: [{ item: 1, sku: "E", preco: 50 }, { item: 2, sku: "F", preco: 30 }], status: "CANCELLED", extra: { order_discounted_price: 0, escrow_amount: -1.69, escrow_amount_after_adjustment: -1.69, reverse_shipping_fee: 1.69 } });
+  const de = decompor(estornada);
+  eq("venda estornada: componente com nome, sem resíduo", [de.valores.estorno_venda, de.valores.nao_identificado, de.repasse, de.linhas.map((l) => l.valores.estorno_venda)], [-8000, 0, -169, [-5000, -3000]]);
   eq("sem escrow: nada vira zero", decompor(F.pedidoShopee("TESTESEMESCROW", { itens: [{ item: 1, preco: 50 }], semEscrow: true }), {}), { semFinanceiro: true, valores: {}, linhas: [], repasse: null, situacao: "ausente" });
 }
 // Volume: toda linha e todo pedido fecham ao centavo com o motor.

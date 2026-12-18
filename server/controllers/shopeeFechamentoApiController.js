@@ -311,6 +311,7 @@ async function atualizarCenario(req, res) {
 }
 
 module.exports = {
+  responderErro,
   status, ads, gerar, salvar, calculo, versoes, compararVersoes, consultarCustos, aplicarCustos,
   simularCenario, salvarCenario, listarCenarios, abrirCenario, atualizarCenario, simularPrecos, validarPrecos,
 };

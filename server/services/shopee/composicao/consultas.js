@@ -216,7 +216,7 @@ function filtrarPedidos(base, linhas, f = {}) {
 function totais(lista) {
   const s = (k, so = null) => { let t = 0, n = 0; for (const x of lista) if (x[k] !== null && x[k] !== undefined && (!so || so(x))) { t += cent(x[k]); n += 1; } return n ? t / 100 : null; };
   const part = (x) => x.participa;
-  return { pedidos: lista.length, unidades: lista.reduce((t, x) => t + x.unidades, 0), participantes: lista.filter(part).length, bruto: s("bruto"), receita: s("receita", part), repasse: s("repasse", part), taxas: s("taxas", part), afiliados: s("afiliados", part), cmv: s("cmv"), imposto: s("imposto"), lc: s("lc") };
+  return { pedidos: lista.length, unidades: lista.reduce((t, x) => t + x.unidades, 0), participantes: lista.filter(part).length, bruto: s("bruto"), receita: s("receita", part), repasse: s("repasse", part), taxas: s("taxas", part), afiliados: s("afiliados", part), frete: s("frete", part), cmv: s("cmv"), imposto: s("imposto"), lc: s("lc") };
 }
 
 // ── Populações (seção comercial) ────────────────────────────────────────────

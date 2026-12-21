@@ -1705,7 +1705,7 @@ let PLANILHA_STATE = null;
 let cargaCustos = 0;
 let custosProntos = false;
 const DRAWER_LIMITE = 500;
-const PLANILHA_PREVIEW_LIMITE = 300;
+const PLANILHA_PREVIEW_LIMITE = 50;
 
 // Os itens da base escolhida moram no painel do cliente (era um drawer).
 function abrirDrawer() {
@@ -2307,6 +2307,11 @@ function abrirPainelPlanilha() {
   document.getElementById("cost-planilha-cancel")?.addEventListener("click", fecharPainelCusto);
   document.getElementById("cost-planilha-preview")?.addEventListener("click", previewPlanilhaDrawer);
   panel.querySelector(".vf-bases-planilha-panel").addEventListener("change", (e) => {
+    if (e.target.closest("#cost-planilha-preview-box")) return;
+    if (PLANILHA_STATE && ["cost-existentes", "cost-sem-imposto"].includes(e.target.id)) {
+      renderPreviewPlanilha();
+      return;
+    }
     const mapa = panel.querySelector("#cost-mapa");
     PLANILHA_STATE = null;
     panel.querySelector("#cost-planilha-preview-box").replaceChildren();
@@ -2314,7 +2319,7 @@ function abrirPainelPlanilha() {
     botao.disabled = false;
     if (e.target.id !== "cost-planilha-arquivo") {
       botao.textContent = "Reanalisar planilha";
-      setCostFeedback("Reanalise para conferir as alterações.", "neutral");
+      setCostFeedback("Reanalise para conferir as alterações. A nova análise seleciona todos os itens elegíveis.", "neutral");
       return;
     }
     mapa.replaceChildren();
@@ -2385,11 +2390,6 @@ function dedupEClassificarPlanilha(rows) {
   return { linhas, nAtualizar, nAdicionar, duplicadosSobrescritos };
 }
 
-function badgeAcaoPlanilha(acao) {
-  if (acao === "atualizar") return `<span class="vf-tag is-info">Atualizar</span>`;
-  if (acao === "adicionar") return `<span class="vf-tag is-success">Adicionar</span>`;
-  return `<span class="vf-tag is-neutral">Ignorar</span>`;
-}
 
 // Preview REAL: parseia a planilha via endpoint seguro (não salva nada), classifica
 // e mostra o resumo + tabela. Não chama /importar-base, não reimporta, não apaga.
@@ -2452,25 +2452,14 @@ async function previewPlanilhaDrawer() {
     const dados = Array.isArray(data.dados_importacao) ? data.dados_importacao : [];
     const resumo = data.resumo || {};
     const lote = dedupEClassificarPlanilha(dados);
-    const somenteExistentes = painel.querySelector("#cost-existentes").checked;
-    const linhas = somenteExistentes ? lote.linhas.filter(l => l.acao === "atualizar") : lote.linhas;
-    if (painel.querySelector("#cost-sem-imposto").checked) linhas.forEach(l => l.imposto = null);
-    const { nAtualizar, duplicadosSobrescritos } = lote;
-    const nAdicionar = linhas.length - nAtualizar;
-
-    const isTiktokPreview = drawerEhTiktok();
-    const chavesPlanilha = new Set(linhas.map((l) => l.chave));
-    const preservados = DRAWER_ITENS.filter(
-      (it) => !chavesPlanilha.has(chaveIdentidadePlanilha(it, isTiktokPreview))
-    ).length;
-    const ignoradas = Number(resumo.linhas_ignoradas || 0);
-    const lidas = Number(resumo.linhas_lidas || dados.length);
-
-    PLANILHA_STATE = { slug, carga, marketplace, linhas, excluidos: lote.linhas.length - linhas.length };
-
-    renderPreviewPlanilha({
-      lidas, nAtualizar, nAdicionar, ignoradas, duplicadosSobrescritos, preservados,
-    });
+    const atuais = new Map(DRAWER_ITENS.map(it => [chaveIdentidadePlanilha(it, drawerEhTiktok()), it]));
+    const comVariacoes = new Set(DRAWER_ITENS.filter(it => it.id_model).map(it => String(it.id)));
+    PLANILHA_STATE = {
+      slug, carga, marketplace, lote, atuais, comVariacoes, excluidas: new Set(),
+      ignoradas: Number(resumo.linhas_ignoradas || 0),
+      lidas: Number(resumo.linhas_lidas ?? dados.length),
+    };
+    renderPreviewPlanilha();
     setCostFeedback("", "");
   } catch (err) {
     if (!painel.isConnected || slug !== DRAWER_SLUG) return;
@@ -2482,77 +2471,128 @@ async function previewPlanilhaDrawer() {
   }
 }
 
-function renderPreviewPlanilha({ lidas, nAtualizar, nAdicionar, ignoradas, duplicadosSobrescritos, preservados }) {
+function revisarCustos(estado, somenteExistentes, ignorarImposto) {
+  const linhas = estado.lote.linhas.map(original => {
+    const anterior = estado.atuais.get(original.chave);
+    const imposto = ignorarImposto ? null : original.imposto;
+    const mudouImposto = temImpostoPlanilha(imposto) &&
+      (!temImpostoPlanilha(anterior?.imposto) || Number(imposto) !== Number(anterior.imposto));
+    const atual = anterior?.custo;
+    const temCusto = atual != null && atual !== "" && Number.isFinite(Number(atual));
+    const delta = temCusto ? Number(original.custo) - Number(atual) : null;
+    const faltaModel = estado.marketplace === "shopee" && !original.id_model &&
+      !anterior && estado.comVariacoes.has(original.id);
+    const motivo = faltaModel ? "Falta Model ID"
+      : somenteExistentes && !anterior ? "Novo fora do lote"
+      : anterior && delta === 0 && !mudouImposto ? "Sem alteração" : "";
+    const tipo = motivo || (!anterior ? "Novo" : delta === null ? "Sem custo anterior"
+      : delta > 0 ? "Aumento" : delta < 0 ? "Redução" : "Só imposto");
+    const busca = [original.id, original.id_model, original.sku_id, anterior?.sku,
+      anterior?.produto_nome, anterior?.variacao_nome].join(" ").toLowerCase();
+    return { ...original, imposto, anterior, delta, tipo, motivo, busca };
+  });
+  estado.revisao = linhas;
+  estado.linhas = linhas.filter(l => !l.motivo && !estado.excluidas.has(l.chave));
+}
+
+function renderPreviewPlanilha() {
   const box = document.getElementById("cost-planilha-preview-box");
-  if (!box) return;
-
-  const linhas = (PLANILHA_STATE && PLANILHA_STATE.linhas) || [];
-  const validos = linhas.length;
-  const isShopee = drawerEhShopee();
-  const isTiktok = drawerEhTiktok();
-
-  const resumoLinhas = [
-    PLANILHA_STATE.excluidos ? `${PLANILHA_STATE.excluidos} novos fora do lote` : null,
-    `${lidas} linha(s) lida(s)`,
-    `${validos} item(ns) válido(s)`,
-    `${nAtualizar} será(ão) atualizado(s)`,
-    `${nAdicionar} será(ão) adicionado(s)`,
-    ignoradas ? `${ignoradas} linha(s) ignorada(s)` : null,
-    duplicadosSobrescritos ? `${duplicadosSobrescritos} duplicado(s) na planilha (mantida a última ocorrência)` : null,
-    `${preservados} item(ns) atual(is) da base será(ão) preservado(s) se não vieram na planilha`,
-  ].filter(Boolean);
-
-  const exibidos = linhas.slice(0, PLANILHA_PREVIEW_LIMITE);
-  const thIdModel = isShopee ? `<th>ID Model</th>` : "";
-  const thSkuId = isTiktok ? `<th>ID DO SKU</th>` : "";
-  const thTaxa = isTiktok ? "" : `<th class="num">Taxa fixa</th>`;
-  const corpo = exibidos.map((l) => {
-    const obs = l.acao === "adicionar"
-      ? "Novo item"
-      : (temImpostoPlanilha(l.imposto) ? "Sobrescreve custo e imposto" : "Sobrescreve custo · imposto atual mantido");
-    const idModelTd = isShopee ? `<td class="vf-mono">${escapeHTML(String(l.id_model ?? "—"))}</td>` : "";
-    const skuIdTd = isTiktok ? `<td class="vf-mono">${escapeHTML(String(l.sku_id || "—"))}</td>` : "";
-    const taxaTd = isTiktok ? "" : `<td class="num vf-mono">—</td>`;
-    return `<tr>
-      <td class="vf-mono">${escapeHTML(String(l.id || "—"))}</td>
-      ${skuIdTd}
-      ${idModelTd}
-      <td class="num vf-mono">${escapeHTML(fmtMoedaDrawer(l.custo))}</td>
-      <td class="num vf-mono">${temImpostoPlanilha(l.imposto) ? escapeHTML(fmtPercentDrawer(l.imposto)) : "—"}</td>
-      ${taxaTd}
-      <td>${badgeAcaoPlanilha(l.acao)}</td>
-      <td>${escapeHTML(obs)}</td>
-    </tr>`;
-  }).join("");
-
-  const truncado = linhas.length > exibidos.length
-    ? `<p class="vf-field__hint" style="margin-top:6px;">Mostrando ${exibidos.length} de ${linhas.length} itens válidos. Todos serão salvos ao confirmar.</p>`
-    : "";
-
+  const estado = PLANILHA_STATE;
+  if (!box || !estado) return;
+  revisarCustos(estado, document.getElementById("cost-existentes").checked,
+    document.getElementById("cost-sem-imposto").checked);
+  const { revisao, lote, lidas, ignoradas } = estado;
+  const grupos = new Map();
+  for (const l of revisao) grupos.set(l.tipo, (grupos.get(l.tipo) || 0) + 1);
   box.innerHTML = `
-    <div class="vf-bases-preview-title">Preview da atualização incremental</div>
-    <ul class="vf-bases-resumo">${resumoLinhas.map((t) => `<li>${escapeHTML(t)}</li>`).join("")}</ul>
-    <p class="vf-field__hint" style="margin:0 0 8px;">${isTiktok
-      ? "TikTok Shop não usa taxa fixa: cada item fica com taxa zero."
-      : "Taxa fixa não vem nesta planilha: o valor atual de cada item é preservado."}</p>
-    <div class="vf-table-wrap vf-bases-planilha-wrap">
-      <table class="vf-table vf-table--compact">
-        <thead><tr>
-          <th>${isTiktok ? "ID" : "Produto / MLB / SKU"}</th>${thSkuId}${thIdModel}
-          <th class="num">Custo</th><th class="num">Imposto</th>${thTaxa}
-          <th>Ação</th><th>Observação</th>
-        </tr></thead>
-        <tbody>${corpo || `<tr class="vf-table__empty"><td colspan="${isTiktok ? 6 : (isShopee ? 7 : 6)}">Nenhum item válido para salvar.</td></tr>`}</tbody>
-      </table>
+    <div class="vf-bases-preview-title">Confira as mudanças</div>
+    <p class="vf-field__hint">Cada análise começa com todas as mudanças selecionadas. Itens sem alteração ficam de fora.</p>
+    <p class="vf-field__hint">${lidas} linhas lidas · ${ignoradas} ignoradas · ${revisao.length} itens únicos
+      ${lote.duplicadosSobrescritos ? " · " + lote.duplicadosSobrescritos + " duplicatas (vale a última linha válida)" : ""}</p>
+    ${grupos.has("Falta Model ID") ? '<p class="vf-banner vf-banner--compact is-warning">Há produtos com variações sem Model ID na planilha. Corrija o mapeamento para incluí-los.</p>' : ""}
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0">
+      <input class="vf-input vf-input--sm" style="flex:2 1 180px;min-width:0" type="search" data-busca aria-label="Buscar no lote" placeholder="ID, SKU ou nome cadastrado">
+      <select class="vf-select vf-select--sm" style="flex:1 1 160px" data-grupo aria-label="Filtrar alterações">
+        <option value="">Todos (${revisao.length})</option>
+        ${Array.from(grupos, ([tipo,n]) => `<option value="${tipo}">${tipo} (${n})</option>`).join("")}
+      </select>
     </div>
-    ${truncado}
+    <div data-tabela></div>
+    <p data-total aria-live="polite"></p>
     <div class="vf-alert vf-bases-cost-feedback" id="cost-planilha-result" style="display:none;" aria-live="polite"></div>
-    <div class="vf-form-actions" style="margin-top:12px;">
-      <button type="button" class="vf-btn vf-btn--primary vf-btn--sm" id="cost-planilha-confirm"${validos ? "" : " disabled"}>Confirmar atualização incremental</button>
-    </div>`;
+    <div class="vf-form-actions"><button type="button" class="vf-btn vf-btn--primary vf-btn--sm" id="cost-planilha-confirm"></button></div>`;
   box.style.display = "block";
-  document.getElementById("cost-planilha-confirm")?.addEventListener("click", confirmarPlanilhaDrawer);
-  box.scrollIntoView({ block: "nearest" });
+  const tabela = box.querySelector("[data-tabela]");
+  const busca = box.querySelector("[data-busca]");
+  const grupo = box.querySelector("[data-grupo]");
+  const confirmar = box.querySelector("#cost-planilha-confirm");
+  let pagina = 0;
+  function mostrar() {
+    if (estado !== PLANILHA_STATE) return;
+    const termo = busca.value.trim().toLowerCase();
+    const visiveis = revisao.filter(l => (!grupo.value || l.tipo === grupo.value) && l.busca.includes(termo));
+    const elegiveis = visiveis.filter(l => !l.motivo);
+    const inicio = pagina * PLANILHA_PREVIEW_LIMITE;
+    const fatia = visiveis.slice(inicio, inicio + PLANILHA_PREVIEW_LIMITE);
+    const btn = (acao, texto, desativado) => `<button type="button" class="vf-btn vf-btn--secondary vf-btn--sm" data-acao="${acao}" ${desativado ? "disabled" : ""}>${texto}</button>`;
+    tabela.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px">
+        ${btn("incluir", "Incluir filtrados (" + elegiveis.length + ")", !elegiveis.length)}
+        ${btn("retirar", "Retirar filtrados", !elegiveis.length)}
+        ${btn("limpar", "Limpar seleção total", !estado.linhas.length)}
+      </div>
+      <div class="vf-table-wrap vf-bases-planilha-wrap"><table class="vf-table vf-table--compact">
+        <thead><tr><th>Salvar</th><th>Produto / variação</th><th>Atual</th><th>Novo custo</th><th>Variação</th><th>Imposto</th></tr></thead>
+        <tbody>${fatia.map((l,i) => {
+          const id = [l.id, l.sku_id, l.id_model].filter(Boolean).join(" / ");
+          const pct = l.anterior?.custo > 0 ? (100 * l.delta / l.anterior.custo).toLocaleString("pt-BR", {maximumFractionDigits:2}) + "%" : "—";
+          const imposto = temImpostoPlanilha(l.imposto)
+            ? fmtPercentDrawer(l.anterior?.imposto) + " → " + fmtPercentDrawer(l.imposto)
+            : l.anterior ? "Mantido" : "Padrão da base";
+          return `<tr><td><input type="checkbox" data-indice="${i}" aria-label="Salvar ${escapeHTML(id).replace(/"/g, "&quot;")}"
+            ${l.motivo ? "disabled" : estado.excluidas.has(l.chave) ? "" : "checked"}></td>
+            <td>${escapeHTML(id)}<br><small>${l.tipo}</small></td>
+            <td>${fmtMoedaDrawer(l.anterior?.custo)}</td><td>${fmtMoedaDrawer(l.custo)}</td>
+            <td>${pct}</td><td>${imposto}</td></tr>`;
+        }).join("") || '<tr><td colspan="6">Nenhum item encontrado.</td></tr>'}</tbody></table></div>
+      <div class="vf-form-actions">${btn("antes","Anterior",!pagina)}
+        ${visiveis.length ? inicio+1 : 0}–${inicio + fatia.length} de ${visiveis.length}
+        ${btn("depois","Próxima",inicio + fatia.length >= visiveis.length)}</div>`;
+    tabela.onclick = e => {
+      if (estado !== PLANILHA_STATE) return;
+      const acao = e.target.dataset.acao;
+      if (!acao) return;
+      if (acao === "antes") pagina--;
+      else if (acao === "depois") pagina++;
+      else for (const l of acao === "limpar" ? revisao : elegiveis) {
+        if (acao === "incluir") estado.excluidas.delete(l.chave);
+        else estado.excluidas.add(l.chave);
+      }
+      mostrar();
+    };
+    tabela.onchange = e => {
+      if (estado !== PLANILHA_STATE) return;
+      const l = fatia[e.target.dataset.indice];
+      if (!l || l.motivo) return;
+      if (e.target.checked) estado.excluidas.delete(l.chave);
+      else estado.excluidas.add(l.chave);
+      atualizarTotal();
+    };
+    function atualizarTotal() {
+      estado.linhas = revisao.filter(l => !l.motivo && !estado.excluidas.has(l.chave));
+      const novos = estado.linhas.filter(l => !l.anterior).length;
+      const ocultos = estado.linhas.length - fatia.filter(l => !l.motivo && !estado.excluidas.has(l.chave)).length;
+      box.querySelector("[data-total]").textContent =
+        `${estado.linhas.length - novos} atualizações · ${novos} inclusões · ${ocultos} selecionados fora desta página. Os filtros não alteram a seleção.`;
+      confirmar.disabled = !estado.linhas.length;
+      confirmar.textContent = "Salvar selecionados (" + estado.linhas.length + ")";
+      tabela.querySelector('[data-acao="limpar"]').disabled = confirmar.disabled;
+    }
+    atualizarTotal();
+  }
+  busca.oninput = grupo.onchange = () => { pagina = 0; mostrar(); };
+  confirmar.onclick = confirmarPlanilhaDrawer;
+  mostrar();
 }
 
 function setPlanilhaResult(msg, tipo) {
@@ -2577,7 +2617,9 @@ async function confirmarPlanilhaDrawer() {
   const previewBtn = document.getElementById("cost-planilha-preview");
 
   PLANILHA_STATE = null;
-  const controles = confirmBtn.closest(".vf-bases-planilha-panel").querySelectorAll("input, select");
+  const painel = confirmBtn.closest(".vf-bases-planilha-panel");
+  const controles = painel.querySelectorAll("input, select");
+  painel.querySelectorAll("[data-acao]").forEach(el => el.disabled = true);
   controles.forEach(el => el.disabled = true);
   if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = "Atualizando…"; }
   if (previewBtn) previewBtn.disabled = true;
@@ -2590,6 +2632,7 @@ async function confirmarPlanilhaDrawer() {
   const errosDetalhe = [];
 
   for (const linha of linhas) {
+    confirmBtn.textContent = `Salvando ${atualizados + adicionados + falhas + 1} de ${linhas.length}…`;
     const payload = { produto_id: linha.id, custo_produto: linha.custo };
     // Imposto só é enviado quando veio na planilha; ausente preserva o valor atual
     // (item existente) ou usa o padrão da base (item novo). Nunca zera à força.
@@ -2624,7 +2667,7 @@ async function confirmarPlanilhaDrawer() {
   if (slug === DRAWER_SLUG) await carregarCustosDrawer(slug);
   await loadBases();
   if (!confirmBtn.isConnected || slug !== DRAWER_SLUG) return;
-  controles.forEach(el => el.disabled = false);
+  controles.forEach(el => { if (!el.closest("#cost-planilha-preview-box")) el.disabled = false; });
 
   const houveSucesso = (atualizados + adicionados) > 0;
   const tipoFinal = falhas ? (houveSucesso ? "neutral" : "danger") : "success";

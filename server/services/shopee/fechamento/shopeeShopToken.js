@@ -24,7 +24,10 @@ async function lerGrantLive(clienteContaId, { app, db = pool } = {}) {
 
 // Devolve uma função tokenProvider para createShopeeShopApi. O grant é lido
 // uma vez (cache) e conferido a cada uso contra o vencimento.
-function criarTokenProvider(clienteContaId, { app, chaveCifra, db = pool, now = Date.now } = {}) {
+// `lojaEsperada`: a loja que a Conta representa (null = nenhuma). Quando
+// informada, um grant de outra loja é recusado antes de qualquer chamada — e
+// quem grava o que leu pode registrar essa loja como procedência.
+function criarTokenProvider(clienteContaId, { app, chaveCifra, db = pool, now = Date.now, lojaEsperada } = {}) {
   if (!app) throw new TypeError("app obrigatório");
   let cache = null;
   return async function tokenProvider() {
@@ -33,6 +36,9 @@ function criarTokenProvider(clienteContaId, { app, chaveCifra, db = pool, now = 
       if (!g) throw new ShopeeApiError(CODES.TOKEN_INVALIDO, `Esta Conta não tem grant Shopee LIVE do app ${app}. Autorize a loja nesse app.`);
       if (g.status !== "active") throw new ShopeeApiError(CODES.TOKEN_INVALIDO, "O grant Shopee desta Conta não está ativo. Autorize a loja de novo.");
       if (!chaveCifra) throw new ShopeeApiError(CODES.NAO_CONFIGURADO, "Chave de cifra dos tokens Shopee não configurada.");
+      if (lojaEsperada !== undefined && String(g.shop_id) !== String(lojaEsperada)) {
+        throw new ShopeeApiError(CODES.TOKEN_INVALIDO, "A autorização Shopee não é da loja vinculada a esta Conta. Autorize a loja certa.");
+      }
       const shopId = Number(g.shop_id);
       let accessToken;
       try {

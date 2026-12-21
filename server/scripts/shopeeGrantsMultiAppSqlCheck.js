@@ -51,7 +51,8 @@ async function rejeita(promise, code, label) {
 
 (async () => {
   const pg = new PGlite();
-  const db = { query: (sql, params) => pg.query(sql, params) };
+  // PGlite devolve affectedRows; o driver pg (produção) devolve rowCount.
+  const db = { query: async (sql, params) => { const r = await pg.query(sql, params); return { ...r, rowCount: r.affectedRows || r.rows.length }; } };
   const opts = { db, ensureSchema: noop };
 
   await pg.exec(`

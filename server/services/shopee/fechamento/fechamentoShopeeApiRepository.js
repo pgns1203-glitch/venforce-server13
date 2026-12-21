@@ -5,6 +5,11 @@
 // O fechamento SALVO continua sendo uma entrega (entregas_cliente) que aponta
 // para o cálculo. Nada aqui chama a Shopee.
 //
+// Toda leitura exige que a extração seja da loja que a Conta representa AGORA
+// (cliente_contas.external_account_id). Se a Conta mudou de loja, ou ficou sem
+// loja, o que foi lido da loja anterior continua gravado, mas não é servido:
+// nem reprocessar, nem versões, nem download.
+//
 // Leituras NUNCA disparam DDL: com a tabela ausente (antes do primeiro uso)
 // respondem "nada gravado". Escritas garantem o schema antes.
 const crypto = require("crypto");
@@ -83,6 +88,11 @@ function metaExtracao(row) {
   };
 }
 
+// `conta` é sempre um placeholder ($n) escrito aqui, nunca valor externo.
+const lojaAtual = (conta) => `(SELECT cc.external_account_id FROM cliente_contas cc WHERE cc.id = ${conta})`;
+const calculoDaLojaAtual = (alias, conta) => `EXISTS (SELECT 1 FROM shopee_fechamento_extracoes xl
+          WHERE xl.id = ${alias}.extracao_id AND xl.shop_id = ${lojaAtual(conta)})`;
+
 const COLUNAS_META_EXTRACAO = `id, cliente_conta_id, competencia, app, shop_id, formato, extraido_em, integral,
   pedidos_total, pedidos_com_financeiro, snapshot_sha256, snapshot_bytes, criado_em`;
 
@@ -127,7 +137,7 @@ async function ultimaExtracao(db, { clienteContaId, competencia }) {
   if (!(await tabelasExistem(db))) return null;
   const r = await db.query(
     `SELECT ${COLUNAS_META_EXTRACAO} FROM shopee_fechamento_extracoes
-      WHERE cliente_conta_id = $1 AND competencia = $2
+      WHERE cliente_conta_id = $1 AND competencia = $2 AND shop_id = ${lojaAtual("$1")}
       ORDER BY criado_em DESC, id DESC LIMIT 1`,
     [clienteContaId, competencia]
   );
@@ -140,7 +150,7 @@ async function lerExtracao(db, { id, clienteContaId, competencia }) {
   if (!(await tabelasExistem(db))) return null;
   const r = await db.query(
     `SELECT ${COLUNAS_META_EXTRACAO}, snapshot_gz FROM shopee_fechamento_extracoes
-      WHERE id = $1 AND cliente_conta_id = $2 AND competencia = $3`,
+      WHERE id = $1 AND cliente_conta_id = $2 AND competencia = $3 AND shop_id = ${lojaAtual("$2")}`,
     [id, clienteContaId, competencia]
   );
   const row = r.rows[0];
@@ -186,7 +196,7 @@ async function lerCalculo(db, { id, clienteContaId }) {
   const r = await db.query(
     `SELECT id, extracao_id, cliente_conta_id, competencia, versao_calculo, base_id, base_slug, base_nome,
             custos_gz, custos_sha256, ajustes_json, resumo_json, resultado_sha256, criado_em
-       FROM shopee_fechamento_calculos WHERE id = $1 AND cliente_conta_id = $2`,
+       FROM shopee_fechamento_calculos c WHERE id = $1 AND cliente_conta_id = $2 AND ${calculoDaLojaAtual("c", "$2")}`,
     [id, clienteContaId]
   );
   const row = r.rows[0];
@@ -219,7 +229,7 @@ async function listarCalculos(db, { clienteContaId, competencia }) {
        FROM shopee_fechamento_calculos c
        JOIN shopee_fechamento_extracoes x ON x.id = c.extracao_id
        LEFT JOIN users u ON u.id = c.criado_por
-      WHERE c.cliente_conta_id = $1 AND c.competencia = $2
+      WHERE c.cliente_conta_id = $1 AND c.competencia = $2 AND x.shop_id = ${lojaAtual("$1")}
       ORDER BY c.criado_em ASC, c.id ASC`,
     [clienteContaId, competencia]
   );
@@ -276,8 +286,8 @@ async function ultimaVersaoPorCompetencia(db, { clienteContaId, limite = 6 }) {
   if (!(await tabelasExistem(db))) return [];
   const r = await db.query(
     `SELECT DISTINCT ON (competencia) id, competencia
-       FROM shopee_fechamento_calculos
-      WHERE cliente_conta_id = $1
+       FROM shopee_fechamento_calculos c
+      WHERE cliente_conta_id = $1 AND ${calculoDaLojaAtual("c", "$1")}
       ORDER BY competencia DESC, criado_em DESC, id DESC
       LIMIT $2`,
     [clienteContaId, limite]
@@ -286,6 +296,7 @@ async function ultimaVersaoPorCompetencia(db, { clienteContaId, limite = 6 }) {
 }
 
 module.exports = {
+  calculoDaLojaAtual,
   FORMATO_SNAPSHOT,
   stableStringify,
   impressaoResultado,

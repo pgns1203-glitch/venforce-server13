@@ -266,6 +266,8 @@ function createShopeeJornadaController({
     const ip = ipDe(req, J.lerHeaderIp(env));
     return ip === null ? true : limiteIp(`ip:${ip}`);
   };
+  // Causa mais comum da loja errada: a Shopee reaproveita a sessão já aberta.
+  const ORIENTACAO_SESSAO = "Confira no Seller Center da Shopee qual loja está aberta neste navegador: se for outra, saia dela ou abra este link em uma janela anônima.";
   const DESLIGADA_PUBLICO = "A conexão com a Shopee está temporariamente indisponível. Tente novamente mais tarde; as etapas já concluídas continuam salvas.";
 
   async function resumoDaConta(clienteContaId, apps = LIVE_APPS) {
@@ -348,7 +350,9 @@ function createShopeeJornadaController({
       if (!conta || conta.marketplace !== "shopee") {
         return res.status(404).json({ ok: false, code: "CONTA_NAO_ENCONTRADA", erro: "Conta Shopee não encontrada." });
       }
-      const [resumo, ultima] = await Promise.all([resumoDaConta(contaId), repo.buscarUltimaDaConta(contaId)]);
+      const [resumo, ultima, conflitos, recuperacao] = await Promise.all([
+        resumoDaConta(contaId), repo.buscarUltimaDaConta(contaId), repo.listarConflitos(contaId).catch(() => []), repo.lojaDeRecuperacao(contaId),
+      ]);
       return res.json({
         ok: true,
         ambiente: "live",
@@ -362,6 +366,9 @@ function createShopeeJornadaController({
         },
         ...resumo,
         jornada: jornadaAdmin(ultima),
+        recuperacao: { exigeLojaEsperada: Boolean(recuperacao), lojaSugerida: recuperacao ? recuperacao.lojaSugerida : null },
+        // Só para o admin: nunca vai para a página do lojista.
+        conflitos,
       });
     } catch (err) {
       return erroJson(res, err, "status da jornada");
@@ -406,6 +413,10 @@ function createShopeeJornadaController({
       return res.status(409).json({ ok: false, code: "SHOPEE_ACCOUNT_MISMATCH", erro: "O shop_id informado é diferente da loja já vinculada a esta Conta." });
     }
     try {
+      if (!vinculada && !shopIdInformado && await repo.lojaDeRecuperacao(contaId)) {
+        const [status, texto] = J.ERROS.LOJA_ESPERADA_OBRIGATORIA;
+        return res.status(status).json({ ok: false, code: "LOJA_ESPERADA_OBRIGATORIA", erro: texto });
+      }
       if (!vinculada && shopIdInformado && await repo.lojaEmOutraConta(shopIdInformado, contaId)) {
         return res.status(409).json({ ok: false, code: "SHOP_EM_OUTRA_CONTA", erro: "Esta loja Shopee já está vinculada a outra Conta." });
       }
@@ -743,13 +754,17 @@ function createShopeeJornadaController({
 
       // Identidade da loja ANTES de trocar o code.
       const esperado = jornada.shopIdEsperado || (conta.external_account_id ? String(conta.external_account_id) : null);
+      const conflito = (tipo) => repo.registrarConflito({
+        tipo, fluxo: "jornada", app: etapa.app, jornadaId: jornada.id, clienteContaId: jornada.clienteContaId, shopIdEsperado: esperado, shopIdRecebido: shopId,
+      });
       if (esperado && String(shopId) !== String(esperado)) {
         await fim("LOJA_DIVERGENTE");
+        await conflito("LOJA_DIVERGENTE");
         logger.warn(`${LOG} callback: loja divergente jornada=${jornada.id} conta=${jornada.clienteContaId} app=${etapa.app}`);
         return pagina(409, {
           tipo: "err",
           titulo: "A loja autorizada não é a desta integração",
-          mensagem: "Nada foi salvo. Entre na Shopee com a loja correta e tente de novo.",
+          mensagem: `Nada foi salvo. A Shopee devolveu uma loja diferente da esperada para este link. ${ORIENTACAO_SESSAO} Entre com a loja certa e tente de novo.`,
           jornada, conta,
         });
       }
@@ -759,11 +774,12 @@ function createShopeeJornadaController({
       }
       if (await repo.lojaEmOutraConta(shopId, jornada.clienteContaId)) {
         await fim("LOJA_EM_OUTRA_CONTA");
+        await conflito("LOJA_EM_OUTRA_CONTA");
         logger.warn(`${LOG} callback: loja já vinculada a outra Conta (jornada=${jornada.id})`);
         return pagina(409, {
           tipo: "err",
           titulo: "Esta loja já está ligada a outro cadastro",
-          mensagem: "Nada foi salvo. Fale com a VenForce.",
+          mensagem: `Nada foi salvo. ${ORIENTACAO_SESSAO} Se for mesmo esta a loja, fale com a VenForce.`,
           jornada, conta, continuar: false,
         });
       }
@@ -805,6 +821,7 @@ function createShopeeJornadaController({
         await fim(`GRANT_FALHOU:${c}`);
         logger.error(`${LOG} grant NÃO salvo: jornada=${jornada.id} conta=${jornada.clienteContaId} app=${etapa.app} code=${c}`);
         const divergente = c === "SHOPEE_ACCOUNT_MISMATCH" || c === "SHOP_EM_OUTRA_CONTA";
+        if (divergente) await conflito(c);
         return pagina(divergente ? 409 : 500, {
           tipo: "err",
           titulo: `A autorização de ${rotulo} não pôde ser salva`,

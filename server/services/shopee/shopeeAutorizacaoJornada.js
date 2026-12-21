@@ -18,6 +18,10 @@ const { ensureShopeeAutorizacaoJornadasSchema } = require("../schema/schemaEnsur
 const LIVE_APPS_JORNADA = Object.freeze(["marketing", "erp", "produto"]);
 // ERP primeiro: é o que o fechamento financeiro usa.
 const PRIORIDADE = Object.freeze(["erp", "marketing", "produto"]);
+// activity_logs (leitura só por admin): diagnóstico de conflito de loja e
+// registro da correção de vínculo (activity_logs, shopee.vinculo.corrigir).
+const ACAO_CONFLITO = "shopee.autorizacao.conflito";
+const ACAO_CORRECAO_VINCULO = "shopee.vinculo.corrigir";
 const ROTULOS = Object.freeze({ erp: "ERP", marketing: "Marketing", produto: "Product" });
 const DESCRICOES = Object.freeze({
   erp: "Pedidos e financeiro",
@@ -64,6 +68,7 @@ const ERROS = Object.freeze({
   APP_INVALIDO: [400, "App Shopee inválido."],
   VALIDADE_INVALIDA: [400, `Validade inválida: use de ${TTL_MIN_HORAS} a ${TTL_MAX_HORAS} horas.`],
   SHOP_ID_INVALIDO: [400, "shop_id esperado inválido."],
+  LOJA_ESPERADA_OBRIGATORIA: [409, "Esta conta passou por uma correção de vínculo. Gere o link unificado informando o Shop ID da loja esperada."],
   CONTA_INVALIDA: [400, "clienteContaId inválido."],
 });
 
@@ -502,7 +507,58 @@ function createJornadaRepository({ db = pool, ensureSchema = ensureShopeeAutoriz
     return r.rows.length > 0;
   }
 
+  // Diagnóstico INTERNO de uma autorização recusada por causa da loja: quem é
+  // a Conta de destino, o que se esperava, o que veio e quem já tem a loja.
+  // Nunca recebe token, code, state ou link; nunca vai para a página pública.
+  // Falhar aqui não muda a recusa.
+  async function registrarConflito({ tipo, fluxo, app, jornadaId = null, clienteContaId, shopIdEsperado = null, shopIdRecebido }) {
+    try {
+      await db.query(
+        `INSERT INTO activity_logs (acao, detalhes, status)
+         SELECT $1, jsonb_build_object('tipo', $2::text, 'fluxo', $3::text, 'app', $4::text, 'jornada', $5::bigint, 'conta_destino', $6::int,
+                  'shop_id_esperado', $7::text, 'shop_id_recebido', $8::text, 'conta_conflitante', (
+                    SELECT min(id) FROM (
+                      SELECT id FROM cliente_contas WHERE marketplace = 'shopee' AND external_account_id = $8 AND id <> $6
+                      UNION ALL
+                      SELECT cliente_conta_id FROM shopee_grants WHERE ambiente = 'live' AND shop_id::text = $8 AND cliente_conta_id <> $6
+                    ) donos)), 'falha'`,
+        [ACAO_CONFLITO, tipo, fluxo, app, jornadaId, clienteContaId, shopIdEsperado === null ? null : String(shopIdEsperado), String(shopIdRecebido)]
+      );
+    } catch (err) {
+      console.error(`[shopee-jornada] diagnóstico de conflito não gravado: ${(err && err.code) || "ERRO"}`);
+    }
+  }
+
+  async function listarConflitos(clienteContaId, limite = 5) {
+    const r = await db.query(
+      `SELECT detalhes, created_at AT TIME ZONE current_setting('TimeZone') AS em FROM activity_logs
+        WHERE acao = $1 AND detalhes->>'conta_destino' = $2 ORDER BY id DESC LIMIT $3`,
+      [ACAO_CONFLITO, String(clienteContaId), limite]
+    );
+    return r.rows.map(({ detalhes: d, em }) => ({
+      em, tipo: d.tipo, fluxo: d.fluxo, app: d.app, jornadaId: d.jornada,
+      shopIdEsperado: d.shop_id_esperado, shopIdRecebido: d.shop_id_recebido, contaConflitante: d.conta_conflitante,
+    }));
+  }
+
+  // Conta que PERDEU a loja numa correção de vínculo e ainda não tem outra: a
+  // próxima autorização precisa dizer qual loja é a esperada, senão qualquer
+  // loja livre entraria nela. null = conta comum.
+  async function lojaDeRecuperacao(clienteContaId) {
+    const r = await db.query(
+      `SELECT l.detalhes->>'loja_esperada_na_origem' AS loja FROM activity_logs l
+         JOIN cliente_contas cc ON cc.id = $2 AND cc.external_account_id IS NULL
+        WHERE l.acao = $1 AND l.status = 'sucesso' AND l.detalhes->>'operacao' = 'apply' AND l.detalhes->>'conta_origem' = $2::text
+        ORDER BY l.id DESC LIMIT 1`,
+      [ACAO_CORRECAO_VINCULO, clienteContaId]
+    );
+    return r.rows[0] ? { lojaSugerida: r.rows[0].loja || null } : null;
+  }
+
   return {
+    registrarConflito,
+    listarConflitos,
+    lojaDeRecuperacao,
     criar,
     buscarPorToken,
     buscarPorId,

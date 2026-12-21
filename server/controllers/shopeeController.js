@@ -8,6 +8,7 @@
 // - GET  /shopee/test/status | /shopee/live/status (admin): sem segredo nem token.
 // TEST não persiste tokens. LIVE grava cifrado em shopee_grants (shopeeGrantService).
 const { readTestConfig } = require("../services/shopee/shopeeTestConfig");
+const { createJornadaRepository, ERROS: { LOJA_ESPERADA_OBRIGATORIA } } = require("../services/shopee/shopeeAutorizacaoJornada");
 const { shopeeOAuthStateStore, DEFAULT_TTL_MS } = require("../services/shopee/shopeeOAuthState");
 const { buildAuthorizationUrl, exchangeCodeForToken, refreshAccessToken, ShopeeAuthError, DIAGNOSTICOS } = require("../services/shopee/shopeeTestAuth");
 const { readLiveConfig, LIVE_APPS } = require("../services/shopee/shopeeLiveConfig");
@@ -88,6 +89,9 @@ function createShopeeController({
   // Autorização unificada: states persistidos no PostgreSQL. Só é consultado
   // quando o state não é do fluxo individual (memória). null = desligado.
   jornadaCallback = null,
+  // Diagnóstico de conflito de loja e conta em recuperação (repositório da
+  // autorização unificada). null = sem banco (testes do fluxo em memória).
+  identidade = null,
 } = {}) {
   let ultimoGrant = null;
 
@@ -183,6 +187,14 @@ function createShopeeController({
   // LIVE: token/get e persistência cifrada na Conta do state. Sucesso só depois
   // do COMMIT; qualquer falha de persistência vira página de erro (500).
   async function concluirLive(res, { intencao, config, code, shopId }) {
+    // De novo aqui: o link pode ter sido emitido antes da correção de vínculo.
+    try {
+      await recusarSeEmRecuperacao(intencao.clienteContaId);
+    } catch (err) {
+      const nosso = err instanceof shopeeGrantService.ShopeeGrantError;
+      logger.warn(`${LOG} callback LIVE recusado: conta=${intencao.clienteContaId} code=${nosso ? err.code : "ERRO_INTERNO"}`);
+      return res.status(nosso ? err.status : 500).send(renderPagina("Autorização Shopee não concluída", "Este link não vale mais. Nada foi salvo. Peça um novo link à VenForce."));
+    }
     let token;
     try {
       token = await exchange(config, { code, shopId });
@@ -210,6 +222,13 @@ function createShopeeController({
     } catch (err) {
       const conhecido = err instanceof shopeeGrantService.ShopeeGrantError;
       const codigo = conhecido ? err.code : "GRANT_NAO_PERSISTIDO";
+      if (identidade && ["SHOPEE_ACCOUNT_MISMATCH", "SHOP_EM_OUTRA_CONTA"].includes(codigo)) {
+        const conta = await identidade.buscarConta(intencao.clienteContaId).catch(() => null);
+        await identidade.registrarConflito({
+          tipo: codigo, fluxo: "individual", app: intencao.app, clienteContaId: intencao.clienteContaId,
+          shopIdEsperado: conta && conta.external_account_id, shopIdRecebido: shopId,
+        });
+      }
       logger.error(`${LOG} grant LIVE NÃO salvo: app=${intencao.app} conta=${intencao.clienteContaId} shop_id=${shopId} code=${codigo}`);
       const msg = conhecido && err.status < 500
         ? `${err.message} Nada foi gravado. (${codigo})`
@@ -238,6 +257,7 @@ function createShopeeController({
     let conta;
     try {
       conta = await grants.validarContaShopee(req.body && req.body.clienteContaId);
+      await recusarSeEmRecuperacao(conta.id);
     } catch (err) {
       return erroGrantJson(res, err, "validar Conta LIVE");
     }
@@ -255,6 +275,15 @@ function createShopeeController({
     } catch (_) {
       return res.status(500).json({ ok: false, erro: "Falha ao montar a URL de autorização." });
     }
+  }
+
+  // Link individual não diz qual loja se espera: numa conta que perdeu a loja
+  // por correção de vínculo ele aceitaria qualquer loja livre. Lá, só o link
+  // unificado com a loja informada.
+  async function recusarSeEmRecuperacao(clienteContaId) {
+    if (!identidade || !(await identidade.lojaDeRecuperacao(Number(clienteContaId)))) return;
+    const [status, texto] = LOJA_ESPERADA_OBRIGATORIA;
+    throw new shopeeGrantService.ShopeeGrantError("LOJA_ESPERADA_OBRIGATORIA", texto, status);
   }
 
   // Um state NOVO e independente por Conta, preso a ela (o callback só usa a
@@ -298,6 +327,7 @@ function createShopeeController({
     for (const id of ids) {
       try {
         const conta = await grants.validarContaShopee(id);
+        await recusarSeEmRecuperacao(conta.id);
         const link = emitirLinkLive(config, conta, app, req.user ? req.user.id : null);
         links.push({ ok: true, clienteContaId: link.clienteContaId, cliente: conta.cliente_nome || null, conta: conta.conta_nome || null, lojaJaVinculada: link.lojaJaVinculada, url: link.url, expiraEm: link.expiraEm });
       } catch (err) {
@@ -452,6 +482,7 @@ function createShopeeController({
 
 const padrao = createShopeeController({
   jornadaCallback: (req, res, ctx) => require("./shopeeJornadaController").callbackJornada(req, res, ctx),
+  identidade: createJornadaRepository(),
 });
 
 module.exports = {

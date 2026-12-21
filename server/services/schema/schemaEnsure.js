@@ -488,11 +488,13 @@ async function ensureFinanceiroCenariosRevisoesSchema(db = pool) {
 // Ads automático do Financeiro Shopee: histórico diário de investimento por
 // Conta (aditivo, 2 tabelas novas). Garantida na primeira utilização.
 const SHOPEE_ADS_DIARIO_MIGRATION = "20261216_shopee_ads_diario.sql";
+const SHOPEE_ADS_DIARIO_LOJA_MIGRATION = "20261221_shopee_ads_diario_loja.sql";
 const SHOPEE_ADS_DIARIO_LOCK_KEY = "vf:schema:shopee_ads_diario";
 const shopeeAdsDiarioEmCurso = new WeakMap();
 
 function shopeeAdsDiarioDdl() {
-  return fs.readFileSync(path.join(migrationsDir, SHOPEE_ADS_DIARIO_MIGRATION), "utf8");
+  return [SHOPEE_ADS_DIARIO_MIGRATION, SHOPEE_ADS_DIARIO_LOJA_MIGRATION]
+    .map((arquivo) => fs.readFileSync(path.join(migrationsDir, arquivo), "utf8")).join("\n");
 }
 
 async function ensureShopeeAdsDiarioSchema(db = pool) {
@@ -834,6 +836,20 @@ const MIGRATIONS_INVENTARIO = [
       "nenhum; FK para cliente_contas guardada por to_regclass. Aplicada na primeira utilização, " +
       "serializada por pg_advisory_xact_lock",
     rollback: "DROP TABLE shopee_ads_coletas, shopee_ads_diario (nenhuma tabela existente é alterada)",
+  },
+  {
+    arquivo: SHOPEE_ADS_DIARIO_LOJA_MIGRATION,
+    descricao:
+      "acrescenta shop_id em shopee_ads_diario (loja de onde o dia foi lido) e preenche as linhas " +
+      "antigas só com procedência comprovada pelo grant Marketing vigente na coleta — Ads de outra " +
+      "loja deixa de entrar no fechamento da Conta",
+    tipo: "estrutural-aditiva",
+    auto: true,
+    runner: "schemaEnsure.ensureShopeeAdsDiarioSchema",
+    idempotente: true,
+    risco: "baixo",
+    prerequisito: "20261216_shopee_ads_diario.sql (aplicada no mesmo runner, antes)",
+    rollback: "ALTER TABLE shopee_ads_diario DROP COLUMN shop_id (valores e datas não são alterados)",
   },
   {
     arquivo: FINANCEIRO_BIBLIOTECA_MIGRATION,

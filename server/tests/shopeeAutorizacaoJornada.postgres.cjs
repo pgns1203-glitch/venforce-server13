@@ -173,6 +173,7 @@ const tokenDoLink = (link) => /#t=([A-Za-z0-9_-]{43})$/.exec(link)[1];
         id SERIAL PRIMARY KEY, cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
         marketplace TEXT NOT NULL, nome TEXT NOT NULL, external_account_id TEXT,
         ativo BOOLEAN NOT NULL DEFAULT true, updated_at TIMESTAMP DEFAULT NOW());
+      CREATE TABLE activity_logs (id SERIAL PRIMARY KEY, acao TEXT, detalhes JSONB, status TEXT, created_at TIMESTAMP DEFAULT NOW());
       INSERT INTO clientes (id, nome) SELECT g, 'Cliente ' || g FROM generate_series(1, 20) g;
       INSERT INTO cliente_contas (id, cliente_id, marketplace, nome, external_account_id) VALUES
         (101, 1, 'shopee', 'Loja Sem Grant', NULL),

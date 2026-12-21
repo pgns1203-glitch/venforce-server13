@@ -274,7 +274,7 @@ async function gerarFechamentoShopeeApi(
     try {
       const api = deps.createShopeeShopApi({
         config: cfg,
-        tokenProvider: deps.criarTokenProvider(ctx.conta.id, { app: APP, chaveCifra: cfg.chaveCifra, db: deps.db, now: deps.now }),
+        tokenProvider: deps.criarTokenProvider(ctx.conta.id, { app: APP, chaveCifra: cfg.chaveCifra, db: deps.db, now: deps.now, lojaEsperada: ctx.conta.shopId }),
       });
       snap = await deps.extrair({ api, periodo: ctx.periodo, conta: { id: ctx.conta.id, nome: ctx.conta.nome }, app: APP, now: deps.now, limitePedidos, snapshotAnterior });
     } catch (err) {

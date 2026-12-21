@@ -237,7 +237,8 @@ const tokensDe = (g) => ({
     s3.validos.set(7001, "outro-token-que-ninguem-tem");
     const w3 = createShopeeRefreshWorker({ env: { ...ENV_LIVE, SHOPEE_LIVE_REFRESH_WORKER_ENABLED: "true" }, grants: { ...grantsPg, refreshGrantLive: (a, o) => refreshGrantLive(a, { ...o, ...opts }) }, refresh: s3.refresh, logger: quieto });
     const c3 = await w3.ciclo();
-    assert.deepStrictEqual(c3, { candidatos: 3, renovados: 2, pulados: 0, falhas: 1 }, "token expirado ainda renova; A falha, B e C seguem");
+    const { porApp: _porApp, ...totais3 } = c3;
+    assert.deepStrictEqual(totais3, { candidatos: 3, renovados: 2, pulados: 0, falhas: 1 }, "token expirado ainda renova; A falha, B e C seguem");
     assert.deepStrictEqual((await listarGrantsParaRefresh({}, opts)).map((g) => g.clienteContaId), [], "A só volta depois da espera de 15 min");
     assert.deepStrictEqual((await listarGrantsParaRefresh({ esperaAposFalhaMs: 0 }, opts)).map((g) => g.clienteContaId), [235]);
     console.log("  ✓ worker: loja A falha, B e C renovam; A só é tentada de novo após a espera");

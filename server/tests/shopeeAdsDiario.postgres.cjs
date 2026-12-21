@@ -26,6 +26,7 @@ const eq = (l, a, b) => { assert.deepStrictEqual(a, b, `${l}: ${JSON.stringify(a
   const repo = require("../services/shopee/ads/shopeeAdsRepository");
   const dominio = require("../services/shopee/ads/shopeeAdsDominio");
 
+  await pool.query("CREATE TABLE cliente_contas (id INTEGER PRIMARY KEY, external_account_id TEXT); INSERT INTO cliente_contas SELECT g, '1' FROM generate_series(1,4) g");
   await ensureShopeeAdsDiarioSchema(pool);
   await ensureShopeeAdsDiarioSchema(pool);
   eq("migration idempotente (2 aplicações)", (await pool.query("select count(*)::int n from information_schema.tables where table_name in ('shopee_ads_diario','shopee_ads_coletas')")).rows[0].n, 2);
@@ -139,7 +140,7 @@ const eq = (l, a, b) => { assert.deepStrictEqual(a, b, `${l}: ${JSON.stringify(a
 
   // 8. idempotência do upsert e entradas inválidas
   const lin = [{ data: "2026-11-01", investimento: 5, gmvAds: null, pedidosAds: null, cliques: null, impressoes: null }];
-  await repo.gravarDias(pool, { clienteContaId: 1, linhas: lin }); await repo.gravarDias(pool, { clienteContaId: 1, linhas: lin });
+  await repo.gravarDias(pool, { clienteContaId: 1, shopId: "1", linhas: lin }); await repo.gravarDias(pool, { clienteContaId: 1, shopId: "1", linhas: lin });
   eq("upsert duas vezes = 1 linha por dia", (await pool.query("select count(*)::int n from shopee_ads_diario where cliente_conta_id=1 and data='2026-11-01'")).rows[0].n, 1);
   await assert.rejects(() => ler(1, "ultimos30"), (e) => e.code === "ADS_PERIODO_INVALIDO"); checks += 1; console.log("  ok  período diferente de YYYY-MM recusado");
   const outro = { ...deps(), obterConta: async (id) => ({ id, cliente_id: 777, ativo: true, marketplace: "shopee", nome: "x" }) };

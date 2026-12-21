@@ -4,6 +4,7 @@
 // gravado serve só para listar/comparar sem recalcular.
 //
 // Leituras sem a tabela (antes do primeiro uso) devolvem vazio, sem DDL.
+const { calculoDaLojaAtual } = require("./fechamentoShopeeApiRepository");
 const { ensureFinanceiroCenariosRevisoesSchema } = require("../../schema/schemaEnsure");
 
 function iso(v) {
@@ -38,6 +39,9 @@ function mapear(row) {
   };
 }
 
+// Só cenário cujo cálculo é da loja atual da Conta (mesma regra das extrações).
+const daLojaAtual = (conta) => `EXISTS (SELECT 1 FROM shopee_fechamento_calculos k WHERE k.id = c.calculo_id AND ${calculoDaLojaAtual("k", conta)})`;
+
 const SELECT = `SELECT c.*, uc.nome AS criado_por_nome, ua.nome AS atualizado_por_nome
                   FROM shopee_fechamento_cenarios c
                   LEFT JOIN users uc ON uc.id = c.criado_por
@@ -57,7 +61,7 @@ async function gravarCenario(db, { calculoId, clienteContaId, competencia, tipo 
 
 async function lerCenario(db, { id, clienteContaId }) {
   try {
-    const r = await db.query(`${SELECT} WHERE c.id = $1 AND c.cliente_conta_id = $2`, [id, clienteContaId]);
+    const r = await db.query(`${SELECT} WHERE c.id = $1 AND c.cliente_conta_id = $2 AND ${daLojaAtual("$2")}`, [id, clienteContaId]);
     return r.rows[0] ? mapear(r.rows[0]) : null;
   } catch (err) {
     if (tabelaAusente(err)) return null;
@@ -70,7 +74,7 @@ async function listarCenarios(db, { clienteContaId, competencia, incluirArquivad
     const r = await db.query(
       `${SELECT}
         WHERE c.cliente_conta_id = $1 AND c.competencia = $2 ${incluirArquivados ? "" : "AND c.arquivado_em IS NULL"}
-          AND ($3::text IS NULL OR c.tipo = $3)
+          AND ($3::text IS NULL OR c.tipo = $3) AND ${daLojaAtual("$1")}
         ORDER BY c.criado_em DESC, c.id DESC
         LIMIT 200`,
       [clienteContaId, competencia, tipo]

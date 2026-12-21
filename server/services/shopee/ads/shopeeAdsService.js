@@ -3,7 +3,8 @@
 // incrementalmente na Shopee (somente leitura, grant Marketing, via gateway).
 //
 // Regras:
-//  • identidade = cliente_conta_id + competência (YYYY-MM): nada cruza contas/meses;
+//  • identidade = cliente_conta_id + loja atual da Conta + competência (YYYY-MM):
+//    nada cruza contas/meses, nem a loja que a Conta representava antes;
 //  • dias já gravados e definitivos nunca são consultados de novo;
 //  • só os dias que faltam (ou ainda não definitivos) viram chamada, em janelas
 //    de ≤30 dias, uma Conta por vez, com intervalo mínimo entre tentativas;
@@ -64,7 +65,7 @@ async function coletar(ctx, alvo, deps) {
     await deps.repo.gravarColeta(deps.db, { clienteContaId: ctx.conta.id, competencia: ctx.competencia, status: "sem_permissao", codigo, em: new Date(deps.now()).toISOString() });
     return { codigo, consultou: false };
   }
-  const api = deps.createShopeeShopApi({ config: cfg, tokenProvider: deps.criarTokenProvider(ctx.conta.id, { app: APP, chaveCifra: cfg.chaveCifra, db: deps.db }) });
+  const api = deps.createShopeeShopApi({ config: cfg, tokenProvider: deps.criarTokenProvider(ctx.conta.id, { app: APP, chaveCifra: cfg.chaveCifra, db: deps.db, lojaEsperada: ctx.conta.shopId }) });
   let primeiroErro = null;
   let devolvidos = 0;
   for (const j of dominio.janelas(alvo)) {
@@ -72,7 +73,7 @@ async function coletar(ctx, alvo, deps) {
       const r = await api.call(PATH_ADS, { query: { start_date: dominio.ddmmyyyy(j.de), end_date: dominio.ddmmyyyy(j.ate) } });
       const it = dominio.interpretarJanela(r.response ?? r, j);
       if (!it.linhas) { primeiroErro = primeiroErro || { status: "erro", codigo: it.motivo }; continue; }
-      await deps.repo.gravarDias(deps.db, { clienteContaId: ctx.conta.id, linhas: it.linhas, em: new Date(deps.now()).toISOString() });
+      await deps.repo.gravarDias(deps.db, { clienteContaId: ctx.conta.id, shopId: ctx.conta.shopId, linhas: it.linhas, em: new Date(deps.now()).toISOString() });
       devolvidos += it.linhas.length;
     } catch (err) {
       const c = classificar(err);

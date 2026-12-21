@@ -308,7 +308,7 @@
         jornada: r.jornada ? { id: r.jornada.id, situacao: r.jornada.situacao, expiraEm: r.jornada.expiraEm } : null,
       });
     }
-    if (extra) { p.link = extra.link; p.linkExpira = extra.linkExpira; p.msg = extra.msg; }
+    if (extra) { p.link = extra.link; p.linkExpira = extra.linkExpira; p.msg = extra.msg; p.lojaDigitada = extra.lojaDigitada; }
     state.painelUni[id] = p;
     render();
   }
@@ -332,13 +332,17 @@
         var sj = "Link " + (SITUACAO_UNI[j.situacao] || j.situacao) + " · gerado " + fmtData(j.criadoEm) + " · expira " + fmtData(j.expiraEm);
         if (j.ultimoAcessoEm) sj += " · último acesso do lojista " + fmtData(j.ultimoAcessoEm);
         if (j.concluidoEm) sj += " · concluído " + fmtData(j.concluidoEm);
-        if (j.revogadoEm) sj += " · revogado " + fmtData(j.revogadoEm) + (j.motivoRevogacao === "substituida" ? " (substituído)" : "");
+        if (j.shopIdEsperado) sj += " · loja esperada " + j.shopIdEsperado;
+        if (j.revogadoEm) sj += " · revogado " + fmtData(j.revogadoEm) + (j.motivoRevogacao === "substituida" ? " (substituído)" : j.motivoRevogacao === "correcao_vinculo" ? " (correção de vínculo)" : "");
         box.appendChild(el("div", sj, "muted"));
       } else {
         box.appendChild(el("div", "Nenhum link unificado gerado para esta conta.", "muted"));
       }
     }
     if (p.msg) box.appendChild(p.msg);
+    (d && d.conflitos || []).slice(0, 3).forEach(function (k) {
+      box.appendChild(msg(textoConflito(k), "warn"));
+    });
     // O link só é exibido enquanto a jornada que o gerou segue ativa.
     if (p.link && d && d.jornada && d.jornada.situacao === "ativa") {
       var lb = el("div", null, "card");
@@ -349,6 +353,8 @@
       lb.appendChild(bc);
       box.appendChild(lb);
     }
+    var loja = campoLojaEsperada(c, p, d);
+    box.appendChild(loja.no);
     var row = el("div", null, "row");
     var ativo = d && d.jornada && d.jornada.situacao === "ativa";
     var sel = document.createElement("select");
@@ -360,7 +366,11 @@
     bg.disabled = !d || !d.conta || !d.conta.podeGerarLink || d.completo || d.habilitada === false;
     if (d && d.habilitada === false) box.appendChild(msg("Autorização unificada DESLIGADA no servidor (SHOPEE_JORNADA_ENABLED). Links unificados não abrem; use os links individuais.", "warn"));
     if (d && d.completo) bg.title = "Todos os apps já estão conectados";
-    bg.addEventListener("click", function () { gerarUni(c, Number(sel.value), bg); });
+    bg.addEventListener("click", function () {
+      var v = loja.valor();
+      if (v.erro) { loja.mostrarErro(v.erro); return; }
+      gerarUni(c, Number(sel.value), bg, v.shopId);
+    });
     var bp = el("button", "Consultar progresso"); bp.type = "button";
     bp.addEventListener("click", function () { state.painelUni[c.clienteContaId] = Object.assign({}, p, { carregando: true }); render(); consultarUni(c, { link: p.link, linkExpira: p.linkExpira }); });
     var brv = el("button", "Revogar link"); brv.type = "button";
@@ -371,15 +381,63 @@
     return box;
   }
 
-  async function gerarUni(c, horas, btn) {
+  // ---------- Loja esperada do link unificado ----------
+  var TIPO_CONFLITO = {
+    LOJA_DIVERGENTE: "o lojista entrou com outra loja",
+    SHOPEE_ACCOUNT_MISMATCH: "o lojista entrou com outra loja",
+    LOJA_EM_OUTRA_CONTA: "a loja já está ligada a outra conta",
+    SHOP_EM_OUTRA_CONTA: "a loja já está ligada a outra conta",
+  };
+  function textoConflito(k) {
+    return "Autorização " + (APP_ROTULO[k.app] || k.app) + " recusada em " + fmtData(k.em) + ": " + (TIPO_CONFLITO[k.tipo] || k.tipo)
+      + ". Esperada: " + (k.shopIdEsperado || "não informada") + " · recebida: " + k.shopIdRecebido
+      + (k.contaConflitante ? " · a loja recebida é da conta #" + k.contaConflitante : "") + ".";
+  }
+
+  // Conta vinculada: mostra a loja atual, sem edição. Conta nova: opcional.
+  // Conta que perdeu a loja numa correção de vínculo: obrigatório.
+  function campoLojaEsperada(c, p, d) {
+    var vinculada = d && d.conta && d.conta.lojaVinculada;
+    var rec = (d && d.recuperacao) || {};
+    var id = "lojaEsperada-" + c.clienteContaId;
+    var no = el("div", null, "loja");
+    var rotulo = el("label", "Loja esperada (Shop ID)" + (vinculada || !rec.exigeLojaEsperada ? "" : " — obrigatória")); rotulo.htmlFor = id;
+    var inp = document.createElement("input");
+    inp.type = "text"; inp.id = id; inp.className = "mono"; inp.autocomplete = "off"; inp.setAttribute("inputmode", "numeric");
+    var doLink = d && d.jornada && d.jornada.situacao === "ativa" && d.jornada.shopIdEsperado;
+    inp.value = vinculada || (p.lojaDigitada != null ? p.lojaDigitada : doLink || rec.lojaSugerida || "");
+    inp.disabled = !d || Boolean(vinculada);
+    var ajuda = el("div", vinculada ? "Loja já vinculada a esta conta. Só ela é aceita pelo link."
+      : rec.exigeLojaEsperada ? "Esta conta passou por correção de vínculo. Confira o Shop ID com o lojista: só essa loja será aceita."
+        : "Opcional, mas recomendado: com o Shop ID, uma autorização feita com a loja errada é recusada.", "muted");
+    ajuda.id = id + "-ajuda"; inp.setAttribute("aria-describedby", ajuda.id);
+    var aviso = el("div"); aviso.setAttribute("role", "alert");
+    inp.addEventListener("input", function () { p.lojaDigitada = inp.value; aviso.textContent = ""; aviso.className = ""; inp.removeAttribute("aria-invalid"); });
+    [rotulo, inp, ajuda, aviso].forEach(function (x) { no.appendChild(x); });
+    return {
+      no: no,
+      valor: function () {
+        if (vinculada) return { shopId: null };
+        var v = inp.value.trim();
+        if (!v) return rec.exigeLojaEsperada ? { erro: "Informe o Shop ID da loja esperada para gerar o link desta conta." } : { shopId: null };
+        return /^[1-9]\d{0,14}$/.test(v) ? { shopId: v } : { erro: "O Shop ID tem só números (ex.: 1234567890)." };
+      },
+      mostrarErro: function (t) { aviso.textContent = t; aviso.className = "msg err"; inp.setAttribute("aria-invalid", "true"); inp.focus(); },
+    };
+  }
+
+  async function gerarUni(c, horas, btn, shopIdEsperado) {
     btn.disabled = true;
-    var r = await api("/shopee/live/jornada", { method: "POST", body: { clienteContaId: c.clienteContaId, validadeHoras: horas } });
+    var corpo = { clienteContaId: c.clienteContaId, validadeHoras: horas };
+    if (shopIdEsperado) corpo.shopIdEsperado = shopIdEsperado;
+    var digitada = (state.painelUni[c.clienteContaId] || {}).lojaDigitada;
+    var r = await api("/shopee/live/jornada", { method: "POST", body: corpo });
     if (!state.painelUni[c.clienteContaId]) return;
     if (r.ok) {
       var aviso = r.revogouAnteriores ? "Link novo gerado; o anterior foi cancelado." : "Link gerado.";
       await consultarUni(c, { link: r.link, linkExpira: r.jornada && r.jornada.expiraEm, msg: msg(aviso + " Envie ao lojista (ex.: WhatsApp).", "ok") });
     } else {
-      await consultarUni(c, { msg: msg(erroTexto(r), "err") });
+      await consultarUni(c, { msg: msg(erroTexto(r), "err"), lojaDigitada: digitada });
     }
     carregar(true);
   }

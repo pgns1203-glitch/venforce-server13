@@ -16,6 +16,7 @@ function createCuponsRouter({ controller, auth = [authMiddleware, requireAutomac
   const router = express.Router();
 
   router.get("/contas/:clienteContaId/status", ...guardas, ctrl.status);
+  router.get("/contas/:clienteContaId/desempenho", ...guardas, ctrl.desempenho);
   router.get("/contas/:clienteContaId/cupons", ...guardas, ctrl.listar);
   router.get("/contas/:clienteContaId/cupons/:cupomId", ...guardas, ctrl.detalhe);
   router.post("/contas/:clienteContaId/preparar", ...guardas, ctrl.preparar);

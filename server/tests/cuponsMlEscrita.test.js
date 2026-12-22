@@ -705,6 +705,120 @@ function timeoutError(enviado) {
   }
 
   {
+    const exclusivo = (over = {}) => cupomAtual({ audiencia: "seguidores", exclusivo_minha_pagina: true, ...over });
+    const { service, registro } = criarServico({
+      responder: ({ method, path }) => {
+        if (method === "PUT" && path === EDITAR_PATH) return { ok: true, status: 200, data: { id: "C-MLB1" } };
+        throw new Error(`chamada inesperada ${method} ${path}`);
+      },
+      detalhe: async () => ({ cupom: exclusivo() }),
+    });
+    const resultado = await service.executar(CONTA, "editar", { nome: "Exclusivo novo", fim: FIM_NOVO, orcamento: 600 }, "C-MLB1");
+    assert.strictEqual(resultado.cupomId, "C-MLB1");
+    assert.strictEqual(registro.chamadas.length, 1);
+    assert.strictEqual(registro.chamadas[0].method, "PUT");
+    assert.strictEqual(registro.chamadas[0].path, EDITAR_PATH);
+    assert.deepStrictEqual(JSON.parse(registro.chamadas[0].opcoes.body), {
+      promotion_type: "SELLER_COUPON_CAMPAIGN",
+      name: "Exclusivo novo",
+      finish_date: "2026-12-31T00:00:00",
+      budget: 600,
+    });
+    conferirEscrita(registro);
+
+    const { service: sMenor, registro: rMenor } = criarServico({
+      detalhe: async () => ({ cupom: exclusivo() }),
+    });
+    const errMenor = await capturar(() => sMenor.executar(CONTA, "editar", { orcamento: 400 }, "C-MLB1"));
+    conferirErro(errMenor, "ENTRADA_INVALIDA", "exclusivo ativo orçamento menor", { campo: "orcamento" });
+    const errCampo = await capturar(() => sMenor.executar(CONTA, "editar", { valor: 20 }, "C-MLB1"));
+    conferirErro(errCampo, "ENTRADA_INVALIDA", "exclusivo ativo campo fora da whitelist", { campo: "valor" });
+    assert.strictEqual(rMenor.chamadas.length, 0, "validação local não chama ML");
+    assert.strictEqual(rMenor.tokens.length, 0, "validação local não pede token");
+    ok("edição de exclusivo usa os mesmos CAMPOS_EDITAVEIS (nome, fim, orçamento só aumenta)");
+  }
+
+  {
+    const { service, registro } = criarServico({
+      responder: ({ method, path }) => {
+        if (method === "DELETE" && path === EXCLUIR_PATH) return { ok: true, status: 200, data: { id: "C-MLB1" } };
+        throw new Error(`chamada inesperada ${method} ${path}`);
+      },
+      detalhe: async () => ({
+        cupom: cupomAtual({ status_exibicao: "agendado", audiencia: "seguidores", exclusivo_minha_pagina: true }),
+      }),
+    });
+    const resultado = await service.executar(CONTA, "excluir", {}, "C-MLB1");
+    assert.strictEqual(resultado.cupomId, "C-MLB1");
+    assert.strictEqual(registro.chamadas.length, 1);
+    assert.strictEqual(registro.chamadas[0].method, "DELETE");
+    conferirEscrita(registro);
+    ok("excluir exclusivo não presume recusa: DELETE enviado e sucesso");
+  }
+
+  {
+    const exclusivo = (over = {}) => cupomAtual({ audiencia: "seguidores", exclusivo_minha_pagina: true, ...over });
+    const motivos = [
+      [403, { message: `This coupon is not allowed to be edited ${MARCADOR_CRU}` }],
+      [400, { message: `not allowed ${MARCADOR_CRU}`, cause: [{ message: "not allowed capability" }] }],
+      [422, { error: "forbidden", message: `recusado ${MARCADOR_CRU}` }],
+    ];
+    for (const [statusHttp, data] of motivos) {
+      for (const [acao, method, path] of [
+        ["editar", "PUT", EDITAR_PATH],
+        ["encerrar", "PUT", EDITAR_PATH],
+        ["excluir", "DELETE", EXCLUIR_PATH],
+      ]) {
+        const entrada = acao === "editar" ? { nome: "Novo nome" } : {};
+        const statusCupom = acao === "excluir" ? "agendado" : "ativo";
+        const { service, registro } = criarServico({
+          responder: ({ method: m, path: p }) => {
+            if (m === method && p === path) return { ok: false, status: statusHttp, data };
+            throw new Error(`chamada inesperada ${m} ${p}`);
+          },
+          detalhe: async () => ({ cupom: exclusivo({ status_exibicao: statusCupom }) }),
+        });
+        const err = await capturar(() => service.executar(CONTA, acao, entrada, "C-MLB1"));
+        conferirErro(err, "ML_CUPOM_EXCLUSIVO_RECUSADO", `${acao}/${statusHttp} exclusivo`);
+        assert.strictEqual(err.dica, undefined, `${acao}/${statusHttp}: sem dica/corpo cru`);
+        assert.strictEqual(registro.chamadas.length, 1, `${acao}/${statusHttp}: 1 chamada, sem retry`);
+        conferirEscrita(registro);
+        const json = JSON.stringify(err.toJSON());
+        assert.ok(!json.includes(MARCADOR_CRU) && !json.includes(TOKEN_FALSO), `${acao}/${statusHttp}: sem corpo/token`);
+      }
+    }
+
+    // Mesma recusa em cupom comum → erro antigo (ML_RECUSOU).
+    for (const statusHttp of [403, 400]) {
+      const { service, registro } = criarServico({
+        responder: ({ method, path }) => {
+          if (method === "PUT" && path === EDITAR_PATH) return { ok: false, status: statusHttp, data: { message: "not allowed" } };
+          throw new Error(`chamada inesperada ${method} ${path}`);
+        },
+      });
+      const err = await capturar(() => service.executar(CONTA, "editar", { nome: "Novo nome" }, "C-MLB1"));
+      conferirErro(err, "ML_RECUSOU", `comum ${statusHttp} not allowed`);
+      assert.strictEqual(registro.chamadas.length, 1);
+    }
+
+    // Exclusivo com motivo que NÃO é capability/forbidden/not allowed → regra antiga + dica P4.
+    {
+      const { service } = criarServico({
+        responder: ({ method, path }) => {
+          if (method === "PUT" && path === EDITAR_PATH) {
+            return { ok: false, status: 400, data: { message: "the promotion budget cannot be decreased" } };
+          }
+          throw new Error(`chamada inesperada ${method} ${path}`);
+        },
+        detalhe: async () => ({ cupom: exclusivo() }),
+      });
+      const err = await capturar(() => service.executar(CONTA, "editar", { orcamento: 600 }, "C-MLB1"));
+      conferirErro(err, "ML_RECUSOU", "exclusivo outro motivo", { dica: "O orçamento só pode ser aumentado." });
+    }
+    ok("recusa 400/403/422 em exclusivo (not allowed/capability/forbidden) → ML_CUPOM_EXCLUSIVO_RECUSADO 422, 1 chamada, sem corpo cru; comum → ML_RECUSOU");
+  }
+
+  {
     const { service, registro } = criarServico({
       responder: ({ method, path }) => {
         if (method === "GET" && path.startsWith(ITENS_BASE)) {

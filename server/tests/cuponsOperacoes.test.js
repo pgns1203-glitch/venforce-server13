@@ -386,13 +386,17 @@ async function executar(amb, prep, opcoes = {}) {
   const fingerprint = Object.prototype.hasOwnProperty.call(opcoes, "fingerprint")
     ? opcoes.fingerprint
     : prep.fingerprint;
-  return amb.operacoes.executar({
+  const args = {
     user,
     contaResolvida: conta,
     operacaoId: prep.operacaoId,
     fingerprint,
     idempotencyKey,
-  });
+  };
+  if (Object.prototype.hasOwnProperty.call(opcoes, "confirmacaoReforcada")) {
+    args.confirmacaoReforcada = opcoes.confirmacaoReforcada;
+  }
+  return amb.operacoes.executar(args);
 }
 
 (async () => {
@@ -633,8 +637,8 @@ async function executar(amb, prep, opcoes = {}) {
       assert.strictEqual(rowPrep.alvo_id, caso.cupom.id);
       assert.strictEqual(rowPrep.estado_visto_json.id, caso.cupom.id);
       assert.deepStrictEqual(Object.keys(rowPrep.estado_visto_json).sort(), [
-        "audiencia", "codigo", "criado_pela_plataforma", "desconto_maximo", "fim", "id", "inicio",
-        "limite_usos", "nome", "orcamento", "status_exibicao", "tipo", "valor", "valor_minimo",
+        "audiencia", "codigo", "criado_pela_plataforma", "desconto_maximo", "exclusivo_minha_pagina", "fim", "id",
+        "inicio", "limite_usos", "nome", "orcamento", "status_exibicao", "tipo", "valor", "valor_minimo",
       ].sort());
       assert.ok(!("saldo" in rowPrep.estado_visto_json) && !("usos" in rowPrep.estado_visto_json), "estado_visto sem saldo/usos");
 
@@ -672,81 +676,227 @@ async function executar(amb, prep, opcoes = {}) {
     console.log("  ✓ ação fora de cupom.acoes → ACAO_NAO_PERMITIDA sem validar/gravar/enviar");
   }
 
-  // ── 6. ML: só criado pela VenForce é editável ─────────────────────────────
-  console.log("\n▸ 6. ML: cupom NÃO criado pela VenForce → ACAO_NAO_PERMITIDA; criado → permitido");
+  // ── 6. ADENDO 5 §A: qualquer cupom ML não-plataforma é editável ───────────
+  console.log("\n▸ 6. ADENDO 5 §A: ML comum (qualquer origem) e exclusivo → permitidos; plataforma bloqueia");
   {
-    const cupom = cupomMl({ id: "C-MLB10", status_exibicao: "agendado" });
-    const amb = montarAmbiente({ meli: { cupons: [cupom] } });
-    const err = await capturar(() => amb.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: cupom.id, valores: { nome: "X" },
-    }));
-    assert.strictEqual(err.code, "ACAO_NAO_PERMITIDA");
-    assert.strictEqual(amb.meli.estado.chamadas.lerCupom.length, 1);
-    assert.strictEqual(amb.meli.estado.chamadas.validar.length, 0);
+    const RISCO_EXCLUSIVO = "Cupom exclusivo (seguidores, carrinho abandonado etc.): a alteração afeta compradores reais.";
+    const AVISO_RENOVACAO = "Encerrar/excluir interrompe a renovação automática.";
+    const AVISO_GENERICO = "Se este cupom tiver renovação automática, encerrar/excluir a interrompe.";
 
-    // Registro que NÃO conta: outra conta, outra ação, outro status.
+    // Não criado pela VenForce + comum → permitido; criado_pela_venforce é só informativo.
+    const comum = cupomMl({ id: "C-MLB10", status_exibicao: "agendado" });
+    const amb = montarAmbiente({ meli: { cupons: [comum] } });
+    const prep = await amb.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: comum.id, valores: { nome: "Novo" },
+    });
+    assert.strictEqual(prep.de.criado_pela_venforce, false);
+    assert.strictEqual(prep.de.somente_leitura, false);
+    assert.strictEqual(prep.de.motivo_somente_leitura, null);
+    assert.strictEqual(prep.de.exclusivo, false);
+    assert.strictEqual(prep.de.confirmacao_reforcada, false);
+    assert.deepStrictEqual(prep.de.acoes, ["editar", "excluir"]);
+    assert.strictEqual(prep.confirmacao_reforcada, false);
+    assert.ok(!prep.riscos.includes(RISCO_EXCLUSIVO), "comum sem risco de exclusivo");
+    assert.deepStrictEqual(prep.avisos, [], "comum sem avisos de renovação");
+
+    // idsCriadosPelaVenforce continua contando só criar+concluido da mesma conta+alvo.
     for (const row of [
-      { cliente_conta_id: 49, marketplace: "meli", acao: "criar", status: "concluido", alvo_id: cupom.id },
-      { cliente_conta_id: 48, marketplace: "meli", acao: "editar", status: "concluido", alvo_id: "C-MLB10" },
-      { cliente_conta_id: 48, marketplace: "meli", acao: "criar", status: "falhou", alvo_id: "C-MLB10" },
-      { cliente_conta_id: 48, marketplace: "meli", acao: "criar", status: "incerto", alvo_id: "C-MLB10" },
-    ]) {
-      amb.db.inserir({ user_id: 7, cliente_id: 7, fingerprint: "x", ...row });
-    }
-    const err2 = await capturar(() => amb.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: cupom.id, valores: { nome: "X" },
-    }));
-    assert.strictEqual(err2.code, "ACAO_NAO_PERMITIDA", "só criar+concluido da mesma conta conta");
-    const idsAntes = await amb.operacoes.idsCriadosPelaVenforce(48);
-    assert.deepStrictEqual([...idsAntes], []);
-
-    // Agora o registro que conta: criar+concluido da mesma conta+alvo.
+      { cliente_conta_id: 49, marketplace: "meli", acao: "criar", status: "concluido", alvo_id: comum.id },
+      { cliente_conta_id: 48, marketplace: "meli", acao: "editar", status: "concluido", alvo_id: comum.id },
+      { cliente_conta_id: 48, marketplace: "meli", acao: "criar", status: "falhou", alvo_id: comum.id },
+      { cliente_conta_id: 48, marketplace: "meli", acao: "criar", status: "incerto", alvo_id: comum.id },
+    ]) amb.db.inserir({ user_id: 7, cliente_id: 7, fingerprint: "x", ...row });
+    assert.deepStrictEqual([...await amb.operacoes.idsCriadosPelaVenforce(48)], []);
     amb.db.inserir({
       user_id: 7, cliente_id: 7, cliente_conta_id: 48, marketplace: "meli", acao: "criar",
-      status: "concluido", alvo_id: "C-MLB10", fingerprint: "x",
+      status: "concluido", alvo_id: comum.id, fingerprint: "x",
     });
-    const ids = await amb.operacoes.idsCriadosPelaVenforce(48);
-    assert.deepStrictEqual([...ids], ["C-MLB10"]);
-    const prep = await amb.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: cupom.id, valores: { nome: "Novo" },
+    assert.deepStrictEqual([...await amb.operacoes.idsCriadosPelaVenforce(48)], [comum.id]);
+    const prepVf = await amb.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: comum.id, valores: { nome: "Novo" },
     });
-    assert.strictEqual(prep.de.criado_pela_venforce, true);
-    assert.strictEqual(prep.de.somente_leitura, false);
-    assert.deepStrictEqual(prep.de.acoes, ["editar", "excluir"]);
-    assert.strictEqual(prep.de.motivo_somente_leitura, null);
+    assert.strictEqual(prepVf.de.criado_pela_venforce, true);
+    assert.strictEqual(prepVf.de.somente_leitura, false);
+    assert.strictEqual(prepVf.de.confirmacao_reforcada, false);
+    assert.deepStrictEqual(prepVf.de.acoes, ["editar", "excluir"]);
+    assert.strictEqual(prepVf.confirmacao_reforcada, false);
 
-    // Criado pela VenForce mas audiência != todos → continua somente leitura.
-    const audi = cupomMl({ id: "C-MLB11", audiencia: "seguidores" });
-    const ambAudi = montarAmbiente({ meli: { cupons: [audi] } });
-    ambAudi.db.inserir({
-      user_id: 7, cliente_id: 7, cliente_conta_id: 48, marketplace: "meli", acao: "criar",
-      status: "concluido", alvo_id: "C-MLB11", fingerprint: "x",
-    });
-    const errAudi = await capturar(() => ambAudi.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: "C-MLB11", valores: { nome: "X" },
+    // Plataforma (cofinanciado) → somente leitura, sem ações.
+    const plat = cupomMl({ id: "C-MLB12", status_exibicao: "ativo", criado_pela_plataforma: true });
+    const ambPlat = montarAmbiente({ meli: { cupons: [plat] } });
+    const errPlat = await capturar(() => ambPlat.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: plat.id, valores: { nome: "X" },
     }));
-    assert.strictEqual(errAudi.code, "ACAO_NAO_PERMITIDA");
+    assert.strictEqual(errPlat.code, "ACAO_NAO_PERMITIDA");
+    assert.strictEqual(ambPlat.meli.estado.chamadas.lerCupom.length, 1);
+    assert.strictEqual(ambPlat.meli.estado.chamadas.validar.length, 0);
 
-    // ADENDO 4 (bug ao vivo C-MLB7264648): criado pela VenForce + audiência
-    // "desconhecida" (agendado, com código) → preparar excluir permitido.
+    // Exclusivo (seguidores) → permitido com confirmação reforçada + risco.
+    const audi = cupomMl({ id: "C-MLB11", status_exibicao: "agendado", audiencia: "seguidores" });
+    const ambAudi = montarAmbiente({ meli: { cupons: [audi] } });
+    const prepAudi = await ambAudi.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: audi.id, valores: { nome: "Novo" },
+    });
+    assert.strictEqual(prepAudi.de.exclusivo, true);
+    assert.strictEqual(prepAudi.de.confirmacao_reforcada, true);
+    assert.strictEqual(prepAudi.confirmacao_reforcada, true);
+    assert.strictEqual(prepAudi.de.somente_leitura, false);
+    assert.deepStrictEqual(prepAudi.de.acoes, ["editar", "excluir"]);
+    assert.ok(prepAudi.riscos.includes(RISCO_EXCLUSIVO), "risco de exclusivo no editar");
+    assert.deepStrictEqual(prepAudi.avisos, [], "editar não tem aviso de renovação");
+
+    // Desconhecida sem capability: permitido, sem confirmação reforçada (mesmo sem VenForce).
     const desc = cupomMl({ id: "C-MLB7264648", status_exibicao: "agendado", codigo: "VF10", audiencia: "desconhecida" });
     assert.strictEqual(desc.exclusivo_minha_pagina, null);
     const ambDesc = montarAmbiente({ meli: { cupons: [desc] } });
-    const errTerc = await capturar(() => ambDesc.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: "C-MLB7264648", valores: {},
-    }));
-    assert.strictEqual(errTerc.code, "ACAO_NAO_PERMITIDA", "desconhecida de terceiro segue somente leitura");
-    ambDesc.db.inserir({
-      user_id: 7, cliente_id: 7, cliente_conta_id: 48, marketplace: "meli", acao: "criar",
-      status: "concluido", alvo_id: "C-MLB7264648", fingerprint: "x",
-    });
     const prepDesc = await ambDesc.operacoes.preparar({
-      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: "C-MLB7264648", valores: {},
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: desc.id, valores: {},
     });
-    assert.strictEqual(prepDesc.de.criado_pela_venforce, true);
+    assert.strictEqual(prepDesc.de.criado_pela_venforce, false);
     assert.strictEqual(prepDesc.de.somente_leitura, false);
+    assert.strictEqual(prepDesc.de.exclusivo, false);
+    assert.strictEqual(prepDesc.de.confirmacao_reforcada, false);
     assert.deepStrictEqual(prepDesc.de.acoes, ["editar", "excluir"]);
-    console.log("  ✓ ML: só linha criar+concluido da conta+alvo libera; audiência ≠ todos e plataforma bloqueiam; ADENDO 4 desconhecida+VenForce libera excluir");
+    assert.strictEqual(prepDesc.confirmacao_reforcada, false);
+    assert.ok(!prepDesc.riscos.includes(RISCO_EXCLUSIVO));
+    assert.deepStrictEqual(prepDesc.avisos, []);
+
+    // exclusivo_minha_pagina (capability) + desconhecida → confirmação reforçada.
+    const capab = cupomMl({ id: "C-MLB13", status_exibicao: "ativo", audiencia: "desconhecida", exclusivo_minha_pagina: true });
+    const ambCap = montarAmbiente({ meli: { cupons: [capab] } });
+    const prepCap = await ambCap.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "encerrar", cupomId: capab.id, valores: {},
+    });
+    assert.strictEqual(prepCap.de.exclusivo, true);
+    assert.strictEqual(prepCap.confirmacao_reforcada, true);
+    assert.ok(prepCap.riscos.includes(RISCO_EXCLUSIVO));
+
+    // §B avisos de renovação: exclusivo com renovação true → aviso exato.
+    const renov = cupomMl({ id: "C-MLB14", status_exibicao: "agendado", audiencia: "carrinho_abandonado", renovacao_automatica: true });
+    const ambRenov = montarAmbiente({ meli: { cupons: [renov] } });
+    const prepRenov = await ambRenov.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: renov.id, valores: {},
+    });
+    assert.strictEqual(prepRenov.confirmacao_reforcada, true);
+    assert.ok(prepRenov.riscos.includes(RISCO_EXCLUSIVO));
+    assert.ok(prepRenov.avisos.includes(AVISO_RENOVACAO), `avisos: ${JSON.stringify(prepRenov.avisos)}`);
+    assert.ok(!prepRenov.avisos.includes(AVISO_GENERICO));
+
+    // Exclusivo com renovação null → aviso genérico.
+    const semRenov = cupomMl({ id: "C-MLB15", status_exibicao: "agendado", audiencia: "seguidores", renovacao_automatica: null });
+    const ambSem = montarAmbiente({ meli: { cupons: [semRenov] } });
+    const prepSem = await ambSem.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: semRenov.id, valores: {},
+    });
+    assert.strictEqual(prepSem.confirmacao_reforcada, true);
+    assert.ok(prepSem.avisos.includes(AVISO_GENERICO), `avisos: ${JSON.stringify(prepSem.avisos)}`);
+    assert.ok(!prepSem.avisos.includes(AVISO_RENOVACAO));
+
+    // Encerrar exclusivo ativo com renovação true → aviso exato + risco.
+    const ativoRenov = cupomMl({ id: "C-MLB16", status_exibicao: "ativo", audiencia: "seguidores", renovacao_automatica: true });
+    const ambAtivo = montarAmbiente({ meli: { cupons: [ativoRenov] } });
+    const prepAtivo = await ambAtivo.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "encerrar", cupomId: ativoRenov.id, valores: {},
+    });
+    assert.ok(prepAtivo.avisos.includes(AVISO_RENOVACAO));
+    assert.ok(prepAtivo.riscos.includes(RISCO_EXCLUSIVO));
+
+    // Comum (renovação null) → confirmacao_reforcada:false, sem risco/avisos de exclusivo.
+    const comumAtivo = cupomMl({ id: "C-MLB17", status_exibicao: "ativo", renovacao_automatica: null });
+    const ambComumAtivo = montarAmbiente({ meli: { cupons: [comumAtivo] } });
+    const prepComumAtivo = await ambComumAtivo.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "encerrar", cupomId: comumAtivo.id, valores: {},
+    });
+    assert.strictEqual(prepComumAtivo.confirmacao_reforcada, false);
+    assert.ok(!prepComumAtivo.riscos.includes(RISCO_EXCLUSIVO));
+    assert.ok(!prepComumAtivo.avisos.includes(AVISO_RENOVACAO) && !prepComumAtivo.avisos.includes(AVISO_GENERICO));
+    assert.deepStrictEqual(prepComumAtivo.avisos, []);
+    console.log("  ✓ ML: comum qualquer origem e exclusivo permitidos; plataforma bloqueia; risco/avisos/confirmacao_reforcada do §B");
+  }
+
+  // ── 6b. ADENDO 5 §B: executar exclusivo exige confirmacaoReforcada ────────
+  console.log("\n▸ 6b. ADENDO 5 §B: executar exclusivo sem confirmacaoReforcada → 400 sem claim/adaptador; com true → concluido");
+  {
+    const exclusivo = cupomMl({ id: "C-MLB40", status_exibicao: "agendado", audiencia: "seguidores" });
+    const amb = montarAmbiente({ meli: { cupons: [exclusivo] } });
+    amb.meli.estado.impl.executar = () => ({
+      cupomId: exclusivo.id,
+      cupom: cupomMl({ id: exclusivo.id, status_exibicao: "excluido", audiencia: "seguidores" }),
+      avisos: [],
+    });
+    const prep = await amb.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: exclusivo.id, valores: {},
+    });
+    assert.strictEqual(prep.confirmacao_reforcada, true);
+    const chamadasClaim = () => amb.db.estado.chamadas.filter((c) => /SET status = 'executando', idempotency_key/i.test(c.sql)).length;
+    const lerNoExecutar = () => amb.meli.estado.chamadas.lerCupom.length;
+
+    for (const valor of [undefined, false, "true", 1, null]) {
+      const err = await capturar(() => executar(amb, prep, {
+        idempotencyKey: "idem-excl-0001",
+        confirmacaoReforcada: valor,
+      }));
+      assert.ok(err instanceof CuponsError, `flag ${JSON.stringify(valor)}: CuponsError`);
+      assert.strictEqual(err.code, "CONFIRMACAO_REFORCADA_OBRIGATORIA");
+      assert.strictEqual(err.status, 400);
+      assert.strictEqual(err.message, "Confirme que entende o impacto em compradores reais.");
+      assert.strictEqual(chamadasClaim(), 0, `flag ${JSON.stringify(valor)}: 0 claim`);
+      assert.strictEqual(amb.meli.estado.chamadas.executar.length, 0, `flag ${JSON.stringify(valor)}: adaptador.executar 0`);
+      assert.strictEqual(lerNoExecutar(), 1, "só a leitura do preparar; executar não chama adaptador");
+      const row = amb.db.tabela.find((r) => r.id === prep.operacaoId);
+      assert.strictEqual(row.status, "preparado", "continua preparado para tentar com confirmação");
+      assert.strictEqual(row.idempotency_key, null);
+    }
+
+    const exec = await executar(amb, prep, { idempotencyKey: "idem-excl-0001", confirmacaoReforcada: true });
+    assert.strictEqual(exec.status, "concluido");
+    assert.strictEqual(exec.acao, "excluir");
+    assert.strictEqual(chamadasClaim(), 1);
+    assert.strictEqual(amb.meli.estado.chamadas.executar.length, 1);
+    const rowOk = amb.db.tabela.find((r) => r.id === prep.operacaoId);
+    assert.strictEqual(rowOk.status, "concluido");
+
+    // Capability (exclusivo_minha_pagina true + audiência desconhecida) também exige.
+    const capab = cupomMl({ id: "C-MLB41", status_exibicao: "agendado", audiencia: "desconhecida", exclusivo_minha_pagina: true });
+    const ambCap = montarAmbiente({ meli: { cupons: [capab] } });
+    const prepCap = await ambCap.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: capab.id, valores: {},
+    });
+    assert.strictEqual(prepCap.confirmacao_reforcada, true);
+    const errCap = await capturar(() => executar(ambCap, prepCap, { idempotencyKey: "idem-cap-0001" }));
+    assert.strictEqual(errCap.code, "CONFIRMACAO_REFORCADA_OBRIGATORIA");
+    assert.strictEqual(ambCap.meli.estado.chamadas.executar.length, 0);
+    const execCap = await executar(ambCap, prepCap, { idempotencyKey: "idem-cap-0001", confirmacaoReforcada: true });
+    assert.strictEqual(execCap.status, "concluido");
+
+    // Comum não exige confirmação reforçada (executa sem a flag).
+    const comum = cupomMl({ id: "C-MLB42", status_exibicao: "agendado" });
+    const ambComum = montarAmbiente({ meli: { cupons: [comum] } });
+    const prepComum = await ambComum.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: comum.id, valores: {},
+    });
+    assert.strictEqual(prepComum.confirmacao_reforcada, false);
+    const execComum = await executar(ambComum, prepComum, { idempotencyKey: "idem-comum-0001" });
+    assert.strictEqual(execComum.status, "concluido");
+
+    // Flag OFF continua 403 antes de tudo (mesmo com exclusivo e confirmação).
+    const ambOff = montarAmbiente({ meli: { cupons: [cupomMl({ id: "C-MLB43", status_exibicao: "agendado", audiencia: "seguidores" })] } });
+    const prepOff = await ambOff.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: "C-MLB43", valores: {},
+    });
+    comFlag(undefined);
+    try {
+      const errOff = await capturar(() => executar(ambOff, prepOff, { idempotencyKey: "idem-off-0001", confirmacaoReforcada: true }));
+      assert.strictEqual(errOff.code, "ESCRITA_DESABILITADA");
+      assert.strictEqual(errOff.status, 403);
+      assert.strictEqual(ambOff.db.estado.chamadas.filter((c) => /SET status = 'executando', idempotency_key/i.test(c.sql)).length, 0);
+      assert.strictEqual(ambOff.meli.estado.chamadas.executar.length, 0);
+      const errOffSemFlag = await capturar(() => executar(ambOff, prepOff, { idempotencyKey: "idem-off-0002" }));
+      assert.strictEqual(errOffSemFlag.code, "ESCRITA_DESABILITADA", "403 da flag vem antes do 400 de confirmação");
+    } finally {
+      comFlag("true");
+    }
+    console.log("  ✓ exclusivo (audiência e capability): sem true → 400 sem claim/adaptador; com true → concluido; comum livre; flag OFF 403");
   }
 
   // ── 7. Shopee: ações vêm do serviço de leitura ────────────────────────────

@@ -507,13 +507,18 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.strictEqual(porId["C-MLB1"].somente_leitura, false);
       assert.strictEqual(porId["C-MLB1"].motivo_somente_leitura, null);
       assert.strictEqual(porId["C-MLB1"].exclusivo_minha_pagina, false);
+      assert.strictEqual(porId["C-MLB1"].exclusivo, false);
+      assert.strictEqual(porId["C-MLB1"].confirmacao_reforcada, false);
       assert.strictEqual(porId["C-MLB1"].criado_pela_venforce, true, "ML criado pela VenForce marcado na lista");
       assert.deepStrictEqual(porId["C-MLB1"].acoes, ["editar", "encerrar"], "criado pela VenForce + audiência todos → ações");
-      assert.strictEqual(porId["C-MLB6"].somente_leitura, true);
-      assert.strictEqual(porId["C-MLB6"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia);
+      // ADENDO 5 §A: exclusivo (carrinho abandonado) agora é gerenciável com confirmação reforçada.
+      assert.strictEqual(porId["C-MLB6"].somente_leitura, false);
+      assert.strictEqual(porId["C-MLB6"].motivo_somente_leitura, null);
       assert.strictEqual(porId["C-MLB6"].criado_pela_venforce, true);
       assert.strictEqual(porId["C-MLB6"].exclusivo_minha_pagina, true);
-      assert.deepStrictEqual(porId["C-MLB6"].acoes, []);
+      assert.strictEqual(porId["C-MLB6"].exclusivo, true);
+      assert.strictEqual(porId["C-MLB6"].confirmacao_reforcada, true);
+      assert.deepStrictEqual(porId["C-MLB6"].acoes, ["editar", "encerrar"], "exclusivo ativo → ações do status");
       assert.strictEqual(porId["C-MLB6"].audiencia, "carrinho_abandonado");
       assert.strictEqual(porId["C-MLB6"].aplicacao, "automatica");
       assert.strictEqual(porId["C-MLB6"].renovacao_automatica, true);
@@ -524,34 +529,48 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.strictEqual(porId["C-MLB8"].motivo_somente_leitura, null);
       assert.deepStrictEqual(porId["C-MLB8"].acoes, ["editar", "encerrar"], "ADENDO 4: venforce + desconhecida → ações do status");
       assert.strictEqual(porId["C-MLB8"].exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva");
+      assert.strictEqual(porId["C-MLB8"].exclusivo, false);
+      assert.strictEqual(porId["C-MLB8"].confirmacao_reforcada, false);
       assert.strictEqual(porId["C-MLB8"].criado_pela_venforce, true);
-      // C-MLB7: conhecida não-"todos" segue bloqueada mesmo criada pela VenForce.
-      assert.strictEqual(porId["C-MLB7"].somente_leitura, true);
-      assert.strictEqual(porId["C-MLB7"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia);
-      assert.deepStrictEqual(porId["C-MLB7"].acoes, []);
+      // C-MLB7: seguidores (exclusivo) agora gerenciável, com confirmação reforçada.
+      assert.strictEqual(porId["C-MLB7"].somente_leitura, false);
+      assert.strictEqual(porId["C-MLB7"].motivo_somente_leitura, null);
+      assert.deepStrictEqual(porId["C-MLB7"].acoes, ["editar", "encerrar"]);
+      assert.strictEqual(porId["C-MLB7"].exclusivo, true);
+      assert.strictEqual(porId["C-MLB7"].confirmacao_reforcada, true);
       assert.strictEqual(porId["C-MLB8"].audiencia, "desconhecida");
       assert.strictEqual(porId["C-MLB8"].audiencia_bruta, "super_promo");
+      // C-MLB5: status desconhecido → sem ações pelo status; regra §A não depende da VenForce.
       assert.strictEqual(porId["C-MLB5"].audiencia, null);
       assert.strictEqual(porId["C-MLB5"].exclusivo_minha_pagina, null);
-      assert.strictEqual(porId["C-MLB5"].somente_leitura, true, "não criado pela VenForce → somente leitura");
-      assert.strictEqual(porId["C-MLB5"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.seller_center);
+      assert.strictEqual(porId["C-MLB5"].somente_leitura, false, "ADENDO 5: não-VenForce comum → gerenciável");
+      assert.strictEqual(porId["C-MLB5"].motivo_somente_leitura, null);
       assert.strictEqual(porId["C-MLB5"].criado_pela_venforce, false);
+      assert.strictEqual(porId["C-MLB5"].exclusivo, false);
+      assert.strictEqual(porId["C-MLB5"].confirmacao_reforcada, false);
+      assert.deepStrictEqual(porId["C-MLB5"].acoes, [], "status desconhecido não tem ações");
       assert.strictEqual(porId["C-MLB2"].criado_pela_venforce, false);
-      assert.strictEqual(porId["C-MLB2"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.seller_center);
-      assert.deepStrictEqual(porId["C-MLB2"].acoes, []);
-      console.log("  ✓ regra ML + somente_leitura/motivo_somente_leitura e campos ADENDO 2 repassados intactos");
+      assert.strictEqual(porId["C-MLB2"].motivo_somente_leitura, null);
+      assert.strictEqual(porId["C-MLB2"].somente_leitura, false);
+      assert.deepStrictEqual(porId["C-MLB2"].acoes, ["editar", "excluir"], "não-VenForce agendado → ações do status");
+      assert.strictEqual(porId["C-MLB2"].exclusivo, false);
+      assert.strictEqual(porId["C-MLB2"].confirmacao_reforcada, false);
+      console.log("  ✓ regra ML §A: lista com ações por status (comum e exclusivo), exclusivo/confirmacao_reforcada e campos ADENDO 2 intactos");
 
       falsoMeli.estado.respostas.detalhe = { cupom: CUPONS[5] };
       const rDet = await pedir(base, "/contas/48/cupons/C-MLB6");
       assert.strictEqual(rDet.status, 200);
       assert.deepStrictEqual(rDet.body.cupom, aplicarRegraEscritaMl(CUPONS[5], { criadoPelaVenforce: true }));
       assert.deepStrictEqual(rDet.body.avisos, []);
-      assert.strictEqual(rDet.body.cupom.somente_leitura, true);
+      assert.strictEqual(rDet.body.cupom.somente_leitura, false);
       assert.strictEqual(rDet.body.cupom.criado_pela_venforce, true);
-      assert.strictEqual(rDet.body.cupom.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia);
+      assert.strictEqual(rDet.body.cupom.motivo_somente_leitura, null);
+      assert.strictEqual(rDet.body.cupom.exclusivo, true);
+      assert.strictEqual(rDet.body.cupom.confirmacao_reforcada, true);
+      assert.deepStrictEqual(rDet.body.cupom.acoes, ["editar", "encerrar"]);
       delete falsoMeli.estado.respostas.detalhe;
       delete falsoMeli.estado.respostas.listar;
-      console.log("  ✓ detalhe repassa regra ML + somente_leitura/motivo_somente_leitura intactos");
+      console.log("  ✓ detalhe repassa regra ML §A: exclusivo gerenciável com exclusivo/confirmacao_reforcada");
     }
 
     // ── 4. filtro inválido → 400 antes de resolver conta/chamar serviço ──
@@ -768,16 +787,17 @@ async function pedir(base, caminho, opcoes = {}) {
     }
 
     // ── 8. wiring do router padrão: guards, sem carteira, rotas de escrita ──
-    console.log("\n▸ 8. wiring do router padrão (authMiddleware + requireAutomacoesAccess, sem carteira, 3 GET + 2 POST)");
+    console.log("\n▸ 8. wiring do router padrão (authMiddleware + requireAutomacoesAccess, sem carteira, 4 GET + 2 POST)");
     {
       const routerPadrao = require("../routes/cuponsRoutes");
       assert.strictEqual(typeof routerPadrao, "function", "module.exports é o router");
       assert.strictEqual(typeof routerPadrao.createCuponsRouter, "function", "exporta createCuponsRouter");
 
       const camadas = routerPadrao.stack.filter((l) => l.route);
-      assert.strictEqual(camadas.length, 5, "router padrão tem exatamente 5 rotas");
+      assert.strictEqual(camadas.length, 6, "router padrão tem exatamente 6 rotas (inclui desempenho §C)");
       const rotasEsperadas = [
         ["get", "/contas/:clienteContaId/status"],
+        ["get", "/contas/:clienteContaId/desempenho"],
         ["get", "/contas/:clienteContaId/cupons"],
         ["get", "/contas/:clienteContaId/cupons/:cupomId"],
         ["post", "/contas/:clienteContaId/preparar"],
@@ -797,7 +817,7 @@ async function pedir(base, caminho, opcoes = {}) {
         assert.strictEqual(handles[1], requireAutomacoesAccess, `${metodo} ${caminho}: requireAutomacoesAccess depois`);
         assert.strictEqual(typeof handles[2], "function", `${metodo} ${caminho}: handler final`);
       }
-      console.log("  ✓ 3 rotas GET + 2 POST (preparar/executar) com authMiddleware → requireAutomacoesAccess → handler");
+      console.log("  ✓ 4 rotas GET + 2 POST (preparar/executar) com authMiddleware → requireAutomacoesAccess → handler");
 
       {
         const nomeTeste = "carteira dispensada por decisão do Vitor (ADENDO D2)";
@@ -901,6 +921,15 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.strictEqual(chamadaExec.args[0].operacaoId, 1);
       assert.strictEqual(chamadaExec.args[0].fingerprint, execBody.fingerprint);
       assert.strictEqual(chamadaExec.args[0].idempotencyKey, "idem-http-0001");
+      assert.strictEqual(chamadaExec.args[0].confirmacaoReforcada, undefined, "sem flag no body → undefined");
+
+      const rExecComConf = await pedir(base, "/contas/48/executar", {
+        method: "POST",
+        body: { ...execBody, confirmacaoReforcada: true },
+      });
+      assert.strictEqual(rExecComConf.status, 200);
+      const chamadasExec = operacoesFalsa.estado.chamadas.filter((c) => c.metodo === "executar");
+      assert.strictEqual(chamadasExec[chamadasExec.length - 1].args[0].confirmacaoReforcada, true, "confirmacaoReforcada repassada ao serviço");
 
       // ESCRITA_INCERTA → 504 com operacaoId no corpo e log só op/conta/user/code.
       const errIncerto = new CuponsError("ESCRITA_INCERTA");
@@ -924,6 +953,20 @@ async function pedir(base, caminho, opcoes = {}) {
         ok: false, code: "OPERACAO_DIVERGENTE", erro: ERROS.OPERACAO_DIVERGENTE[1],
       });
 
+      // ADENDO 5 §B: executar operação de exclusivo sem confirmação reforçada → 400.
+      operacoesFalsa.estado.executarErro = new CuponsError("CONFIRMACAO_REFORCADA_OBRIGATORIA");
+      limparLog();
+      const rSemConf = await pedir(base, "/contas/48/executar", { method: "POST", body: execBody });
+      assert.strictEqual(rSemConf.status, 400);
+      assert.deepStrictEqual(rSemConf.body, {
+        ok: false,
+        code: "CONFIRMACAO_REFORCADA_OBRIGATORIA",
+        erro: "Confirme que entende o impacto em compradores reais.",
+      });
+      assert.ok(!/access_token|token|stack/i.test(JSON.stringify(rSemConf.body)), "resposta sem token/stack");
+      assert.strictEqual(linhasLog.length, 1);
+      assert.strictEqual(linhasLog[0], "[Cupons] op=executar conta=48 user=7 code=CONFIRMACAO_REFORCADA_OBRIGATORIA");
+
       // status com flag ON informa escrita_habilitada:true
       const rStatus = await pedir(base, "/contas/48/status");
       assert.strictEqual(rStatus.body.escrita_habilitada, true);
@@ -932,8 +975,8 @@ async function pedir(base, caminho, opcoes = {}) {
       console.log("  ✓ flag on: preparar/executar 200, replay contrato, 504 incerto com operacaoId, log seguro");
     }
 
-    // ── 11. listar/detalhe ML com falha do banco de operações → somente leitura + aviso ──
-    console.log("\n▸ 11. falha de idsCriadosPelaVenforce → leitura segue, ML todo somente leitura + aviso");
+    // ── 11. listar/detalhe ML com falha do banco de operações → regra §A independe dos ids ──
+    console.log("\n▸ 11. falha de idsCriadosPelaVenforce → leitura segue; ações da regra §A (só informativo) + aviso");
     {
       limparChamadas();
       operacoesFalsa.estado.idsErro = new CuponsError("SCHEMA_INDISPONIVEL");
@@ -941,12 +984,14 @@ async function pedir(base, caminho, opcoes = {}) {
       const rListar = await pedir(base, "/contas/48/cupons");
       assert.strictEqual(rListar.status, 200, "leitura não cai");
       assert.strictEqual(rListar.body.cupons.length, 2);
+      const porId = Object.fromEntries(rListar.body.cupons.map((c) => [c.id, c]));
       for (const cupom of rListar.body.cupons) {
         assert.strictEqual(cupom.criado_pela_venforce, false);
-        assert.strictEqual(cupom.somente_leitura, true);
-        assert.strictEqual(cupom.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.seller_center);
-        assert.deepStrictEqual(cupom.acoes, []);
+        assert.strictEqual(cupom.somente_leitura, false, "regra §A não depende dos ids da VenForce");
+        assert.strictEqual(cupom.motivo_somente_leitura, null);
       }
+      assert.deepStrictEqual(porId["C-MLB1"].acoes, ["editar", "encerrar"]);
+      assert.deepStrictEqual(porId["C-MLB2"].acoes, ["editar", "excluir"]);
       assert.strictEqual(rListar.body.avisos.length, 2, "aviso do serviço + aviso de falha do banco");
       assert.strictEqual(rListar.body.avisos[0], "aviso do serviço");
       assert.ok(/criados pela VenForce/i.test(rListar.body.avisos[1]));
@@ -955,17 +1000,17 @@ async function pedir(base, caminho, opcoes = {}) {
       const rDetalhe = await pedir(base, "/contas/48/cupons/C-MLB1");
       assert.strictEqual(rDetalhe.status, 200, "detalhe não cai");
       assert.strictEqual(rDetalhe.body.cupom.criado_pela_venforce, false);
-      assert.strictEqual(rDetalhe.body.cupom.somente_leitura, true);
-      assert.strictEqual(rDetalhe.body.cupom.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.seller_center);
-      assert.deepStrictEqual(rDetalhe.body.cupom.acoes, []);
+      assert.strictEqual(rDetalhe.body.cupom.somente_leitura, false);
+      assert.strictEqual(rDetalhe.body.cupom.motivo_somente_leitura, null);
+      assert.deepStrictEqual(rDetalhe.body.cupom.acoes, ["editar", "encerrar"]);
       assert.strictEqual(rDetalhe.body.avisos.length, 1);
       assert.ok(/criados pela VenForce/i.test(rDetalhe.body.avisos[0]));
       delete falsoMeli.estado.respostas.listar;
-      console.log("  ✓ falha do banco → todos somente leitura + aviso, sem derrubar listar/detalhe");
+      console.log("  ✓ falha do banco → leitura segue e ações vêm da regra §A + aviso, sem derrubar listar/detalhe");
     }
 
-    // ── 12. listar/detalhe ML marca criado_pela_venforce e acoes conforme a regra ──
-    console.log("\n▸ 12. listar/detalhe ML: criado_pela_venforce e acoes vêm do Set de idsCriadosPelaVenforce");
+    // ── 12. listar/detalhe ML marca criado_pela_venforce (informativo) e ações da regra §A ──
+    console.log("\n▸ 12. listar/detalhe ML: criado_pela_venforce é informativo; ações e confirmação vêm da regra §A");
     {
       limparChamadas();
       falsoMeli.estado.respostas.listar = { cupons: CUPONS, avisos: [], truncado: false };
@@ -975,11 +1020,16 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.strictEqual(porId["C-MLB1"].criado_pela_venforce, true);
       assert.deepStrictEqual(porId["C-MLB1"].acoes, ["editar", "encerrar"]);
       assert.strictEqual(porId["C-MLB2"].criado_pela_venforce, false);
-      assert.deepStrictEqual(porId["C-MLB2"].acoes, []);
+      assert.deepStrictEqual(porId["C-MLB2"].acoes, ["editar", "excluir"], "não-VenForce comum agendado → ações");
+      assert.strictEqual(porId["C-MLB2"].confirmacao_reforcada, false);
       assert.strictEqual(porId["C-MLB6"].criado_pela_venforce, true);
-      assert.deepStrictEqual(porId["C-MLB6"].acoes, [], "audiência != todos bloqueia mesmo criado pela VenForce");
+      assert.deepStrictEqual(porId["C-MLB6"].acoes, ["editar", "encerrar"], "exclusivo ativo → ações do status");
+      assert.strictEqual(porId["C-MLB6"].confirmacao_reforcada, true);
+      assert.strictEqual(porId["C-MLB7"].criado_pela_venforce, true);
+      assert.deepStrictEqual(porId["C-MLB7"].acoes, ["editar", "encerrar"], "exclusivo seguidores → ações do status");
+      assert.strictEqual(porId["C-MLB7"].confirmacao_reforcada, true);
       delete falsoMeli.estado.respostas.listar;
-      console.log("  ✓ lista ML: criado_pela_venforce e ações conforme criar+concluido + audiência");
+      console.log("  ✓ lista ML: criado_pela_venforce informativo e ações/confirmação_reforcada conforme a regra §A");
     }
 
     console.log("\n✓ cuponsRoutes: todos os testes passaram");

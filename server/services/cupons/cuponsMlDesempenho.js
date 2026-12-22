@@ -1,9 +1,31 @@
-// Cupons — desempenho por período (ADENDO 5 §C).
+// Cupons — desempenho por período (ADENDO 5 §C + ADENDO 6).
 //
-// Fonte: /orders/search ao vivo do Mercado Livre — o próprio pedido traz
-// `coupon: { id, amount }` (uma chamada por 50 pedidos, sem /discounts por
-// pedido). Teto de 40 páginas e 25 s totais; timeout por chamada; cache curto
-// em memória (5 min, 200 entradas, LRU simples). Falha não é cacheada.
+// Fonte: /orders/search ao vivo do Mercado Livre, lido por JANELAS DIÁRIAS
+// (dia BRT), da mais recente para a mais antiga, cada uma paginada desde
+// offset 0 com sort=date_desc. Teto global de 200 páginas e 25 s totais;
+// timeout por chamada; cache curto em memória (5 min, 200 entradas, LRU
+// simples). Falha não é cacheada. Diagnóstico (só admin) não usa nem grava
+// cache.
+//
+// Desconto do pedido — PRIORIDADE sem dupla contagem:
+//   1) se `order.coupon.amount` é número finito > 0, usa SÓ `order.coupon`
+//      (chave = String(order.coupon.id)); pagamentos são ignorados nesse pedido;
+//   2) senão, soma `payments[].coupon_amount` (número finito > 0) dos
+//      pagamentos com status diferente de rejected/cancelled/refunded,
+//      agrupando por `payments[].coupon_id` (pagamentos com coupon_id
+//      diferentes somam em cada chave separadamente);
+//   3) nunca soma `order.coupon` E `payments` no mesmo pedido.
+// Pedido com desconto > 0 sem id de cupom entra só no total e no contador
+// interno `sem_id` (exposto no diagnóstico como `com_desconto_sem_id`), não
+// vira chave em `por_cupom`.
+//
+// Cobertura: uma janela só conta como coberta se foi lida até o fim; cobertura
+// é o intervalo contíguo de dias completos a partir de `ate` para trás. Pedidos
+// de janelas incompletas NÃO entram nos números (só dias completos). Se não
+// cobrir o período todo: `parcial:true` + aviso "Valores parciais: cobre de
+// DD/MM/AAAA a DD/MM/AAAA." (ou "Valores parciais: nenhum dia completo lido.").
+// Se `parcial:true` e `por_cupom` vazio: total com três `null` (nunca 0 com
+// parcial e nada achado).
 //
 // Regra de cancelados: pedidos `cancelled`/`invalid` são excluídos
 // (`regra_cancelados: "exclui_cancelados"`). Devolução/reembolso parcial NÃO é
@@ -22,7 +44,7 @@ const DIA_MS = 24 * 60 * 60 * 1000;
 const MAX_DIAS_INCLUSIVOS = 90;
 
 const LIMITE_PAGINA = 50;
-const MAX_PAGINAS = 40;
+const MAX_PAGINAS = 200;
 const MAX_DURACAO_MS = 25000;
 const TIMEOUT_PADRAO_MS = 15000;
 const TENTATIVAS_PADRAO = 4;
@@ -37,9 +59,14 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX = 200;
 
 const STATUS_IGNORADOS = new Set(["cancelled", "invalid"]);
-const AVISO_PARCIAL = "Período com muitos pedidos: valores parciais.";
+const STATUS_PAGAMENTO_IGNORADOS = new Set(["rejected", "cancelled", "refunded"]);
 const AVISO_DEVOLUCAO = "Inclui pedidos com devolução ou reembolso parcial.";
+const AVISO_SEM_DIA_COMPLETO = "Valores parciais: nenhum dia completo lido.";
 const REGRA_CANCELADOS = "exclui_cancelados";
+
+const MAX_AMOSTRAS_DIAGNOSTICO = 10;
+const MAX_CHAVES_DIAGNOSTICO = 50;
+const CHAVE_SENSIVEL_DIAGNOSTICO = /buyer|nickname|email|address|phone|payer|receiver|document|identification|telefone|endere[cç]o|comprador/i;
 
 // ERROS.PERIODO_INVALIDO ainda não existe em cuponsModelo (arquivo de outro
 // agente): se existir, usa a mensagem/status dele; senão, 400 padronizado.
@@ -78,6 +105,28 @@ function numeroDiaHojeBrt(agoraMs) {
   return diaUtcNumero(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
 }
 
+function doisDigitos(valor) {
+  return valor < 10 ? `0${valor}` : String(valor);
+}
+
+function isoDeDiaNumero(numero) {
+  const dt = new Date(numero * DIA_MS);
+  return `${String(dt.getUTCFullYear()).padStart(4, "0")}-${doisDigitos(dt.getUTCMonth() + 1)}-${doisDigitos(dt.getUTCDate())}`;
+}
+
+function dataBrDeIso(iso) {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
+// Dias do período em ordem do MAIS RECENTE para o mais antigo (ate → de).
+function diasDoPeriodo(de, ate) {
+  const inicio = lerDiaIso(de, "de").numero;
+  const fim = lerDiaIso(ate, "ate").numero;
+  const dias = [];
+  for (let dia = fim; dia >= inicio; dia -= 1) dias.push(isoDeDiaNumero(dia));
+  return dias;
+}
+
 // Validação pura do período (America/Sao_Paulo = UTC-03:00, sem DST desde 2019).
 // Formato estrito YYYY-MM-DD, data real, de <= ate <= hoje(BRT) e no máximo
 // 90 dias inclusivos. Erro: 400 PERIODO_INVALIDO com `campo`.
@@ -94,11 +143,11 @@ function validarPeriodo(periodo, agoraMs = Date.now()) {
   return { de: de.valor, ate: ate.valor, fuso: FUSO };
 }
 
-function caminhoOrders(sellerId, de, ate, offset) {
+function caminhoOrdersDia(sellerId, dia, offset) {
   return `/orders/search?seller=${encodeURIComponent(sellerId)}`
-    + `&order.date_created.from=${de}T00:00:00.000-03:00`
-    + `&order.date_created.to=${ate}T23:59:59.999-03:00`
-    + `&sort=date_asc&limit=${LIMITE_PAGINA}&offset=${offset}`;
+    + `&order.date_created.from=${dia}T00:00:00.000-03:00`
+    + `&order.date_created.to=${dia}T23:59:59.999-03:00`
+    + `&sort=date_desc&limit=${LIMITE_PAGINA}&offset=${offset}`;
 }
 
 function ehErroTransitorioRede(err) {
@@ -127,45 +176,104 @@ function reaisDe(centavos) {
   return centavos / 100;
 }
 
-// Agrega os pedidos coletados. Ignora cancelled/invalid; considera só
-// coupon.amount número > 0 e coupon.id presente; chave = String(coupon.id).
+function idCupomNormalizado(valor) {
+  if (valor === null || valor === undefined) return null;
+  const texto = String(valor).trim();
+  return texto === "" ? null : texto;
+}
+
+function statusNormalizado(valor) {
+  return String(valor ?? "").trim().toLowerCase();
+}
+
+// Extrai o desconto de cupom de UM pedido seguindo a prioridade documentada no
+// topo (order.coupon OU payments, nunca os dois). Retorna as chaves já em
+// centavos e separa o desconto sem id.
+function extrairDescontoPedido(order) {
+  const resultado = {
+    ignorado: false,
+    porChave: new Map(),
+    semCent: 0,
+    somaCent: 0,
+  };
+  if (STATUS_IGNORADOS.has(statusNormalizado(order.status))) {
+    resultado.ignorado = true;
+    return resultado;
+  }
+
+  const coupon = order.coupon;
+  if (coupon && typeof coupon === "object" && !Array.isArray(coupon)) {
+    const amount = coupon.amount;
+    if (typeof amount === "number" && Number.isFinite(amount) && amount > 0) {
+      const cent = centavosDe(amount);
+      const chave = idCupomNormalizado(coupon.id);
+      if (chave !== null) resultado.porChave.set(chave, cent);
+      else resultado.semCent = cent;
+      resultado.somaCent = cent;
+      return resultado;
+    }
+  }
+
+  if (Array.isArray(order.payments)) {
+    for (const pagamento of order.payments) {
+      if (!pagamento || typeof pagamento !== "object" || Array.isArray(pagamento)) continue;
+      if (STATUS_PAGAMENTO_IGNORADOS.has(statusNormalizado(pagamento.status))) continue;
+      const amount = pagamento.coupon_amount;
+      if (typeof amount !== "number" || !Number.isFinite(amount) || !(amount > 0)) continue;
+      const cent = centavosDe(amount);
+      const chave = idCupomNormalizado(pagamento.coupon_id);
+      if (chave !== null) {
+        resultado.porChave.set(chave, (resultado.porChave.get(chave) || 0) + cent);
+      } else {
+        resultado.semCent += cent;
+      }
+      resultado.somaCent += cent;
+    }
+  }
+
+  return resultado;
+}
+
+// Agrega os pedidos de dias completos. Ignora pedidos cancelled/invalid;
+// desconto segue extrairDescontoPedido; chave = String(coupon.id/coupon_id).
 function agregarDesempenho(pedidos) {
   const porCupom = new Map();
   let totalDescontoCent = 0;
   let totalPedidos = 0;
   let totalVendasCent = 0;
   let temVendaGlobal = false;
+  let semId = 0;
 
   for (const order of pedidos) {
     if (!order || typeof order !== "object" || Array.isArray(order)) continue;
-    const status = String(order.status ?? "").trim().toLowerCase();
-    if (STATUS_IGNORADOS.has(status)) continue;
-    const coupon = order.coupon;
-    if (!coupon || typeof coupon !== "object" || Array.isArray(coupon)) continue;
-    const idBruto = coupon.id;
-    if (idBruto === null || idBruto === undefined || String(idBruto).trim() === "") continue;
-    const amount = coupon.amount;
-    if (typeof amount !== "number" || !Number.isFinite(amount) || !(amount > 0)) continue;
+    const extraido = extrairDescontoPedido(order);
+    if (extraido.ignorado) continue;
+    if (!(extraido.somaCent > 0)) continue;
 
-    const chave = String(idBruto);
-    let bucket = porCupom.get(chave);
-    if (!bucket) {
-      bucket = { descontoCent: 0, pedidos: 0, vendasCent: 0, temVenda: false };
-      porCupom.set(chave, bucket);
-    }
-    const descontoCent = centavosDe(amount);
-    bucket.descontoCent += descontoCent;
-    bucket.pedidos += 1;
-    totalDescontoCent += descontoCent;
+    totalDescontoCent += extraido.somaCent;
     totalPedidos += 1;
+    if (extraido.semCent > 0) semId += 1;
 
     const totalAmount = order.total_amount;
-    if (typeof totalAmount === "number" && Number.isFinite(totalAmount)) {
-      const vendaCent = centavosDe(totalAmount);
-      bucket.vendasCent += vendaCent;
-      bucket.temVenda = true;
+    const temVenda = typeof totalAmount === "number" && Number.isFinite(totalAmount);
+    const vendaCent = temVenda ? centavosDe(totalAmount) : 0;
+    if (temVenda) {
       totalVendasCent += vendaCent;
       temVendaGlobal = true;
+    }
+
+    for (const [chave, cent] of extraido.porChave) {
+      let bucket = porCupom.get(chave);
+      if (!bucket) {
+        bucket = { descontoCent: 0, pedidos: 0, vendasCent: 0, temVenda: false };
+        porCupom.set(chave, bucket);
+      }
+      bucket.descontoCent += cent;
+      bucket.pedidos += 1;
+      if (temVenda) {
+        bucket.vendasCent += vendaCent;
+        bucket.temVenda = true;
+      }
     }
   }
 
@@ -189,6 +297,120 @@ function agregarDesempenho(pedidos) {
       pedidos_periodo: totalPedidos,
       vendas_periodo: vendasPeriodo,
     },
+    semId,
+  };
+}
+
+function chavesSeguras(objeto, destino) {
+  if (!objeto || typeof objeto !== "object" || Array.isArray(objeto)) return;
+  for (const chave of Object.keys(objeto)) {
+    if (destino.size >= MAX_CHAVES_DIAGNOSTICO) return;
+    if (!CHAVE_SENSIVEL_DIAGNOSTICO.test(chave)) destino.add(chave);
+  }
+}
+
+function valorAmostraSeguro(valor) {
+  if (valor === null || valor === undefined) return null;
+  if (typeof valor === "number") return Number.isFinite(valor) ? valor : null;
+  if (typeof valor === "boolean") return valor;
+  if (typeof valor === "string") return valor.slice(0, 80);
+  return null;
+}
+
+function construirDiagnostico({ lidos, paginas, janelas }) {
+  let comOrderCoupon = 0;
+  let comPaymentCoupon = 0;
+  let comDescontoSemId = 0;
+  let ignoradosStatus = 0;
+  let primeiroMs = null;
+  let ultimoMs = null;
+  let primeiro = null;
+  let ultimo = null;
+  const chavesCoupon = new Set();
+  const chavesPayment0 = new Set();
+  const amostras = [];
+
+  for (const order of lidos) {
+    if (!order || typeof order !== "object" || Array.isArray(order)) continue;
+
+    const dateCreated = order.date_created;
+    if (typeof dateCreated === "string" && dateCreated.trim() !== "") {
+      const ms = Date.parse(dateCreated);
+      if (Number.isFinite(ms)) {
+        if (primeiroMs === null || ms < primeiroMs) {
+          primeiroMs = ms;
+          primeiro = dateCreated;
+        }
+        if (ultimoMs === null || ms > ultimoMs) {
+          ultimoMs = ms;
+          ultimo = dateCreated;
+        }
+      }
+    }
+
+    const status = statusNormalizado(order.status);
+    const ignorado = STATUS_IGNORADOS.has(status);
+    if (ignorado) ignoradosStatus += 1;
+
+    const coupon = order.coupon;
+    const couponObj = coupon && typeof coupon === "object" && !Array.isArray(coupon) ? coupon : null;
+    const temOrderCoupon = coupon !== null && coupon !== undefined;
+    if (temOrderCoupon) comOrderCoupon += 1;
+    chavesSeguras(couponObj, chavesCoupon);
+
+    const payments = Array.isArray(order.payments) ? order.payments : [];
+    const p0 = payments.length > 0 && payments[0] && typeof payments[0] === "object" && !Array.isArray(payments[0])
+      ? payments[0]
+      : null;
+    chavesSeguras(p0, chavesPayment0);
+
+    let temPaymentCoupon = false;
+    let pagamentoComCupom = null;
+    for (const pagamento of payments) {
+      if (!pagamento || typeof pagamento !== "object" || Array.isArray(pagamento)) continue;
+      const temId = idCupomNormalizado(pagamento.coupon_id) !== null;
+      const amount = pagamento.coupon_amount;
+      const temValor = typeof amount === "number" && Number.isFinite(amount) && amount > 0;
+      if (temId || temValor) {
+        temPaymentCoupon = true;
+        if (!pagamentoComCupom) pagamentoComCupom = pagamento;
+      }
+    }
+    if (temPaymentCoupon) comPaymentCoupon += 1;
+
+    if (!ignorado) {
+      const extraido = extrairDescontoPedido(order);
+      if (extraido.semCent > 0) comDescontoSemId += 1;
+    }
+
+    if (amostras.length < MAX_AMOSTRAS_DIAGNOSTICO && (temOrderCoupon || temPaymentCoupon)) {
+      const pagamento = pagamentoComCupom || p0;
+      amostras.push({
+        coupon_id: couponObj ? valorAmostraSeguro(couponObj.id) : null,
+        coupon_amount: couponObj ? valorAmostraSeguro(couponObj.amount) : null,
+        payment_coupon_id: pagamento ? valorAmostraSeguro(pagamento.coupon_id) : null,
+        payment_coupon_amount: pagamento ? valorAmostraSeguro(pagamento.coupon_amount) : null,
+      });
+    }
+  }
+
+  return {
+    pedidos_lidos: lidos.length,
+    paginas,
+    janelas: {
+      lidas: janelas.lidas,
+      completas: janelas.completas,
+      incompletas: janelas.incompletas,
+    },
+    primeiro_date_created: primeiro,
+    ultimo_date_created: ultimo,
+    com_order_coupon: comOrderCoupon,
+    com_payment_coupon: comPaymentCoupon,
+    com_desconto_sem_id: comDescontoSemId,
+    ignorados_status: ignoradosStatus,
+    chaves_coupon: [...chavesCoupon].sort(),
+    chaves_payment0: [...chavesPayment0].sort(),
+    amostras,
   };
 }
 
@@ -397,54 +619,95 @@ function createCuponsMlDesempenho({
   }
 
   async function coletarPedidos({ clienteId, mlUserId, de, ate, inicio }) {
+    const dias = diasDoPeriodo(de, ate);
     const vistos = new Set();
-    const pedidos = [];
+    const pedidosCompletos = [];
+    const pedidosLidos = [];
+    const janelas = { lidas: 0, completas: 0, incompletas: 0 };
+    const diasCompletos = [];
     let parcial = false;
-    let offset = 0;
-    let paginasLidas = 0;
+    let parar = false;
+    let paginas = 0;
 
-    for (let pagina = 0; pagina < maxPaginasSeguro; pagina += 1) {
-      const caminho = caminhoOrders(mlUserId, de, ate, offset);
-      let resp;
-      try {
-        resp = await lerPaginaComRetry(clienteId, mlUserId, caminho, inicio);
-      } catch (err) {
-        if (err instanceof PrazoTotalEsgotadoError) {
-          if (paginasLidas > 0) {
-            parcial = true;
-            break;
+    for (const dia of dias) {
+      if (parar) break;
+      let offset = 0;
+      let leuAlguma = false;
+      let completa = false;
+      const pedidosDaJanela = [];
+
+      for (;;) {
+        if (paginas >= maxPaginasSeguro) {
+          parcial = true;
+          parar = true;
+          break;
+        }
+        const caminho = caminhoOrdersDia(mlUserId, dia, offset);
+        let resp;
+        try {
+          resp = await lerPaginaComRetry(clienteId, mlUserId, caminho, inicio);
+        } catch (err) {
+          if (err instanceof PrazoTotalEsgotadoError) {
+            if (paginas > 0) {
+              parcial = true;
+              parar = true;
+              break;
+            }
+            throw erroCupons("MARKETPLACE_INDISPONIVEL");
           }
-          throw erroCupons("MARKETPLACE_INDISPONIVEL");
+          throw err;
         }
-        throw err;
-      }
-      paginasLidas += 1;
-      const data = resp.data && typeof resp.data === "object" && !Array.isArray(resp.data) ? resp.data : {};
-      const results = Array.isArray(data.results) ? data.results : [];
-      for (const order of results) {
-        if (!order || typeof order !== "object" || Array.isArray(order)) continue;
-        if (order.id !== undefined && order.id !== null) {
-          const chaveOrdem = String(order.id);
-          if (vistos.has(chaveOrdem)) continue;
-          vistos.add(chaveOrdem);
+        paginas += 1;
+        leuAlguma = true;
+        const data = resp.data && typeof resp.data === "object" && !Array.isArray(resp.data) ? resp.data : {};
+        const results = Array.isArray(data.results) ? data.results : [];
+        for (const order of results) {
+          if (!order || typeof order !== "object" || Array.isArray(order)) continue;
+          if (order.id !== undefined && order.id !== null) {
+            const chaveOrdem = String(order.id);
+            if (vistos.has(chaveOrdem)) continue;
+            vistos.add(chaveOrdem);
+          }
+          pedidosLidos.push(order);
+          pedidosDaJanela.push(order);
         }
-        pedidos.push(order);
+        if (!results.length) {
+          completa = true;
+          break;
+        }
+        const paging = data.paging && typeof data.paging === "object" && !Array.isArray(data.paging) ? data.paging : null;
+        const totalBruto = paging ? paging.total : undefined;
+        const total = totalBruto !== null && totalBruto !== undefined && totalBruto !== "" && Number.isFinite(Number(totalBruto))
+          ? Number(totalBruto)
+          : null;
+        offset += LIMITE_PAGINA;
+        const acabou = total !== null ? offset >= total : results.length < LIMITE_PAGINA;
+        if (acabou) {
+          completa = true;
+          break;
+        }
       }
-      if (!results.length) break;
-      const paging = data.paging && typeof data.paging === "object" && !Array.isArray(data.paging) ? data.paging : null;
-      const totalBruto = paging ? paging.total : undefined;
-      const total = totalBruto !== null && totalBruto !== undefined && totalBruto !== "" && Number.isFinite(Number(totalBruto))
-        ? Number(totalBruto)
-        : null;
-      offset += LIMITE_PAGINA;
-      const acabou = total !== null ? offset >= total : results.length < LIMITE_PAGINA;
-      if (acabou) break;
-      if (pagina === maxPaginasSeguro - 1) {
+
+      if (leuAlguma) janelas.lidas += 1;
+      if (completa) {
+        janelas.completas += 1;
+        diasCompletos.push(dia);
+        for (const order of pedidosDaJanela) pedidosCompletos.push(order);
+      } else {
+        if (leuAlguma) janelas.incompletas += 1;
         parcial = true;
-        break;
+        parar = true;
       }
     }
-    return { pedidos, parcial };
+
+    return { pedidos: pedidosCompletos, lidos: pedidosLidos, parcial, paginas, janelas, diasCompletos };
+  }
+
+  function avisoParcial(diasCompletos) {
+    if (!diasCompletos.length) return AVISO_SEM_DIA_COMPLETO;
+    const maisAntigo = diasCompletos[diasCompletos.length - 1];
+    const maisRecente = diasCompletos[0];
+    return `Valores parciais: cobre de ${dataBrDeIso(maisAntigo)} a ${dataBrDeIso(maisRecente)}.`;
   }
 
   async function desempenho(conta, pedidoPeriodo = {}) {
@@ -453,35 +716,53 @@ function createCuponsMlDesempenho({
     if (!conta || typeof conta !== "object" || conta.marketplace !== "meli") {
       throw erroCupons("MARKETPLACE_INCORRETO");
     }
+    const querDiagnostico = Boolean(pedidoPeriodo && typeof pedidoPeriodo === "object" && pedidoPeriodo.diagnostico === true);
     const idCliente = conta.clienteId !== undefined && conta.clienteId !== null ? String(conta.clienteId) : "";
     const idConta = conta.id !== undefined && conta.id !== null ? String(conta.id) : "";
     const chaveCache = `${idCliente}|${idConta}|${periodo.de}|${periodo.ate}`;
-    const emCache = cacheLer(chaveCache, agoraInicial);
-    if (emCache) return emCache;
+    if (!querDiagnostico) {
+      const emCache = cacheLer(chaveCache, agoraInicial);
+      if (emCache) return emCache;
+    }
 
     const { mlUserId } = await resolverMl(conta);
-    const { pedidos, parcial } = await coletarPedidos({
+    const coleta = await coletarPedidos({
       clienteId: conta.clienteId,
       mlUserId,
       de: periodo.de,
       ate: periodo.ate,
       inicio: agoraInicial,
     });
-    const agregado = agregarDesempenho(pedidos);
+    const agregado = agregarDesempenho(coleta.pedidos);
+    const parcial = coleta.parcial;
+    const por_cupom = agregado.por_cupom;
+    const temCupom = Object.keys(por_cupom).length > 0;
+    // Nunca 0 com parcial e nada achado: total com nulls.
+    const total = parcial && !temCupom
+      ? { desconto_periodo: null, pedidos_periodo: null, vendas_periodo: null }
+      : agregado.total;
     const avisos = [AVISO_DEVOLUCAO];
-    if (parcial) avisos.push(AVISO_PARCIAL);
+    if (parcial) avisos.push(avisoParcial(coleta.diasCompletos));
     const resposta = {
       ok: true,
       marketplace: "meli",
       disponivel: true,
       periodo,
-      por_cupom: agregado.por_cupom,
-      total: agregado.total,
+      por_cupom,
+      total,
       parcial,
       avisos,
       regra_cancelados: REGRA_CANCELADOS,
     };
-    cacheGravar(chaveCache, resposta, agoraInicial);
+    if (querDiagnostico) {
+      resposta.diagnostico = construirDiagnostico({
+        lidos: coleta.lidos,
+        paginas: coleta.paginas,
+        janelas: coleta.janelas,
+      });
+    } else {
+      cacheGravar(chaveCache, resposta, agoraInicial);
+    }
     return resposta;
   }
 
@@ -497,7 +778,7 @@ module.exports = {
   FUSO,
   MAX_DIAS_INCLUSIVOS,
   MAX_PAGINAS,
-  AVISO_PARCIAL,
   AVISO_DEVOLUCAO,
+  AVISO_SEM_DIA_COMPLETO,
   REGRA_CANCELADOS,
 };

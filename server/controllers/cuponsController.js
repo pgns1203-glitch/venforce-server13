@@ -395,7 +395,13 @@ function createCuponsController({
         };
       }
       if (contaResolvida.marketplace !== "meli") throw new CuponsError("CONTA_NAO_SUPORTADA");
-      return servicoDesempenhoMl().desempenho(contaResolvida, { de: periodo.de, ate: periodo.ate });
+      // Diagnóstico ao vivo só para admin (?diagnostico=1). Não-admin (ou sem
+      // o parâmetro) recebe a resposta normal e pode usar o cache.
+      const pedidoDesempenho = { de: periodo.de, ate: periodo.ate };
+      if (query.diagnostico === "1" && req.user && req.user.role === "admin") {
+        pedidoDesempenho.diagnostico = true;
+      }
+      return servicoDesempenhoMl().desempenho(contaResolvida, pedidoDesempenho);
     });
   }
 

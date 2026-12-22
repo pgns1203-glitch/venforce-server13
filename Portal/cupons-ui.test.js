@@ -102,6 +102,10 @@ const CUPOM_ENCERRADO = cupomMeli({
   codigo: "ANTIGO5",
   status_origem: "finished",
   status_exibicao: "encerrado",
+  // ADENDO 4: audiência desconhecida → exclusivo null (sem selo "Exclusivo").
+  audiencia: "desconhecida",
+  audiencia_origem: null,
+  exclusivo_minha_pagina: null,
   acoes: [],
   inicio: "2026-11-01T03:00:00.000Z",
   fim: "2026-11-30T02:59:00.000Z",
@@ -476,6 +480,9 @@ async function run() {
         assert.strictEqual(mapa[rotulo], "—", `${rotulo} com null deveria ser —, veio ${JSON.stringify(mapa[rotulo])}`);
       }
       assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1002\"] .cpn-selo-exclusivo').textContent"), "Exclusivo Minha página");
+      // ADENDO 4: exclusivo null (audiência desconhecida) não mostra o selo "Exclusivo".
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1003\"]') !== null && document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1003\"] .cpn-selo-exclusivo') === null"), true, "exclusivo null não pode ter selo Exclusivo");
+      assert.doesNotMatch(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1003\"]').textContent"), /Exclusivo/);
       const textoA = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1001\"]').textContent");
       assert.match(textoA, /R\$\s?15,00/);
       assert.match(textoA, /R\$\s?60,00/);

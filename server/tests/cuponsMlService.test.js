@@ -114,7 +114,7 @@ function esperadoBase(id, extra) {
     audiencia: "desconhecida",
     audiencia_origem: null,
     audiencia_bruta: null,
-    exclusivo_minha_pagina: true,
+    exclusivo_minha_pagina: null, // ADENDO 4: desconhecida → null
     aplicacao: null,
     renovacao_automatica: null,
     todos_anuncios: null,
@@ -571,7 +571,7 @@ function esperadoBase(id, extra) {
     const c31 = porId["C-MLB31"];
     assert.strictEqual(c31.audiencia, "desconhecida", "audiência ausente sem pista no nome → desconhecida");
     assert.strictEqual(c31.audiencia_origem, null, "origem null");
-    assert.strictEqual(c31.exclusivo_minha_pagina, true, "desconhecida é exclusiva");
+    assert.strictEqual(c31.exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva (null)");
     assert.strictEqual(c31.somente_leitura, true, "audiência desconhecida → somente leitura");
     assert.strictEqual(c31.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia, "motivo audiência");
     assert.deepStrictEqual(c31.acoes, [], "audiência desconhecida → sem ações");
@@ -590,7 +590,7 @@ function esperadoBase(id, extra) {
     assert.strictEqual(c33.audiencia, "desconhecida", "audiência não mapeada");
     assert.strictEqual(c33.audiencia_origem, "campo", "origem campo");
     assert.strictEqual(c33.audiencia_bruta, "programa_novo", "bruto sanitizado");
-    assert.strictEqual(c33.exclusivo_minha_pagina, true, "desconhecida é exclusiva");
+    assert.strictEqual(c33.exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva (null)");
     assert.strictEqual(c33.somente_leitura, true, "desconhecida somente leitura");
     assert.deepStrictEqual(c33.acoes, [], "desconhecida sem ações");
     ok("listar: cupom exclusivo (carrinho abandonado), audiência ausente/desconhecida, audience all e tipo plural");
@@ -633,7 +633,7 @@ function esperadoBase(id, extra) {
     assert.strictEqual(cupom.publico, "todos", "detalhe completo sem código");
     assert.strictEqual(cupom.audiencia, "desconhecida", "audiência ausente no detalhe sem pista → desconhecida");
     assert.strictEqual(cupom.audiencia_origem, null, "origem null");
-    assert.strictEqual(cupom.exclusivo_minha_pagina, true, "desconhecida é exclusiva");
+    assert.strictEqual(cupom.exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva (null)");
     assert.strictEqual(cupom.somente_leitura, true, "comum sem audiência é somente leitura");
     assert.strictEqual(cupom.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia, "motivo audiência");
     assert.deepStrictEqual(cupom.acoes, [], "comum sem audiência não tem ações");
@@ -806,7 +806,7 @@ function esperadoBase(id, extra) {
     assert.strictEqual(cupom.detalhe_completo, true, "detalhe lido");
     assert.strictEqual(cupom.audiencia, "desconhecida", "nome genérico → desconhecida");
     assert.strictEqual(cupom.audiencia_origem, null, "origem null");
-    assert.strictEqual(cupom.exclusivo_minha_pagina, true, "desconhecida é exclusiva");
+    assert.strictEqual(cupom.exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva (null)");
     assert.strictEqual(cupom.somente_leitura, true, "somente leitura");
     assert.strictEqual(cupom.motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia, "motivo audiência");
     assert.deepStrictEqual(cupom.acoes, [], "sem ações");

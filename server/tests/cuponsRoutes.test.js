@@ -480,7 +480,8 @@ async function pedir(base, caminho, opcoes = {}) {
         { nome: "audiencia=live sem cupons", query: "?audiencia=live", ids: [], resumo: RESUMO_VAZIO },
         { nome: "audiencia=todos_os_tipos → todos", query: "?audiencia=todos_os_tipos", ids: TODOS_OS_IDS, resumo: RESUMO_TOTAL },
         { nome: "audiencia vazia → todos", query: "?audiencia=", ids: TODOS_OS_IDS, resumo: RESUMO_TOTAL },
-        { nome: "exclusivo=sim", query: "?exclusivo=sim", ids: ["C-MLB6", "C-MLB7", "C-MLB8"], resumo: resumoDe({ total: 3, ativos: 3 }) },
+        // ADENDO 4: C-MLB8 (desconhecida) tem exclusivo null → fora de sim e de nao.
+        { nome: "exclusivo=sim", query: "?exclusivo=sim", ids: ["C-MLB6", "C-MLB7"], resumo: resumoDe({ total: 2, ativos: 2 }) },
         { nome: "exclusivo=nao (null não conta como não exclusivo)", query: "?exclusivo=nao", ids: ["C-MLB1", "C-MLB2", "C-MLB3", "C-MLB4"], resumo: resumoDe({ total: 4, agendados: 1, ativos: 1, encerrados: 1, excluidos: 1 }) },
         { nome: "exclusivo vazio → todos", query: "?exclusivo=", ids: TODOS_OS_IDS, resumo: RESUMO_TOTAL },
         { nome: "exclusivo=sim + audiencia=carrinho_abandonado", query: "?exclusivo=sim&audiencia=carrinho_abandonado", ids: ["C-MLB6"], resumo: resumoDe({ total: 1, ativos: 1 }) },
@@ -518,9 +519,16 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.strictEqual(porId["C-MLB6"].renovacao_automatica, true);
       assert.strictEqual(porId["C-MLB6"].todos_anuncios, true);
       assert.strictEqual(porId["C-MLB6"].orcamento, 3000);
-      assert.strictEqual(porId["C-MLB8"].somente_leitura, true);
-      assert.strictEqual(porId["C-MLB8"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia);
+      // ADENDO 4 (bug ao vivo): criado pela VenForce + audiência desconhecida → ações liberadas, sem selo exclusivo.
+      assert.strictEqual(porId["C-MLB8"].somente_leitura, false, "ADENDO 4: venforce + desconhecida → gerenciável");
+      assert.strictEqual(porId["C-MLB8"].motivo_somente_leitura, null);
+      assert.deepStrictEqual(porId["C-MLB8"].acoes, ["editar", "encerrar"], "ADENDO 4: venforce + desconhecida → ações do status");
+      assert.strictEqual(porId["C-MLB8"].exclusivo_minha_pagina, null, "ADENDO 4: desconhecida não é exclusiva");
       assert.strictEqual(porId["C-MLB8"].criado_pela_venforce, true);
+      // C-MLB7: conhecida não-"todos" segue bloqueada mesmo criada pela VenForce.
+      assert.strictEqual(porId["C-MLB7"].somente_leitura, true);
+      assert.strictEqual(porId["C-MLB7"].motivo_somente_leitura, MOTIVO_SOMENTE_LEITURA.audiencia);
+      assert.deepStrictEqual(porId["C-MLB7"].acoes, []);
       assert.strictEqual(porId["C-MLB8"].audiencia, "desconhecida");
       assert.strictEqual(porId["C-MLB8"].audiencia_bruta, "super_promo");
       assert.strictEqual(porId["C-MLB5"].audiencia, null);

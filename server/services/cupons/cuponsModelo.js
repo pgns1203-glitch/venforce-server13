@@ -166,6 +166,11 @@ function resolverAudiencia({ bruto, nome } = {}) {
   return { audiencia: "desconhecida", audiencia_bruta: null, audiencia_origem: null };
 }
 
+// ADENDO 4 (22/12): audiências CONHECIDAS e diferentes de "todos". Só estas
+// marcam exclusivo e bloqueiam a escrita no ML. "desconhecida"/null = sem
+// informação: exclusivo null e, no ML, quem decide é criado_pela_venforce.
+const AUDIENCIAS_EXCLUSIVAS = AUDIENCIAS.filter((a) => a !== "todos" && a !== "desconhecida");
+
 function boolOuNull(v) {
   return v === true || v === false ? v : null;
 }
@@ -190,8 +195,8 @@ function escritaHabilitada(env = process.env) {
 
 // ADENDO 3 (decisão c): no ML, ações só para cupom criado pela VenForce
 // (registrado em cupons_operacoes como criar concluído, mesma conta+id) e cuja
-// audiência lida não seja diferente de "todos" (null = sem informação aceita;
-// pista pelo nome "seguidores" etc. bloqueia). Plataforma bloqueia sempre.
+// audiência lida não seja CONHECIDA e diferente de "todos" (null/"desconhecida"
+// = sem informação, aceita — ADENDO 4; pista pelo nome "seguidores" etc. bloqueia). Plataforma bloqueia sempre.
 // Outros marketplaces: devolve o cupom como veio. Nunca muta a entrada.
 function aplicarRegraEscritaMl(cupom, { criadoPelaVenforce = false } = {}) {
   if (!cupom || cupom.marketplace !== "meli") return cupom;
@@ -202,7 +207,8 @@ function aplicarRegraEscritaMl(cupom, { criadoPelaVenforce = false } = {}) {
   if (criadoPelaVenforce !== true) {
     return { ...out, somente_leitura: true, motivo_somente_leitura: MOTIVO_SOMENTE_LEITURA.seller_center, acoes: [] };
   }
-  if (cupom.audiencia !== null && cupom.audiencia !== undefined && cupom.audiencia !== "todos") {
+  // ADENDO 4: só audiência conhecida não-"todos" (ou exclusivo explícito) bloqueia.
+  if (AUDIENCIAS_EXCLUSIVAS.includes(cupom.audiencia) || cupom.exclusivo_minha_pagina === true) {
     return { ...out, somente_leitura: true, motivo_somente_leitura: MOTIVO_SOMENTE_LEITURA.audiencia, acoes: [] };
   }
   return { ...out, somente_leitura: false, motivo_somente_leitura: null, acoes: [...(ACOES_POR_STATUS[cupom.status_exibicao] || [])] };
@@ -225,7 +231,8 @@ function montarCupom(c = {}) {
   const audienciaBruta = textoOuNull(c.audiencia_bruta);
   const exclusivo = typeof c.exclusivo_minha_pagina === "boolean"
     ? c.exclusivo_minha_pagina
-    : audiencia === null ? null : audiencia !== "todos";
+    : audiencia === "todos" ? false
+      : AUDIENCIAS_EXCLUSIVAS.includes(audiencia) ? true : null;
   const motivo = somenteLeituraPor({ audiencia, criadoPelaPlataforma });
   return {
     marketplace,
@@ -282,6 +289,7 @@ module.exports = {
   ACOES,
   ACOES_POR_STATUS,
   AUDIENCIAS,
+  AUDIENCIAS_EXCLUSIVAS,
   MAPA_AUDIENCIA,
   MOTIVO_SOMENTE_LEITURA,
   normalizarAudiencia,

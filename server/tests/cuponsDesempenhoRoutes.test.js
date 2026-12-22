@@ -173,7 +173,8 @@ async function pedir(base, caminho, opcoes = {}) {
     contaFalsa.estado.erro = null;
     contaFalsa.estado.errosPorId = {};
   };
-  const autenticar = (req, _res, next) => { req.user = { id: 7, role: "membro" }; next(); };
+  let papelReq = "membro";
+  const autenticar = (req, _res, next) => { req.user = { id: 7, role: papelReq }; next(); };
   const controller = createCuponsController({
     conta: contaFalsa.conta,
     servicos: { meli: falsoMeli.servico, shopee: falsoShopee.servico },
@@ -279,6 +280,76 @@ async function pedir(base, caminho, opcoes = {}) {
       assert.ok(!texto.includes(mensagemCrua) && !texto.includes(tokenFalso), "sem mensagem crua/token");
       assert.ok(!/stack/i.test(texto), "sem stack");
       console.log("  ✓ falha ML → erro padronizado (424/500) e log sem mensagem crua/token/stack");
+    }
+
+    // ── 2b. diagnóstico ?diagnostico=1 SÓ para admin ──
+    console.log("\n▸ 2b. ?diagnostico=1 só para admin (req.user.role === 'admin'); não-admin/sem parâmetro recebem resposta normal sem o campo");
+    {
+      limparChamadas();
+      limparRespostas();
+      const diagFalso = {
+        pedidos_lidos: 3,
+        paginas: 1,
+        janelas: { lidas: 1, completas: 1, incompletas: 0 },
+        primeiro_date_created: "2026-12-01T10:00:00.000-03:00",
+        ultimo_date_created: "2026-12-07T11:00:00.000-03:00",
+        com_order_coupon: 1,
+        com_payment_coupon: 1,
+        com_desconto_sem_id: 0,
+        ignorados_status: 0,
+        chaves_coupon: ["amount", "id"],
+        chaves_payment0: ["coupon_amount", "coupon_id"],
+        amostras: [{ coupon_id: "6300311", coupon_amount: 10, payment_coupon_id: null, payment_coupon_amount: null }],
+      };
+      falsoMeli.estado.respostas.desempenho = (_conta, pedido) => {
+        const corpo = respostaMl();
+        if (pedido && pedido.diagnostico === true) corpo.diagnostico = diagFalso;
+        return corpo;
+      };
+
+      papelReq = "membro";
+      const rMembroDiag = await pedir(base, `/contas/48/desempenho${QUERY_VALIDA}&diagnostico=1`);
+      assert.strictEqual(rMembroDiag.status, 200, "membro + ?diagnostico=1: 200");
+      assert.ok(!("diagnostico" in rMembroDiag.body), "não-admin com ?diagnostico=1 NÃO vê diagnostico");
+      assert.deepStrictEqual(rMembroDiag.body, respostaMl(), "não-admin recebe resposta normal");
+      assert.deepStrictEqual(falsoMeli.estado.chamadas[0].args[1], { de: DE_VALIDO, ate: ATE_VALIDO }, "não-admin: serviço NÃO recebe diagnostico");
+
+      papelReq = "user";
+      falsoMeli.estado.chamadas.length = 0;
+      const rUserDiag = await pedir(base, `/contas/48/desempenho${QUERY_VALIDA}&diagnostico=1`);
+      assert.strictEqual(rUserDiag.status, 200, "user + ?diagnostico=1: 200");
+      assert.ok(!("diagnostico" in rUserDiag.body), "user com ?diagnostico=1 NÃO vê diagnostico");
+      assert.deepStrictEqual(falsoMeli.estado.chamadas[0].args[1], { de: DE_VALIDO, ate: ATE_VALIDO }, "user: serviço sem diagnostico");
+
+      papelReq = "admin";
+      falsoMeli.estado.chamadas.length = 0;
+      const rAdminSem = await pedir(base, `/contas/48/desempenho${QUERY_VALIDA}`);
+      assert.strictEqual(rAdminSem.status, 200, "admin sem query: 200");
+      assert.ok(!("diagnostico" in rAdminSem.body), "admin sem ?diagnostico=1 NÃO vê diagnostico");
+      assert.deepStrictEqual(rAdminSem.body, respostaMl(), "admin sem query: resposta normal");
+      assert.deepStrictEqual(falsoMeli.estado.chamadas[0].args[1], { de: DE_VALIDO, ate: ATE_VALIDO }, "admin sem query: serviço sem flag");
+
+      falsoMeli.estado.chamadas.length = 0;
+      const rAdminCom = await pedir(base, `/contas/48/desempenho${QUERY_VALIDA}&diagnostico=1`);
+      assert.strictEqual(rAdminCom.status, 200, "admin + ?diagnostico=1: 200");
+      assert.deepStrictEqual(rAdminCom.body.diagnostico, diagFalso, "admin com ?diagnostico=1 recebe diagnostico");
+      assert.deepStrictEqual(falsoMeli.estado.chamadas[0].args[1], {
+        de: DE_VALIDO, ate: ATE_VALIDO, diagnostico: true,
+      }, "admin: serviço recebe {diagnostico:true}");
+      assert.deepStrictEqual(Object.keys(rAdminCom.body), [
+        "ok", "marketplace", "disponivel", "periodo", "por_cupom", "total",
+        "parcial", "avisos", "regra_cancelados", "diagnostico",
+      ], "diagnostico entra como campo extra no fim");
+
+      falsoMeli.estado.chamadas.length = 0;
+      const rAdminOutro = await pedir(base, `/contas/48/desempenho${QUERY_VALIDA}&diagnostico=true`);
+      assert.strictEqual(rAdminOutro.status, 200);
+      assert.ok(!("diagnostico" in rAdminOutro.body), "só ?diagnostico=1 liga (não true/outro valor)");
+      assert.deepStrictEqual(falsoMeli.estado.chamadas[0].args[1], { de: DE_VALIDO, ate: ATE_VALIDO });
+
+      papelReq = "membro";
+      limparRespostas();
+      console.log("  ✓ admin + ?diagnostico=1 → serviço recebe flag e corpo ganha diagnostico; não-admin/sem parâmetro → normal, sem o campo");
     }
 
     function limparLog() {

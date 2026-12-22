@@ -166,6 +166,9 @@ const CUPOM_49 = cupomMeli({
 const CUPOM_5000 = cupomMeli({
   id: "C-MLB5000", nome: "Cupom corrida", codigo: "CORRIDA", desconto_concedido: 10, usos: 1, acoes: [],
 });
+const CUPOM_PERIODO_NULO = cupomMeli({
+  id: "C-MLB5500", nome: "Cupom parcial nulo", codigo: "PARCIAL55", desconto_concedido: 30, usos: 3, acoes: [],
+});
 const CUPOM_SHOPEE = cupomMeli({
   marketplace: "shopee", id: "SHP-001", nome: "Voucher Shopee", codigo: "SHOPEE10",
   desconto_concedido: 20, usos: 5, status_origem: "started", status_exibicao: "ativo",
@@ -186,6 +189,7 @@ const NOMES = {
   41: "Meli Flag Off", 42: "Meli Flag On", 43: "Shopee Bloqueada", 44: "TikTok",
   45: "Meli Lenta", 46: "Meli Rápida", 47: "Meli Incerta", 48: "Meli Desempenho",
   49: "Meli Erro Desempenho", 50: "Meli Corrida", 51: "Shopee Liberada", 53: "Meli Exclusivo", 54: "Meli Associação Ambígua",
+  55: "Meli Parcial Nula",
 };
 
 const ESCRITA = {
@@ -218,6 +222,7 @@ const CONTAS = {
   51: { marketplace: "shopee", flagOn: false, cupons: [CUPOM_SHOPEE], avisos: [], truncado: false },
   53: { marketplace: "meli", flagOn: true, cupons: [CUPOM_EXCLUSIVO], avisos: [], truncado: false },
   54: { marketplace: "meli", flagOn: false, cupons: [CUPOM_6300311, CUPOM_6300311_AMB], avisos: [], truncado: false },
+  55: { marketplace: "meli", flagOn: false, cupons: [CUPOM_PERIODO_NULO], avisos: [], truncado: false },
 };
 
 const CENARIO = { atrasoLista: {}, executar409: false, desempenho: {}, recusaExclusivo: false };
@@ -605,6 +610,12 @@ async function run() {
       { "6300311": { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 } },
       { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 },
       false, []
+    ),
+  });
+  CENARIO.desempenho[55] = ({ de, ate }) => ({
+    body: desempenhoMeli(de, ate, {},
+      { desconto_periodo: null, pedidos_periodo: null, vendas_periodo: null },
+      true, ["Valores parciais: nenhum dia completo lido."]
     ),
   });
 
@@ -1197,6 +1208,21 @@ async function run() {
       assert.deepStrictEqual(celulas, ["—", "—"], "cupons que compartilham a chave ambígua não podem receber valor");
       assert.doesNotMatch(await cdp.evaluate("document.querySelector('#corpoCupons').textContent"), /R\$\s?0,00/, "zero real não pode ser exibido com associação ambígua");
       assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length"), 2, "lista deve continuar intacta");
+    });
+
+    await check("ADENDO 6: parcial com total null → cartão Desconto concedido no período e coluna No período mostram — (nunca R$ 0,00)", async () => {
+      await cdp.evaluate("window.__setCtx(55, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 1", "conta 55 não carregou");
+      await waitFor(cdp, "/Valores parciais: nenhum dia completo lido/.test(document.getElementById('avisoDesempenho').textContent)", "aviso de parcial sem dia completo não apareceu");
+      const coluna = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB5500\"] td.cpn-col-periodo').textContent.trim()");
+      assert.strictEqual(coluna, "—", "coluna No período deveria ser — com total null e parcial");
+      const cartao = await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"] .vf-kpi__value').textContent");
+      assert.strictEqual(cartao, "—", "cartão Desconto concedido no período deveria ser — com total null e parcial");
+      assert.doesNotMatch(
+        await cdp.evaluate("document.getElementById('corpoCupons').textContent + ' ' + document.getElementById('resumoCupons').textContent"),
+        /R\$\s?0,00/,
+        "não pode aparecer R$ 0,00 com parcial e nada achado"
+      );
     });
 
     assert.deepStrictEqual(excecoes, [], "exceções no navegador: " + excecoes.join(" | "));

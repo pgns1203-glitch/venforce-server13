@@ -1,14 +1,15 @@
-// Serviço de desempenho por período (ADENDO 5 §C). Sem rede externa e sem
-// banco: mlFetch/resolver/relógio são falsos e os tokens/mensagens abaixo são
-// inventados para provar que não vazam.
+// Serviço de desempenho por período (ADENDO 5 §C + ADENDO 6). Sem rede
+// externa e sem banco: mlFetch/resolver/relógio são falsos e os
+// tokens/mensagens abaixo são inventados para provar que não vazam.
 // Rodar: cd server && node tests/cuponsMlDesempenho.test.js
 const assert = require("assert");
 const {
   createCuponsMlDesempenho,
   cuponsMlDesempenho,
   validarPeriodo,
-  AVISO_PARCIAL,
+  MAX_PAGINAS,
   AVISO_DEVOLUCAO,
+  AVISO_SEM_DIA_COMPLETO,
 } = require("../services/cupons/cuponsMlDesempenho");
 const { CuponsError, ERROS } = require("../services/cupons/cuponsModelo");
 
@@ -34,14 +35,16 @@ const TOKEN_FALSO = "ACCESS-TOKEN-FALSO-desempenho-1234567890";
 const MARCADOR = "CORPO-CRU-DO-ML-NAO-PODE-VAZAR-987654";
 const AGORA = Date.UTC(2026, 11, 22, 15, 0, 0); // 22/12/2026 12:00 BRT
 const PERIODO = Object.freeze({ de: "2026-12-01", ate: "2026-12-07" });
+const PERIODO1 = Object.freeze({ de: "2026-12-07", ate: "2026-12-07" });
+const PERIODO1B = Object.freeze({ de: "2026-12-06", ate: "2026-12-06" });
 
 const ok = (rotulo) => console.log(`  ✓ ${rotulo}`);
 
-function esperadoPath(seller, de, ate, offset) {
+function caminhoOrdersDia(seller, dia, offset) {
   return `/orders/search?seller=${seller}`
-    + `&order.date_created.from=${de}T00:00:00.000-03:00`
-    + `&order.date_created.to=${ate}T23:59:59.999-03:00`
-    + `&sort=date_asc&limit=50&offset=${offset}`;
+    + `&order.date_created.from=${dia}T00:00:00.000-03:00`
+    + `&order.date_created.to=${dia}T23:59:59.999-03:00`
+    + `&sort=date_desc&limit=50&offset=${offset}`;
 }
 
 function pagina(results, total) {
@@ -57,6 +60,14 @@ function pagina(results, total) {
 
 function pedido(id, cupom, extra = {}) {
   return { id, status: "paid", coupon: cupom, ...extra };
+}
+
+function pedidosQtd(marca, qtd, idCupom, valor, extra = {}) {
+  return Array.from({ length: qtd }, (_, i) => pedido(
+    `${marca}-${i}`,
+    { id: idCupom, amount: valor },
+    { total_amount: 10, ...extra }
+  ));
 }
 
 function criarRelogio(inicial = AGORA) {
@@ -132,6 +143,21 @@ function conferirPeriodo(err, campo, rotulo) {
   }, `${rotulo}: corpo do erro`);
 }
 
+function respostaEsperada(over = {}) {
+  return {
+    ok: true,
+    marketplace: "meli",
+    disponivel: true,
+    periodo: { de: PERIODO1.de, ate: PERIODO1.ate, fuso: "America/Sao_Paulo" },
+    por_cupom: {},
+    total: { desconto_periodo: 0, pedidos_periodo: 0, vendas_periodo: 0 },
+    parcial: false,
+    avisos: [AVISO_DEVOLUCAO],
+    regra_cancelados: "exclui_cancelados",
+    ...over,
+  };
+}
+
 (async () => {
   // ── 1. validarPeriodo ──
   console.log("\n▸ 1. validarPeriodo (BRT, formato estrito, data real, limites)");
@@ -186,7 +212,6 @@ function conferirPeriodo(err, campo, rotulo) {
     conferirPeriodo(capturarSync(() => validarPeriodo({ de: "2026-12-01", ate: "2026-12-23" }, AGORA)), "ate", "ate > hoje");
     console.log("  ✓ de > ate e ate > hoje BRT → PERIODO_INVALIDO com campo");
 
-    // Fronteira 23:30 BRT (= 02:30 UTC do dia seguinte): hoje BRT ainda é 22/12.
     const agora2330Brt = Date.UTC(2026, 11, 23, 2, 30, 0);
     assert.deepStrictEqual(
       validarPeriodo({ de: "2026-12-22", ate: "2026-12-22" }, agora2330Brt),
@@ -216,8 +241,8 @@ function conferirPeriodo(err, campo, rotulo) {
     console.log("  ✓ 91 dias → PERIODO_INVALIDO; 90 dias inclusivos e 1 dia ok");
   }
 
-  // ── 2. Soma / agregação ──
-  console.log("\n▸ 2. soma por cupom: 2 ids, cancelados/inválidos, amount/id inválidos, vendas null, centavos");
+  // ── 2. Desconto do pedido (order.coupon > payments[]) ──
+  console.log("\n▸ 2. desconto do pedido: order.coupon tem prioridade, payments[] sem dupla contagem, status, sem id e centavos");
   {
     const pedidos = [
       { id: 1, status: "paid", coupon: { id: 111, amount: 10 }, total_amount: 100.5 },
@@ -235,31 +260,99 @@ function conferirPeriodo(err, campo, rotulo) {
     const { service, registro } = criarServico({
       responder: () => pagina(pedidos, pedidos.length),
     });
-    const r = await service.desempenho(CONTA, PERIODO);
-    assert.deepStrictEqual(r, {
-      ok: true,
-      marketplace: "meli",
-      disponivel: true,
-      periodo: { de: "2026-12-01", ate: "2026-12-07", fuso: "America/Sao_Paulo" },
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.deepStrictEqual(r, respostaEsperada({
       por_cupom: {
         111: { desconto_periodo: 15.25, pedidos_periodo: 2, vendas_periodo: 150.5 },
         222: { desconto_periodo: 7.5, pedidos_periodo: 1, vendas_periodo: null },
         333: { desconto_periodo: 1, pedidos_periodo: 1, vendas_periodo: 1.1 },
       },
-      total: { desconto_periodo: 23.75, pedidos_periodo: 4, vendas_periodo: 151.6 },
-      parcial: false,
-      avisos: [AVISO_DEVOLUCAO],
-      regra_cancelados: "exclui_cancelados",
-    }, "agregação completa");
-    assert.strictEqual(registro.chamadas.length, 1, "1 página");
-    ok("2 ids (111 número/string), canceled/invalid ignorados, amount 0/null/'abc'/'10' e id null ignorados, vendas null por bucket sem total");
+      total: { desconto_periodo: 33.75, pedidos_periodo: 5, vendas_periodo: 161.6 },
+    }), "agregação completa");
+    assert.strictEqual(registro.chamadas.length, 1, "1 janela de 1 dia com 1 página");
+    assert.strictEqual(registro.chamadas[0].path, caminhoOrdersDia("123", "2026-12-07", 0), "path diário");
+    ok("2 ids (111 número/string), canceled/invalid ignorados, amount inválido ignorado, valor sem id só no total (33,75/5 pedidos/161,60)");
+  }
+
+  {
+    const pedidos = [
+      {
+        id: 21, status: "paid", coupon: { id: "C1", amount: 10 }, total_amount: 100,
+        payments: [{ status: "approved", coupon_id: "P1", coupon_amount: 10 }],
+      },
+      {
+        id: 22, status: "paid", coupon: { id: "C2", amount: 7 },
+        payments: [{ status: "approved", coupon_id: "P2", coupon_amount: 7 }],
+      },
+      {
+        id: 23, status: "paid", coupon: { id: null, amount: 4 }, total_amount: 10,
+        payments: [{ status: "approved", coupon_id: "P3", coupon_amount: 4 }],
+      },
+    ];
+    const { service } = criarServico({ responder: () => pagina(pedidos, pedidos.length) });
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.deepStrictEqual(Object.keys(r.por_cupom).sort(), ["C1", "C2"], "pagamentos NÃO entram quando order.coupon.amount > 0");
+    assert.deepStrictEqual(r.por_cupom.C1, { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 });
+    assert.deepStrictEqual(r.por_cupom.C2, { desconto_periodo: 7, pedidos_periodo: 1, vendas_periodo: null });
+    assert.deepStrictEqual(r.total, { desconto_periodo: 21, pedidos_periodo: 3, vendas_periodo: 110 });
+    ok("order.coupon.amount>0 tem prioridade e NUNCA soma payments junto (mesmo desconto conta 1 vez; sem id no coupon não usa payment)");
+  }
+
+  {
+    const pedidos = [
+      {
+        id: 31, status: "paid", coupon: null, total_amount: 55,
+        payments: [{ status: "approved", coupon_id: "7001", coupon_amount: 5.5 }],
+      },
+      {
+        id: 32, status: "paid", total_amount: 20,
+        payments: [
+          { status: "approved", coupon_id: "7001", coupon_amount: 2.25 },
+          { status: "approved", coupon_id: "7001", coupon_amount: 1.25 },
+        ],
+      },
+      {
+        id: 33, status: "paid",
+        payments: [
+          { status: "rejected", coupon_id: "7002", coupon_amount: 99 },
+          { status: "approved", coupon_id: "7002", coupon_amount: 3 },
+        ],
+      },
+      {
+        id: 34, status: "paid",
+        payments: [
+          { status: "cancelled", coupon_id: "7003", coupon_amount: 4 },
+          { status: "refunded", coupon_id: "7003", coupon_amount: 5 },
+        ],
+      },
+      {
+        id: 35, status: "paid",
+        payments: [
+          { status: "approved", coupon_id: "A1", coupon_amount: 4 },
+          { status: "approved", coupon_id: "B2", coupon_amount: 6 },
+        ],
+      },
+      {
+        id: 36, status: "paid",
+        payments: [{ status: "approved", coupon_id: null, coupon_amount: 1.75 }],
+      },
+    ];
+    const { service } = criarServico({ responder: () => pagina(pedidos, pedidos.length) });
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.deepStrictEqual(Object.keys(r.por_cupom).sort(), ["7001", "7002", "A1", "B2"]);
+    assert.deepStrictEqual(r.por_cupom["7001"], { desconto_periodo: 9, pedidos_periodo: 2, vendas_periodo: 75 });
+    assert.deepStrictEqual(r.por_cupom["7002"], { desconto_periodo: 3, pedidos_periodo: 1, vendas_periodo: null });
+    assert.deepStrictEqual(r.por_cupom.A1, { desconto_periodo: 4, pedidos_periodo: 1, vendas_periodo: null });
+    assert.deepStrictEqual(r.por_cupom.B2, { desconto_periodo: 6, pedidos_periodo: 1, vendas_periodo: null });
+    assert.deepStrictEqual(r.total, { desconto_periodo: 23.75, pedidos_periodo: 5, vendas_periodo: 75 });
+    ok("payments[].coupon_id/coupon_amount: 2 pagamentos somam, rejected/cancelled/refunded ignorados, ids diferentes em chaves separadas, valor sem id só no total");
   }
 
   {
     const { service } = criarServico({
       responder: () => pagina([pedido(1, { id: "77", amount: 2 })], 1),
     });
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.deepStrictEqual(r.por_cupom, {
       77: { desconto_periodo: 2, pedidos_periodo: 1, vendas_periodo: null },
     });
@@ -274,7 +367,7 @@ function conferirPeriodo(err, campo, rotulo) {
         pedido(2, { id: 9, amount: 0.2 }),
       ], 2),
     });
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(r.por_cupom["9"].desconto_periodo, 0.3, "bucket em centavos");
     assert.strictEqual(r.total.desconto_periodo, 0.3, "total em centavos");
     assert.notStrictEqual(r.total.desconto_periodo, 0.1 + 0.2, "não é a soma float ingênua");
@@ -284,108 +377,230 @@ function conferirPeriodo(err, campo, rotulo) {
 
   {
     const { service, registro } = criarServico({ responder: () => pagina([], 0) });
-    const r = await service.desempenho(CONTA, PERIODO);
-    assert.deepStrictEqual(r, {
-      ok: true,
-      marketplace: "meli",
-      disponivel: true,
-      periodo: { de: "2026-12-01", ate: "2026-12-07", fuso: "America/Sao_Paulo" },
-      por_cupom: {},
-      total: { desconto_periodo: 0, pedidos_periodo: 0, vendas_periodo: 0 },
-      parcial: false,
-      avisos: [AVISO_DEVOLUCAO],
-      regra_cancelados: "exclui_cancelados",
-    });
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.deepStrictEqual(r, respostaEsperada());
     assert.strictEqual(registro.chamadas.length, 1);
-    ok("sem pedidos com cupom → por_cupom {} e totais 0 (fato medido)");
+    ok("sem pedidos com cupom em dia completo → por_cupom {} e totais 0 (fato medido), parcial:false");
   }
 
-  // ── 3. Paginação ──
-  console.log("\n▸ 3. paginação: paging.total, teto 40 páginas, deadline de tempo e query exata");
+  // ── 3. Janelas diárias / paginação / prazo ──
+  console.log("\n▸ 3. janelas diárias: ordem mais recente→mais antiga, query do dia (-03:00), offset reinicia, teto global, prazo de 25s");
   {
-    const de = "2026-12-01";
+    const de = "2026-12-05";
     const ate = "2026-12-07";
-    const itens = (marca, qtd) => Array.from({ length: qtd }, (_, i) => pedido(`${marca}-${i}`, { id: 55, amount: 1 }, { total_amount: 10 }));
     const { service, registro } = criarServico({
       responder: ({ path }) => {
-        if (path === esperadoPath("123", de, ate, 0)) return pagina(itens("p1", 50), 120);
-        if (path === esperadoPath("123", de, ate, 50)) return pagina(itens("p2", 50), 120);
-        if (path === esperadoPath("123", de, ate, 100)) return pagina(itens("p3", 20), 120);
+        if (path === caminhoOrdersDia("123", "2026-12-07", 0)) return pagina(pedidosQtd("d7p1", 50, "700", 1), 60);
+        if (path === caminhoOrdersDia("123", "2026-12-07", 50)) return pagina(pedidosQtd("d7p2", 10, "700", 1), 60);
+        if (path === caminhoOrdersDia("123", "2026-12-06", 0)) return pagina(pedidosQtd("d6p1", 3, "600", 2), 3);
+        if (path === caminhoOrdersDia("123", "2026-12-05", 0)) return pagina([], 0);
         throw new Error(`path inesperado: ${path}`);
       },
     });
     const r = await service.desempenho(CONTA, { de, ate });
-    assert.strictEqual(registro.chamadas.length, 3, "3 páginas param pelo paging.total");
     assert.deepStrictEqual(registro.chamadas.map((c) => c.path), [
-      esperadoPath("123", de, ate, 0),
-      esperadoPath("123", de, ate, 50),
-      esperadoPath("123", de, ate, 100),
-    ], "query string exata (from/to -03:00, seller, sort, limit 50, offset)");
+      caminhoOrdersDia("123", "2026-12-07", 0),
+      caminhoOrdersDia("123", "2026-12-07", 50),
+      caminhoOrdersDia("123", "2026-12-06", 0),
+      caminhoOrdersDia("123", "2026-12-05", 0),
+    ], "ordem: mais recente→mais antiga; offset 0/50 na 1ª janela e REINICIA em 0 na 2ª");
     for (const chamada of registro.chamadas) {
       assert.strictEqual(chamada.clienteId, 7, "clienteId");
       assert.deepStrictEqual(Object.keys(chamada.opcoes).sort(), ["mlUserId", "timeoutMs"], "opções mlUserId/timeoutMs");
       assert.strictEqual(chamada.opcoes.mlUserId, "123", "mlUserId");
       assert.strictEqual(chamada.opcoes.timeoutMs, 15000, "timeout padrão 15s");
     }
-    assert.strictEqual(r.parcial, false, "3 páginas completas");
+    assert.strictEqual(r.parcial, false, "3 dias lidos até o fim");
+    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO], "sem aviso de parcial");
+    assert.deepStrictEqual(r.periodo, { de, ate, fuso: "America/Sao_Paulo" });
+    assert.deepStrictEqual(r.por_cupom["700"], { desconto_periodo: 60, pedidos_periodo: 60, vendas_periodo: 600 });
+    assert.deepStrictEqual(r.por_cupom["600"], { desconto_periodo: 6, pedidos_periodo: 3, vendas_periodo: 30 });
+    assert.deepStrictEqual(r.total, { desconto_periodo: 66, pedidos_periodo: 63, vendas_periodo: 630 });
+    ok("3 dias: query from/to do DIA com -03:00 e sort=date_desc, offset reinicia por janela, todas completas → parcial:false");
+  }
+
+  {
+    const de = "2026-12-05";
+    const ate = "2026-12-07";
+    const relogio = criarRelogio();
+    const { service, registro } = criarServico({
+      relogio,
+      responder: ({ path }) => {
+        if (path === caminhoOrdersDia("123", "2026-12-07", 0)) {
+          relogio.t += 10000;
+          return pagina([pedido("d7-0", { id: "D7", amount: 5 }, { total_amount: 50 })], 1);
+        }
+        if (path === caminhoOrdersDia("123", "2026-12-06", 0)) {
+          relogio.t += 10000;
+          return pagina(pedidosQtd("d6p1", 50, "D6", 3), 120);
+        }
+        if (path === caminhoOrdersDia("123", "2026-12-06", 50)) {
+          relogio.t += 6000;
+          return pagina(pedidosQtd("d6p2", 50, "D6", 3), 120);
+        }
+        throw new Error(`path inesperado: ${path}`);
+      },
+    });
+    const r = await service.desempenho(CONTA, { de, ate });
+    assert.deepStrictEqual(registro.chamadas.map((c) => c.path), [
+      caminhoOrdersDia("123", "2026-12-07", 0),
+      caminhoOrdersDia("123", "2026-12-06", 0),
+      caminhoOrdersDia("123", "2026-12-06", 50),
+    ], "parou no dia 06 após 3ª página (prazo esgotado antes do offset 100)");
+    assert.strictEqual(r.parcial, true, "prazo no meio do 2º dia → parcial");
+    assert.deepStrictEqual(r.por_cupom, {
+      D7: { desconto_periodo: 5, pedidos_periodo: 1, vendas_periodo: 50 },
+    }, "só o dia COMPLETO (07/12) entra nos números");
+    assert.deepStrictEqual(r.total, { desconto_periodo: 5, pedidos_periodo: 1, vendas_periodo: 50 });
+    assert.deepStrictEqual(r.avisos, [
+      AVISO_DEVOLUCAO,
+      "Valores parciais: cobre de 07/12/2026 a 07/12/2026.",
+    ]);
+    assert.ok(relogio.t - AGORA >= 25000, "estourou o prazo de 25 s");
+    assert.strictEqual(relogio.t - AGORA, 26000, "não foi além do que a simulação avançou");
+    ok("prazo esgota no meio do 2º dia → números só do dia completo + aviso 'cobre de 07/12/2026 a 07/12/2026'");
+  }
+
+  {
+    const de = "2026-12-05";
+    const ate = "2026-12-07";
+    const relogio = criarRelogio();
+    const { service, registro } = criarServico({
+      relogio,
+      responder: ({ path }) => {
+        if (path === caminhoOrdersDia("123", "2026-12-07", 0)) {
+          relogio.t += 12000;
+          return pagina([pedido("d7-0", { id: "D7", amount: 5 }, { total_amount: 50 })], 1);
+        }
+        if (path === caminhoOrdersDia("123", "2026-12-06", 0)) {
+          relogio.t += 12000;
+          return pagina([pedido("d6-0", { id: "D6", amount: 2 }, { total_amount: 20 })], 1);
+        }
+        if (path === caminhoOrdersDia("123", "2026-12-05", 0)) {
+          relogio.t += 2000;
+          return pagina(pedidosQtd("d5p1", 50, "D5", 1), 120);
+        }
+        throw new Error(`path inesperado: ${path}`);
+      },
+    });
+    const r = await service.desempenho(CONTA, { de, ate });
+    assert.strictEqual(registro.chamadas.length, 3, "não tentou a 2ª página do dia 05");
+    assert.strictEqual(r.parcial, true);
+    assert.deepStrictEqual(Object.keys(r.por_cupom).sort(), ["D6", "D7"], "dias 07 e 06 completos entram; 05 incompleto não");
+    assert.deepStrictEqual(r.total, { desconto_periodo: 7, pedidos_periodo: 2, vendas_periodo: 70 });
+    assert.deepStrictEqual(r.avisos, [
+      AVISO_DEVOLUCAO,
+      "Valores parciais: cobre de 06/12/2026 a 07/12/2026.",
+    ]);
+    ok("2 dias completos e o 3º incompleto → aviso 'cobre de 06/12/2026 a 07/12/2026' com intervalo contíguo a partir de ate");
+  }
+
+  {
+    const { service, registro } = criarServico({
+      deps: { maxPaginas: 1 },
+      responder: () => pagina(pedidosQtd("d7p1", 50, "X", 1), 120),
+    });
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.strictEqual(registro.chamadas.length, 1, "teto global de 1 página");
+    assert.deepStrictEqual(r, respostaEsperada({
+      parcial: true,
+      por_cupom: {},
+      total: { desconto_periodo: null, pedidos_periodo: null, vendas_periodo: null },
+      avisos: [AVISO_DEVOLUCAO, AVISO_SEM_DIA_COMPLETO],
+    }), "parcial sem dia completo → total null e aviso exato");
+    ok("nenhum dia completo (teto de páginas no 1º dia) → parcial:true, total null, aviso 'nenhum dia completo lido'");
+  }
+
+  {
+    const de = "2026-12-06";
+    const ate = "2026-12-07";
+    const { service, registro } = criarServico({
+      deps: { maxPaginas: 2 },
+      responder: ({ path }) => {
+        if (path === caminhoOrdersDia("123", "2026-12-07", 0)) {
+          return pagina([pedido("d7-0", { id: "K7", amount: 10 }, { total_amount: 100 })], 1);
+        }
+        if (path === caminhoOrdersDia("123", "2026-12-06", 0)) {
+          return pagina(pedidosQtd("d6p1", 50, "K6", 1), 120);
+        }
+        throw new Error(`path inesperado: ${path}`);
+      },
+    });
+    const r = await service.desempenho(CONTA, { de, ate });
+    assert.strictEqual(registro.chamadas.length, 2);
+    assert.strictEqual(r.parcial, true);
+    assert.deepStrictEqual(Object.keys(r.por_cupom), ["K7"], "só dia completo");
+    assert.deepStrictEqual(r.por_cupom.K7, { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 });
+    assert.deepStrictEqual(r.total, { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 }, "parcial com por_cupom cheio → total numérico");
+    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, "Valores parciais: cobre de 07/12/2026 a 07/12/2026."]);
+    ok("parcial com por_cupom cheio → total numérico (não null)");
+  }
+
+  {
+    assert.strictEqual(MAX_PAGINAS, 200, "teto global padrão de 200 páginas");
+    let chamadas = 0;
+    const { service } = criarServico({
+      responder: () => {
+        chamadas += 1;
+        return pagina(pedidosQtd(`cap-${chamadas}`, 50, "CAP", 1), 100000);
+      },
+    });
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.strictEqual(chamadas, 200, "para no teto global de 200 páginas");
+    assert.strictEqual(r.parcial, true);
+    assert.deepStrictEqual(r.por_cupom, {});
+    assert.deepStrictEqual(r.total, { desconto_periodo: null, pedidos_periodo: null, vendas_periodo: null });
+    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, AVISO_SEM_DIA_COMPLETO]);
+    ok("teto global padrão de 200 páginas → parcial:true, janela incompleta não entra, total null");
+  }
+
+  {
+    const de = "2026-12-07";
+    const ate = "2026-12-07";
+    const { service, registro } = criarServico({
+      responder: ({ path }) => {
+        if (path === caminhoOrdersDia("123", de, 0)) return pagina(pedidosQtd("p1", 50, 55, 1), 120);
+        if (path === caminhoOrdersDia("123", de, 50)) return pagina(pedidosQtd("p2", 50, 55, 1), 120);
+        if (path === caminhoOrdersDia("123", de, 100)) return pagina(pedidosQtd("p3", 20, 55, 1), 120);
+        throw new Error(`path inesperado: ${path}`);
+      },
+    });
+    const r = await service.desempenho(CONTA, { de, ate });
+    assert.strictEqual(registro.chamadas.length, 3, "3 páginas param pelo paging.total");
+    assert.deepStrictEqual(registro.chamadas.map((c) => c.path), [
+      caminhoOrdersDia("123", de, 0),
+      caminhoOrdersDia("123", de, 50),
+      caminhoOrdersDia("123", de, 100),
+    ], "query string exata do dia (from/to -03:00, sort=date_desc, limit 50, offset)");
+    assert.strictEqual(r.parcial, false, "3 páginas completas fecham o total");
     assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO], "só aviso fixo");
     assert.deepStrictEqual(r.por_cupom["55"], { desconto_periodo: 120, pedidos_periodo: 120, vendas_periodo: 1200 });
     assert.strictEqual(r.total.desconto_periodo, 120, "todas as páginas somadas");
     assert.strictEqual(r.total.pedidos_periodo, 120);
     assert.strictEqual(r.total.vendas_periodo, 1200);
-    ok("3 páginas param pelo paging.total; query string exata; opções mlUserId/timeoutMs");
+    ok("3 páginas param pelo paging.total; query string exata da janela; opções mlUserId/timeoutMs");
   }
 
   {
-    const itens = (marca) => Array.from({ length: 50 }, (_, i) => pedido(`${marca}-${i}`, { id: 55, amount: 1 }));
     const { service, registro } = criarServico({
-      responder: ({ n }) => pagina(itens(`p${n}`), 5000),
-    });
-    const r = await service.desempenho(CONTA, PERIODO);
-    assert.strictEqual(registro.chamadas.length, 40, "para no teto de 40 páginas");
-    assert.strictEqual(registro.chamadas[0].path, esperadoPath("123", PERIODO.de, PERIODO.ate, 0));
-    assert.strictEqual(registro.chamadas[39].path, esperadoPath("123", PERIODO.de, PERIODO.ate, 1950));
-    assert.strictEqual(r.parcial, true, "teto de páginas → parcial");
-    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, AVISO_PARCIAL], "aviso de parcial somado ao fixo");
-    assert.deepStrictEqual(r.por_cupom["55"], { desconto_periodo: 2000, pedidos_periodo: 2000, vendas_periodo: null });
-    assert.deepStrictEqual(r.total, { desconto_periodo: 2000, pedidos_periodo: 2000, vendas_periodo: null });
-    ok("teto 40 páginas → parcial:true + aviso exato, valores parciais");
-  }
-
-  {
-    const itens = (marca) => Array.from({ length: 50 }, (_, i) => pedido(`${marca}-${i}`, { id: 55, amount: 1 }));
-    const { service, registro } = criarServico({
-      responder: ({ n }) => pagina(itens(`p${n}`), 2000),
-    });
-    const r = await service.desempenho(CONTA, PERIODO);
-    assert.strictEqual(registro.chamadas.length, 40, "exatamente 40 páginas");
-    assert.strictEqual(r.parcial, false, "40ª página fechou o total → não parcial");
-    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO], "sem aviso de parcial");
-    ok("teto de 40 páginas fechando o paging.total → parcial:false");
-  }
-
-  {
-    const itens = (marca) => Array.from({ length: 50 }, (_, i) => pedido(`${marca}-${i}`, { id: 55, amount: 1 }));
-    const relogio = criarRelogio();
-    const { service, registro } = criarServico({
-      relogio,
-      responder: ({ n }) => {
-        relogio.t += 10000;
-        return pagina(itens(`p${n}`), 1000);
+      deps: { maxPaginas: 3 },
+      responder: ({ path }) => {
+        if (path === caminhoOrdersDia("123", "2026-12-07", 0)) return pagina(pedidosQtd("p1", 50, 55, 1), 150);
+        if (path === caminhoOrdersDia("123", "2026-12-07", 50)) return pagina(pedidosQtd("p2", 50, 55, 1), 150);
+        if (path === caminhoOrdersDia("123", "2026-12-07", 100)) return pagina(pedidosQtd("p3", 50, 55, 1), 150);
+        throw new Error(`path inesperado: ${path}`);
       },
     });
-    const r = await service.desempenho(CONTA, PERIODO);
-    assert.strictEqual(registro.chamadas.length, 3, "deadline de 25s interrompe após 3 páginas (10s cada)");
-    assert.strictEqual(r.parcial, true, "deadline → parcial");
-    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, AVISO_PARCIAL]);
-    assert.strictEqual(r.total.pedidos_periodo, 150, "pedidos das 3 páginas coletadas");
+    const r = await service.desempenho(CONTA, PERIODO1);
+    assert.strictEqual(registro.chamadas.length, 3, "exatamente o teto de 3 páginas");
+    assert.strictEqual(r.parcial, false, "a última página fechou o paging.total → não parcial");
+    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO], "sem aviso de parcial");
+    assert.strictEqual(r.total.pedidos_periodo, 150);
     assert.strictEqual(r.total.desconto_periodo, 150);
-    ok("deadline de tempo (relógio injetado) → parcial:true + aviso");
+    ok("teto injetado fechando o paging.total na última página → parcial:false");
   }
 
   {
-    // Deadline total (25 s) efetivo DENTRO do retry: antes de cada tentativa e
-    // antes de cada sleep de backoff; timeout da tentativa = min(15 s, restante).
     const relogio = criarRelogio();
     const { service, registro } = criarServico({
       relogio,
@@ -404,7 +619,7 @@ function conferirPeriodo(err, campo, rotulo) {
         },
       },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "deadline dentro do retry sem página lida");
     assert.strictEqual(registro.chamadas.length, 2, "parou no deadline antes de nova tentativa");
     assert.deepStrictEqual(
@@ -426,7 +641,7 @@ function conferirPeriodo(err, campo, rotulo) {
         chamada += 1;
         if (chamada === 1) {
           relogio.t += 10000;
-          return pagina([pedido(1, { id: 99, amount: 5 }, { total_amount: 50 })], 1000);
+          return pagina([pedido("p-1", { id: 99, amount: 5 }, { total_amount: 50 })], 1000);
         }
         relogio.t += 14500;
         return { ok: false, status: 503, data: { message: MARCADOR, access_token: TOKEN_FALSO } };
@@ -438,16 +653,16 @@ function conferirPeriodo(err, campo, rotulo) {
         },
       },
     });
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 2, "página 2 tentou 1x e parou no deadline");
     assert.deepStrictEqual(registro.chamadas.map((c) => c.opcoes.timeoutMs), [15000, 15000], "1ª e 2ª tentativas com 15 s");
     assert.deepStrictEqual(registro.sleep, [], "backoff de 1 s não cabe nos 500 ms restantes: para antes de dormir");
     assert.strictEqual(r.parcial, true, "deadline com página lida → parcial");
-    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, AVISO_PARCIAL]);
-    assert.deepStrictEqual(r.por_cupom["99"], { desconto_periodo: 5, pedidos_periodo: 1, vendas_periodo: 50 });
-    assert.strictEqual(r.total.desconto_periodo, 5);
+    assert.deepStrictEqual(r.por_cupom, {}, "janela incompleta não entra nos números");
+    assert.deepStrictEqual(r.total, { desconto_periodo: null, pedidos_periodo: null, vendas_periodo: null });
+    assert.deepStrictEqual(r.avisos, [AVISO_DEVOLUCAO, AVISO_SEM_DIA_COMPLETO]);
     assert.ok(relogio.t - AGORA <= 25000, "relógio não passou dos 25 s");
-    ok("deadline dentro do retry com página lida → parcial:true + aviso, sem dormir além do prazo");
+    ok("deadline com página lida só na janela incompleta → parcial:true, total null, aviso nenhum dia completo, sem dormir além do prazo");
   }
 
   {
@@ -459,30 +674,26 @@ function conferirPeriodo(err, campo, rotulo) {
         return { mlUserId: "123" };
       },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "deadline estourado antes da 1ª tentativa");
     assert.strictEqual(registro.chamadas.length, 0, "nenhuma chamada ao ML depois do deadline");
     ok("deadline estourado antes da 1ª tentativa e sem página → erro padronizado sem chamar o ML");
   }
 
   // ── 4. Cache ──
-  console.log("\n▸ 4. cache 5 min / 200 entradas (LRU), por (clienteId, conta.id, de, ate), falha não cacheia");
+  console.log("\n▸ 4. cache 5 min / 200 entradas (LRU), por (clienteId, conta.id, de, ate), falha não cacheia, diagnóstico ignora cache");
   {
-    const relogio = criarRelogio();
-    const { service, registro } = criarServico({
-      relogio,
-      responder: () => pagina([pedido(1, { id: 5, amount: 1 }, { total_amount: 2 })], 1),
-    });
-    const r1 = await service.desempenho(CONTA, PERIODO);
-    const r2 = await service.desempenho(CONTA, PERIODO);
+    const { service, registro } = criarServico({ responder: () => pagina([], 0) });
+    const r1 = await service.desempenho(CONTA, PERIODO1);
+    const r2 = await service.desempenho(CONTA, PERIODO1);
     assert.deepStrictEqual(r2, r1, "2ª chamada devolve o mesmo resultado");
     assert.strictEqual(registro.chamadas.length, 1, "2ª chamada igual NÃO chama mlFetch");
     assert.strictEqual(registro.resolver.length, 1, "2ª chamada igual nem resolve a conta");
-    await service.desempenho(CONTA, { de: "2026-12-02", ate: "2026-12-07" });
+    await service.desempenho(CONTA, PERIODO1B);
     assert.strictEqual(registro.chamadas.length, 2, "período diferente chama mlFetch");
-    await service.desempenho({ ...CONTA, id: 12 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 12 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 3, "conta diferente chama mlFetch");
-    await service.desempenho({ ...CONTA, clienteId: 8 }, PERIODO);
+    await service.desempenho({ ...CONTA, clienteId: 8 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 4, "clienteId diferente chama mlFetch (clienteId+conta.id na chave)");
     ok("cache por (clienteId, conta.id, de, ate); 2ª igual não chama; período/conta/cliente diferentes chamam");
   }
@@ -497,11 +708,11 @@ function conferirPeriodo(err, campo, rotulo) {
         return pagina([], 0);
       },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "ML_RECUSOU", "falha 400");
     assert.strictEqual(registro.chamadas.length, 1, "400 não retenta");
     falhar = false;
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(r.ok, true, "depois da falha, sucesso");
     assert.strictEqual(registro.chamadas.length, 2, "falha não foi cacheada");
     ok("erro (400) não é cacheado");
@@ -513,47 +724,176 @@ function conferirPeriodo(err, campo, rotulo) {
       relogio,
       responder: () => pagina([], 0),
     });
-    await service.desempenho(CONTA, PERIODO);
+    await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 1);
     relogio.t = AGORA + 5 * 60 * 1000 - 1;
-    await service.desempenho(CONTA, PERIODO);
+    await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 1, "ainda válido antes de 5 min");
     relogio.t = AGORA + 5 * 60 * 1000;
-    await service.desempenho(CONTA, PERIODO);
+    await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 2, "expira após 5 min (relógio injetado)");
     ok("cache expira aos 5 min (fronteira exata)");
   }
 
   {
-    const relogio = criarRelogio();
-    const { service, registro } = criarServico({
-      relogio,
-      responder: () => pagina([], 0),
-    });
+    const { service, registro } = criarServico({ responder: () => pagina([], 0) });
     for (let i = 1; i <= 200; i += 1) {
-      await service.desempenho({ ...CONTA, id: i }, PERIODO);
+      await service.desempenho({ ...CONTA, id: i }, PERIODO1);
     }
     assert.strictEqual(registro.chamadas.length, 200, "200 entradas distintas");
-    await service.desempenho({ ...CONTA, id: 1 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 1 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 200, "id 1 ainda em cache (hit toca LRU)");
-    await service.desempenho({ ...CONTA, id: 201 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 201 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 201, "201ª entrada nova");
-    await service.desempenho({ ...CONTA, id: 1 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 1 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 201, "id 1 foi tocado e ficou (MRU)");
-    await service.desempenho({ ...CONTA, id: 2 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 2 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 202, "id 2 foi o mais antigo e saiu (LRU)");
-    await service.desempenho({ ...CONTA, id: 201 }, PERIODO);
+    await service.desempenho({ ...CONTA, id: 201 }, PERIODO1);
     assert.strictEqual(registro.chamadas.length, 202, "id 201 continua em cache");
     ok("limite 200 entradas com LRU simples");
   }
 
-  // ── 5. Erros ──
-  console.log("\n▸ 5. erros: 401 → ML_SEM_GRANT; 5xx/timeout → MARKETPLACE_INDISPONIVEL; sem corpo cru/token");
+  {
+    const { service, registro } = criarServico({
+      deps: { maxPaginas: 1 },
+      responder: () => pagina(pedidosQtd("p", 50, "K", 1), 120),
+    });
+    const r1 = await service.desempenho(CONTA, PERIODO1);
+    assert.strictEqual(r1.parcial, true, "parcial");
+    const r2 = await service.desempenho(CONTA, PERIODO1);
+    assert.deepStrictEqual(r2, r1, "parcial cacheada devolve igual");
+    assert.strictEqual(registro.chamadas.length, 1, "resposta parcial É cacheada");
+    ok("resposta parcial é cacheada (como hoje)");
+  }
+
+  {
+    const { service, registro } = criarServico({ responder: () => pagina([], 0) });
+    const diag1 = await service.desempenho(CONTA, { ...PERIODO1, diagnostico: true });
+    assert.ok(diag1 && diag1.diagnostico && typeof diag1.diagnostico === "object", "diagnóstico presente");
+    assert.strictEqual(registro.chamadas.length, 1, "diagnóstico lê ao vivo (1 chamada)");
+    const normal = await service.desempenho(CONTA, PERIODO1);
+    assert.ok(!("diagnostico" in normal), "diagnóstico não gravou cache para a resposta normal");
+    assert.strictEqual(registro.chamadas.length, 2, "resposta normal leu de novo (diagnóstico não gravou cache)");
+    const normalCache = await service.desempenho(CONTA, PERIODO1);
+    assert.strictEqual(registro.chamadas.length, 2, "normal agora em cache");
+    assert.deepStrictEqual(normalCache, normal);
+    const diag2 = await service.desempenho(CONTA, { ...PERIODO1, diagnostico: true });
+    assert.ok(diag2 && diag2.diagnostico, "diagnóstico sempre presente");
+    assert.strictEqual(registro.chamadas.length, 3, "diagnóstico NÃO lê cache (leu ao vivo de novo)");
+    ok("diagnóstico NÃO lê nem grava cache (normal usa cache, diagnóstico sempre ao vivo)");
+  }
+
+  // ── 5. Diagnóstico ──
+  console.log("\n▸ 5. diagnóstico: contadores, chaves só nomes, amostras ≤10, sem PII/ids e não-admin sem o campo");
+  {
+    const ordens = [];
+    for (let i = 0; i < 10; i += 1) {
+      const idCupom = String(55000001 + i);
+      ordens.push({
+        id: 9000001 + i,
+        status: "paid",
+        date_created: `2026-12-07T10:0${i}:00.000-03:00`,
+        buyer: { nickname: `COMPRADOR-SIGILOSO-${i}`, email: `sigilo${i}@exemplo.invalid`, phone: "11999990000", address: "RUA-SECRETA-" + i },
+        nickname: "APELIDO-NAO-VAZAR",
+        email: "ORDENADOR@EXEMPLO.INVALID",
+        address: "ENDERECO-NAO-VAZAR",
+        phone: "00000000000",
+        order_items: [{ item: { id: "MLB-ITEM-NAO-VAZAR" }, quantity: 1 }],
+        coupon: { id: idCupom, amount: 10 + i },
+        payments: [{
+          id: 8800001 + i,
+          status: "approved",
+          coupon_id: idCupom,
+          coupon_amount: 10 + i,
+          buyer: "COMPRADOR-PAYMENT-NAO-VAZAR",
+          email: "p@x.invalid",
+          phone: "123456",
+          address: "RUA-PAYMENT-NAO-VAZAR",
+        }],
+        total_amount: 100 + i,
+      });
+    }
+    ordens.push({
+      id: 9000011, status: "paid", date_created: "2026-12-07T11:00:00.000-03:00",
+      coupon: { id: null, amount: 3 }, payments: [],
+    });
+    ordens.push({
+      id: 9000012, status: "paid", date_created: "2026-12-07T11:05:00.000-03:00",
+      coupon: null,
+      payments: [{ id: 8800012, status: "approved", coupon_id: "PAYONLY1", coupon_amount: 2 }],
+    });
+    ordens.push({
+      id: 9000013, status: "cancelled", date_created: "2026-12-07T11:10:00.000-03:00",
+      coupon: { id: "5513", amount: 9 },
+    });
+    ordens.push({
+      id: 9000014, status: "invalid", date_created: "2026-12-07T11:15:00.000-03:00",
+      coupon: { id: "5514", amount: 8 },
+    });
+    const { service, registro } = criarServico({
+      responder: () => pagina(ordens, ordens.length),
+    });
+    const r = await service.desempenho(CONTA, { ...PERIODO1, diagnostico: true });
+    assert.deepStrictEqual(Object.keys(r), [
+      "ok", "marketplace", "disponivel", "periodo", "por_cupom", "total",
+      "parcial", "avisos", "regra_cancelados", "diagnostico",
+    ], "resposta ganha diagnostico no fim");
+    assert.strictEqual(registro.chamadas.length, 1);
+    const diag = r.diagnostico;
+    assert.deepStrictEqual(Object.keys(diag), [
+      "pedidos_lidos", "paginas", "janelas", "primeiro_date_created", "ultimo_date_created",
+      "com_order_coupon", "com_payment_coupon", "com_desconto_sem_id", "ignorados_status",
+      "chaves_coupon", "chaves_payment0", "amostras",
+    ], "campos exatos do diagnóstico");
+    assert.strictEqual(diag.pedidos_lidos, 14, "pedidos distintos lidos");
+    assert.strictEqual(diag.paginas, 1, "páginas");
+    assert.deepStrictEqual(diag.janelas, { lidas: 1, completas: 1, incompletas: 0 }, "janelas");
+    assert.strictEqual(diag.primeiro_date_created, "2026-12-07T10:00:00.000-03:00", "primeiro date_created (data/hora, sem id)");
+    assert.strictEqual(diag.ultimo_date_created, "2026-12-07T11:15:00.000-03:00", "último date_created (data/hora, sem id)");
+    assert.strictEqual(diag.com_order_coupon, 13, "orders com coupon não-nulo (10 + sem_id + cancelled + invalid)");
+    assert.strictEqual(diag.com_payment_coupon, 11, "orders com payments[].coupon_id/coupon_amount (10 + pagamento sozinho)");
+    assert.strictEqual(diag.com_desconto_sem_id, 1, "orders com desconto sem id (id11)");
+    assert.strictEqual(diag.ignorados_status, 2, "cancelled + invalid");
+    assert.deepStrictEqual(diag.chaves_coupon, ["amount", "id"], "só nomes dos campos de order.coupon");
+    assert.deepStrictEqual(diag.chaves_payment0, ["coupon_amount", "coupon_id", "id", "status"], "só nomes dos campos de payments[0], sem buyer/email/phone/address");
+    assert.strictEqual(diag.amostras.length, 10, "no máximo 10 amostras");
+    for (const amostra of diag.amostras) {
+      assert.deepStrictEqual(Object.keys(amostra).sort(), ["coupon_amount", "coupon_id", "payment_coupon_amount", "payment_coupon_id"], "amostra só com os 4 campos");
+    }
+    assert.deepStrictEqual(diag.amostras[0], {
+      coupon_id: "55000001", coupon_amount: 10, payment_coupon_id: "55000001", payment_coupon_amount: 10,
+    });
+    assert.deepStrictEqual(diag.amostras[9], {
+      coupon_id: "55000010", coupon_amount: 19, payment_coupon_id: "55000010", payment_coupon_amount: 19,
+    });
+
+    const texto = JSON.stringify(diag);
+    assert.ok(!/buyer|nickname|email|address|phone/i.test(texto), "diagnóstico sem PII (buyer/nickname/email/address/phone): " + texto);
+    for (let i = 1; i <= 14; i += 1) {
+      assert.ok(!texto.includes(String(9000000 + i)), `diagnóstico não pode conter id de pedido 90000${i}`);
+    }
+    for (let i = 1; i <= 12; i += 1) {
+      assert.ok(!texto.includes(String(8800000 + i)), `diagnóstico não pode conter id de pagamento 88000${i}`);
+    }
+    assert.ok(!texto.includes("COMPRADOR-SIGILOSO") && !texto.includes("RUA-SECRETA") && !texto.includes("APELIDO-NAO-VAZAR") && !texto.includes("MLB-ITEM-NAO-VAZAR"), "sem valores de comprador/endereço/itens");
+    assert.ok(!texto.includes("COMPRADOR-PAYMENT-NAO-VAZAR") && !texto.includes("RUA-PAYMENT-NAO-VAZAR"), "sem valores PII de payments");
+
+    const normal = await service.desempenho(CONTA, PERIODO1);
+    assert.ok(!("diagnostico" in normal), "sem ?diagnostico, campo ausente");
+    assert.strictEqual(normal.total.desconto_periodo, 150, "números: 145 (10..19) + 3 + 2");
+    assert.strictEqual(normal.total.pedidos_periodo, 12, "10 + sem_id + payment-only");
+    assert.strictEqual(Object.keys(normal.por_cupom).length, 11, "10 ids + PAYONLY1 (sem_id não vira chave)");
+    ok("diagnóstico: contadores exatos, janelas, chaves só nomes, amostras ≤10 com 4 campos e zero PII/ids de pedido/pagamento");
+  }
+
+  // ── 6. Erros ──
+  console.log("\n▸ 6. erros: 401 → ML_SEM_GRANT; 5xx/timeout → MARKETPLACE_INDISPONIVEL; sem corpo cru/token");
   {
     const { service, registro } = criarServico({
       responder: () => ({ ok: false, status: 401, data: { message: MARCADOR, access_token: TOKEN_FALSO } }),
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "ML_SEM_GRANT", "401");
     assert.strictEqual(registro.chamadas.length, 1, "401 não retenta");
     assert.ok(!String(err.stack || "").includes(TOKEN_FALSO), "stack sem token");
@@ -564,7 +904,7 @@ function conferirPeriodo(err, campo, rotulo) {
     const { service, registro } = criarServico({
       responder: () => ({ ok: false, status: 503, data: { message: MARCADOR, access_token: TOKEN_FALSO } }),
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "503");
     assert.strictEqual(registro.chamadas.length, 4, "5xx tenta 4 vezes");
     assert.deepStrictEqual(registro.sleep, [1000, 2000, 4000], "backoff 1s/2s/4s com jitter 0");
@@ -579,7 +919,7 @@ function conferirPeriodo(err, campo, rotulo) {
     const { service, registro } = criarServico({
       responder: () => { throw fakeTimeout(); },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "timeout");
     assert.strictEqual(registro.chamadas.length, 4, "timeout transitório tenta 4 vezes");
     assert.deepStrictEqual(registro.sleep, [1000, 2000, 4000]);
@@ -588,7 +928,6 @@ function conferirPeriodo(err, campo, rotulo) {
   }
 
   {
-    // Timeout POR CHAMADA imposto pelo serviço mesmo com mlFetch pendurado.
     let penduradas = 0;
     const mlFetch = () => { penduradas += 1; return new Promise(() => {}); };
     const service = createCuponsMlDesempenho({
@@ -600,7 +939,7 @@ function conferirPeriodo(err, campo, rotulo) {
       sleep: async () => {},
     });
     const inicio = Date.now();
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     const decorrido = Date.now() - inicio;
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "timeout por chamada");
     assert.strictEqual(penduradas, 2, "2 tentativas, cada uma cortada pelo timeoutMs");
@@ -612,7 +951,7 @@ function conferirPeriodo(err, campo, rotulo) {
     const { service, registro } = criarServico({
       responder: () => ({ ok: false, status: 403, data: { message: MARCADOR } }),
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "ML_RECUSOU", "403");
     assert.strictEqual(registro.chamadas.length, 1, "4xx (não 401) não retenta");
     ok("403/4xx (≠401) → ML_RECUSOU em 1 chamada");
@@ -627,7 +966,7 @@ function conferirPeriodo(err, campo, rotulo) {
         return pagina([], 0);
       },
     });
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(r.ok, true);
     assert.strictEqual(registro.chamadas.length, 2, "429 tenta de novo 1x");
     assert.deepStrictEqual(registro.sleep, [2000], "respeita retryAfter");
@@ -640,7 +979,7 @@ function conferirPeriodo(err, campo, rotulo) {
         throw Object.assign(new Error(`grant ${MARCADOR} ${TOKEN_FALSO}`), { code: "ML_GRANT_REVOKED", status: 424 });
       },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "ML_SEM_GRANT", "resolver grant revogado");
     assert.strictEqual(registro.chamadas.length, 0, "sem chamar mlFetch sem grant");
     ok("grant revogado/ausente no resolvedor → ML_SEM_GRANT sem chamar ML");
@@ -648,7 +987,7 @@ function conferirPeriodo(err, campo, rotulo) {
 
   {
     const { service, registro } = criarServico({ resolver: async () => ({}) });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "ML_SEM_GRANT", "resolver sem mlUserId");
     assert.strictEqual(registro.chamadas.length, 0);
     ok("resolvedor sem mlUserId → ML_SEM_GRANT");
@@ -660,7 +999,7 @@ function conferirPeriodo(err, campo, rotulo) {
         throw new CuponsError("ERRO_INTERNO", { message: `vazou ${MARCADOR} ${TOKEN_FALSO}`, status: 500 });
       },
     });
-    const err = await capturar(() => service.desempenho(CONTA, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA, PERIODO1));
     conferirErro(err, "MARKETPLACE_INDISPONIVEL", "resolver CuponsError com texto cru");
     assert.strictEqual(registro.chamadas.length, 0);
     assert.ok(!String(err.message).includes(MARCADOR), "mensagem padronizada, nunca a do erro original");
@@ -669,7 +1008,7 @@ function conferirPeriodo(err, campo, rotulo) {
 
   {
     const { service, registro } = criarServico();
-    const err = await capturar(() => service.desempenho(CONTA_SHOPEE, PERIODO));
+    const err = await capturar(() => service.desempenho(CONTA_SHOPEE, PERIODO1));
     conferirErro(err, "MARKETPLACE_INCORRETO", "conta shopee");
     assert.strictEqual(registro.resolver.length, 0);
     assert.strictEqual(registro.chamadas.length, 0);
@@ -695,7 +1034,7 @@ function conferirPeriodo(err, campo, rotulo) {
       obterToken: async () => ({ mlUserId: "123", accessToken: TOKEN_FALSO }),
       agora: () => AGORA,
     });
-    const r = await service.desempenho(CONTA, PERIODO);
+    const r = await service.desempenho(CONTA, PERIODO1);
     assert.strictEqual(r.ok, true, "obterToken como alias do resolvedor");
     assert.strictEqual(registro.chamadas.length, 1);
     assert.ok(!JSON.stringify(r).includes(TOKEN_FALSO), "resposta sem token");

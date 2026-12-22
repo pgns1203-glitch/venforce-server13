@@ -23,7 +23,8 @@ const STATUS_FILTRO = new Set(["agendado", "ativo", "encerrado", "excluido", "de
 const TIPO_FILTRO = new Set(["valor", "percentual"]);
 const BUSCA_MAX = 80;
 const AVISO_LEITURA_IDS =
-  "Não foi possível conferir os cupons criados pela VenForce; cupons do Mercado Livre aparecem como somente leitura.";
+  "Não foi possível conferir quais cupons foram criados pela VenForce (informação apenas de exibição).";
+const AVISO_DESEMPENHO_SHOPEE = "Período indisponível na Shopee: só o acumulado do cupom.";
 
 // Valores de log em uma linha só, curtos e sem quebra.
 function paraLog(valor, vazio = "-") {
@@ -152,6 +153,22 @@ function createCuponsController({
       }
     }
     return _servicos[marketplace];
+  }
+
+  // Serviço de desempenho por período do ML (arquivo separado da leitura;
+  // testes podem injetar via servicos.meliDesempenho ou servicos.meli.desempenho).
+  let _desempenhoMlPadrao = null;
+  function servicoDesempenhoMl() {
+    if (_servicos.meliDesempenho && typeof _servicos.meliDesempenho.desempenho === "function") {
+      return _servicos.meliDesempenho;
+    }
+    if (_servicos.meli && typeof _servicos.meli.desempenho === "function") {
+      return _servicos.meli;
+    }
+    if (!_desempenhoMlPadrao) {
+      _desempenhoMlPadrao = require("../services/cupons/cuponsMlDesempenho").cuponsMlDesempenho;
+    }
+    return _desempenhoMlPadrao;
   }
 
   // Adaptador de ESCRITA do marketplace (campos estáticos do status); null se suporte ausente.
@@ -356,6 +373,32 @@ function createCuponsController({
     });
   }
 
+  // GET /contas/:clienteContaId/desempenho?de=YYYY-MM-DD&ate=YYYY-MM-DD
+  // Leitura: NÃO depende de CUPONS_ESCRITA_HABILITADA. Shopee responde
+  // disponivel:false sem chamada externa; outro marketplace é CONTA_NAO_SUPORTADA.
+  async function desempenho(req, res) {
+    return executar(req, res, "desempenho", async () => {
+      const query = req.query || {};
+      const { validarPeriodo } = require("../services/cupons/cuponsMlDesempenho");
+      const periodo = validarPeriodo({ de: query.de, ate: query.ate });
+      const contaResolvida = await contaAtual().resolverConta(req.params.clienteContaId);
+      if (contaResolvida.marketplace === "shopee") {
+        return {
+          ok: true,
+          marketplace: "shopee",
+          disponivel: false,
+          periodo,
+          por_cupom: {},
+          total: null,
+          parcial: false,
+          avisos: [AVISO_DESEMPENHO_SHOPEE],
+        };
+      }
+      if (contaResolvida.marketplace !== "meli") throw new CuponsError("CONTA_NAO_SUPORTADA");
+      return servicoDesempenhoMl().desempenho(contaResolvida, { de: periodo.de, ate: periodo.ate });
+    });
+  }
+
   // POST /contas/:clienteContaId/preparar
   async function preparar(req, res) {
     return executar(req, res, "preparar", async () => {
@@ -384,11 +427,12 @@ function createCuponsController({
         operacaoId: corpo.operacaoId,
         fingerprint: corpo.fingerprint,
         idempotencyKey: corpo.idempotencyKey,
+        confirmacaoReforcada: corpo.confirmacaoReforcada,
       });
     });
   }
 
-  return { status, listar, detalhe, preparar, executar: executarOperacao };
+  return { status, listar, detalhe, desempenho, preparar, executar: executarOperacao };
 }
 
 module.exports = { createCuponsController };

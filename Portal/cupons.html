@@ -94,20 +94,50 @@
       </div>
       <div id="avisoOperacao" class="cpn-avisos" aria-live="polite"></div>
       <div id="avisoLista" class="cpn-avisos" aria-live="polite"></div>
+      <div class="cpn-periodo" role="group" aria-label="Período do desempenho">
+        <div class="cpn-periodo__linha">
+          <span class="vf-field__label">Período do desempenho</span>
+          <span id="periodoRotulo" class="cpn-periodo__rotulo">—</span>
+        </div>
+        <div class="cpn-periodo__controles">
+          <div class="cpn-periodo__atalhos" id="periodoAtalhos" role="group" aria-label="Atalhos de período">
+            <button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cpn-periodo__atalho" data-periodo="7" aria-pressed="false">7 dias</button>
+            <button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cpn-periodo__atalho" data-periodo="15" aria-pressed="false">15 dias</button>
+            <button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cpn-periodo__atalho" data-periodo="30" aria-pressed="false">30 dias</button>
+            <button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cpn-periodo__atalho" data-periodo="mes" aria-pressed="false">Mês atual</button>
+            <button type="button" class="vf-btn vf-btn--ghost vf-btn--sm cpn-periodo__atalho" data-periodo="personalizado" aria-pressed="false">Personalizado</button>
+          </div>
+          <div class="cpn-periodo__custom">
+            <label class="vf-field cpn-periodo__campo">
+              <span class="vf-field__label">De</span>
+              <input type="date" id="periodoDe" class="vf-input vf-input--sm" aria-label="Data inicial do período">
+            </label>
+            <label class="vf-field cpn-periodo__campo">
+              <span class="vf-field__label">Até</span>
+              <input type="date" id="periodoAte" class="vf-input vf-input--sm" aria-label="Data final do período">
+            </label>
+            <button type="button" id="btnAplicarPeriodo" class="vf-btn vf-btn--secondary vf-btn--sm">Aplicar</button>
+          </div>
+        </div>
+        <div id="periodoErro" class="cpn-periodo__erro" role="alert" hidden></div>
+        <p class="cpn-hint">O período afeta as colunas e cartões de desempenho; não filtra a lista de cupons.</p>
+      </div>
+      <div id="avisoDesempenho" class="cpn-avisos" aria-live="polite"></div>
       <table class="vf-table cpn-tabela">
         <thead><tr>
           <th scope="col">Cupom</th>
-          <th scope="col">Código</th>
+          <th scope="col" title="desde o início do cupom">Desconto concedido</th>
           <th scope="col">Desconto</th>
           <th scope="col" class="num">Mínimo</th>
           <th scope="col" class="num">Teto</th>
           <th scope="col" class="num">Orçamento / saldo</th>
           <th scope="col" class="num">Usos</th>
+          <th scope="col" class="num">No período</th>
           <th scope="col">Vigência</th>
           <th scope="col">Status</th>
           <th scope="col"><span class="vf-visually-hidden">Ações</span></th>
         </tr></thead>
-        <tbody id="corpoCupons"><tr><td colspan="10">Selecione uma conta.</td></tr></tbody>
+        <tbody id="corpoCupons"><tr><td colspan="11">Selecione uma conta.</td></tr></tbody>
       </table>
       <div id="vazioCupons" class="vf-empty vf-empty--compact cpn-vazio" hidden>
         <p class="vf-empty__title">Nenhum cupom encontrado</p>

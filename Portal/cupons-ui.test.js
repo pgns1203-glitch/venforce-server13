@@ -48,6 +48,7 @@ function cupomMeli(over) {
     orcamento: 500,
     saldo: 320.5,
     usos: 12,
+    desconto_concedido: null,
     limite_usos: null,
     inicio: "2026-12-20T15:00:00.000Z",
     fim: "2026-12-31T02:59:00.000Z",
@@ -63,13 +64,14 @@ function cupomMeli(over) {
     todos_anuncios: null,
     somente_leitura: false,
     motivo_somente_leitura: null,
+    confirmacao_reforcada: false,
     acoes: ["editar", "encerrar"],
     itens_total: null,
     detalhe_completo: true,
   }, over || {});
 }
 
-const CUPOM_INVERNO = cupomMeli({});
+const CUPOM_INVERNO = cupomMeli({ desconto_concedido: 6648 });
 const CUPOM_SEGUIDORES = cupomMeli({
   id: "C-MLB1002",
   nome: '<img src=x onerror="window.__xss=1">Oferta seguidores',
@@ -141,7 +143,50 @@ const CUPOM_45 = cupomMeli({ id: "C-MLB4500", nome: "Cupom da conta 45", codigo:
 const CUPOM_46 = cupomMeli({ id: "C-MLB4600", nome: "Cupom da conta 46", codigo: "CTA46", acoes: [] });
 const CUPOM_INCERTO = cupomMeli({ id: "C-MLB470", nome: "Cupom incerto", codigo: "INCERTO1", status_origem: "started", status_exibicao: "ativo", acoes: ["editar", "encerrar"] });
 
-const NOMES = { 41: "Meli Flag Off", 42: "Meli Flag On", 43: "Shopee Bloqueada", 44: "TikTok", 45: "Meli Lenta", 46: "Meli Rápida", 47: "Meli Incerta" };
+// Contas do ADENDO 5 (desempenho por período + exclusivo com confirmação reforçada).
+const CUPOM_6300311 = cupomMeli({
+  id: "C-MLB6300311", nome: "Cupom digitos", codigo: "DIGITOS", desconto_concedido: 120.5, usos: 30,
+  orcamento: 300, saldo: 179.5, acoes: [],
+});
+const CUPOM_8001 = cupomMeli({
+  id: "C-MLB8001", nome: "Cupom exato", codigo: "EXATO", desconto_concedido: 50, usos: 5,
+  orcamento: 150, saldo: 100, acoes: [],
+});
+const CUPOM_8002 = cupomMeli({
+  id: "C-MLB8002", nome: "Cupom zero", codigo: "ZERO", desconto_concedido: null, usos: null,
+  orcamento: null, saldo: null, acoes: [],
+});
+const CUPOM_6300311_AMB = cupomMeli({
+  id: "C-ABC6300311", nome: "Cupom ambiguo", codigo: "AMBIG", desconto_concedido: null, usos: null,
+  acoes: [],
+});
+const CUPOM_49 = cupomMeli({
+  id: "C-MLB4900", nome: "Cupom erro desempenho", codigo: "ERRO49", desconto_concedido: 100, usos: 3, acoes: [],
+});
+const CUPOM_5000 = cupomMeli({
+  id: "C-MLB5000", nome: "Cupom corrida", codigo: "CORRIDA", desconto_concedido: 10, usos: 1, acoes: [],
+});
+const CUPOM_SHOPEE = cupomMeli({
+  marketplace: "shopee", id: "SHP-001", nome: "Voucher Shopee", codigo: "SHOPEE10",
+  desconto_concedido: 20, usos: 5, status_origem: "started", status_exibicao: "ativo",
+  audiencia: "todos", aplicacao: "codigo", exclusivo_minha_pagina: false, acoes: [],
+});
+const CUPOM_EXCLUSIVO = cupomMeli({
+  id: "C-MLBEXC01", nome: "Cupom seguidores", codigo: "SEGUE10",
+  status_origem: "started", status_exibicao: "ativo",
+  audiencia: "seguidores", audiencia_origem: "campo",
+  exclusivo_minha_pagina: true, criado_pela_plataforma: false,
+  desconto_concedido: 300, usos: 10, orcamento: 1000, saldo: 700,
+  renovacao_automatica: true, aplicacao: "automatica",
+  somente_leitura: false, motivo_somente_leitura: null,
+  confirmacao_reforcada: true, acoes: ["editar", "encerrar"],
+});
+
+const NOMES = {
+  41: "Meli Flag Off", 42: "Meli Flag On", 43: "Shopee Bloqueada", 44: "TikTok",
+  45: "Meli Lenta", 46: "Meli Rápida", 47: "Meli Incerta", 48: "Meli Desempenho",
+  49: "Meli Erro Desempenho", 50: "Meli Corrida", 51: "Shopee Liberada", 53: "Meli Exclusivo", 54: "Meli Associação Ambígua",
+};
 
 const ESCRITA = {
   campos_criar: ["nome", "codigo", "tipo", "valor", "desconto_maximo", "valor_minimo", "orcamento", "limite_usos", "inicio", "fim"],
@@ -152,7 +197,7 @@ const ESCRITA = {
 };
 
 const CONTAS = {
-  41: { marketplace: "meli", flagOn: false, cupons: [CUPOM_INVERNO, CUPOM_SEGUIDORES, CUPOM_ENCERRADO], avisos: ["1 cupom sem detalhe"], truncado: true },
+  41: { marketplace: "meli", flagOn: false, cupons: [CUPOM_INVERNO, CUPOM_SEGUIDORES, CUPOM_ENCERRADO], avisos: ["1 cupom sem detalhe", '<img src=x onerror="window.__xssLista=1">Aviso lista com HTML'], truncado: true },
   42: { marketplace: "meli", flagOn: true, cupons: [CUPOM_ON_AGENDADO, CUPOM_ON_ATIVO], avisos: [], truncado: false },
   43: {
     marketplace: "shopee",
@@ -167,9 +212,15 @@ const CONTAS = {
   45: { marketplace: "meli", flagOn: false, cupons: [CUPOM_45], avisos: [], truncado: false },
   46: { marketplace: "meli", flagOn: false, cupons: [CUPOM_46], avisos: [], truncado: false },
   47: { marketplace: "meli", flagOn: true, cupons: [CUPOM_INCERTO], avisos: [], truncado: false },
+  48: { marketplace: "meli", flagOn: false, cupons: [CUPOM_6300311, CUPOM_8001, CUPOM_8002], avisos: [], truncado: false },
+  49: { marketplace: "meli", flagOn: false, cupons: [CUPOM_49], avisos: [], truncado: false },
+  50: { marketplace: "meli", flagOn: false, cupons: [CUPOM_5000], avisos: [], truncado: false },
+  51: { marketplace: "shopee", flagOn: false, cupons: [CUPOM_SHOPEE], avisos: [], truncado: false },
+  53: { marketplace: "meli", flagOn: true, cupons: [CUPOM_EXCLUSIVO], avisos: [], truncado: false },
+  54: { marketplace: "meli", flagOn: false, cupons: [CUPOM_6300311, CUPOM_6300311_AMB], avisos: [], truncado: false },
 };
 
-const CENARIO = { atrasoLista: {}, executar409: false };
+const CENARIO = { atrasoLista: {}, executar409: false, desempenho: {}, recusaExclusivo: false };
 const CHAMADAS = [];
 const ESCRITAS = [];
 const PREPARACOES = [];
@@ -204,6 +255,41 @@ function filtrar(lista, q) {
     }
     return true;
   });
+}
+
+function hojeBrtIso() {
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  return partes;
+}
+function addDiasIso(iso, delta) {
+  const p = iso.split("-");
+  const d = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + delta));
+  const pad = (n) => (n < 10 ? "0" : "") + n;
+  return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
+}
+function dataIsoBr(iso) {
+  const p = iso.split("-");
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })
+    .format(new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))));
+}
+function desempenhoMeli(de, ate, porCupom, total, parcial, avisos) {
+  return {
+    ok: true, marketplace: "meli", disponivel: true,
+    periodo: { de, ate, fuso: "America/Sao_Paulo" },
+    por_cupom: porCupom || {},
+    total: total || { desconto_periodo: 0, pedidos_periodo: 0, vendas_periodo: 0 },
+    parcial: parcial === true, avisos: avisos || [], regra_cancelados: "exclui_cancelados",
+  };
+}
+function desempenhoShopee(de, ate) {
+  return {
+    ok: true, marketplace: "shopee", disponivel: false,
+    periodo: { de, ate, fuso: "America/Sao_Paulo" },
+    por_cupom: {}, total: null, parcial: false,
+    avisos: ["Período indisponível na Shopee: só o acumulado do cupom."],
+  };
 }
 
 // Stub do Shell: só a interface de contexto que a tela usa.
@@ -373,6 +459,23 @@ function wire(cdp) {
       return;
     }
 
+    if (params.request.method === "GET" && resto === "/desempenho") {
+      const de = u.searchParams.get("de") || "";
+      const ate = u.searchParams.get("ate") || "";
+      const regra = CENARIO.desempenho[conta];
+      let out = null;
+      if (typeof regra === "function") out = await regra({ de, ate, conta });
+      else if (regra && typeof regra === "object") out = regra;
+      if (out) {
+        if (out.delay) await sleep(out.delay);
+        await json(out.body, out.status || 200);
+        return;
+      }
+      if (cfg.marketplace === "shopee") { await json(desempenhoShopee(de, ate)); return; }
+      await json(desempenhoMeli(de, ate, {}, null, false, []));
+      return;
+    }
+
     if (params.request.method === "POST" && resto === "/preparar") {
       if (cfg.flagOn !== true) {
         await json({ ok: false, code: "ESCRITA_DESABILITADA", erro: "Edição de cupons ainda não liberada neste ambiente." }, 403);
@@ -385,14 +488,26 @@ function wire(cdp) {
       let de = null;
       if (body.cupomId) de = (cfg.cupons || []).find((c) => c.id === body.cupomId) || null;
       const para = body.acao === "criar" ? (body.valores || {}) : body.acao === "editar" ? (body.valores || {}) : {};
-      const riscos = body.acao === "criar" ? ["O cupom se soma às promoções ativas."]
+      let riscos = body.acao === "criar" ? ["O cupom se soma às promoções ativas."]
         : body.acao === "encerrar" ? ["O encerramento é definitivo."]
           : body.acao === "excluir" ? ["A exclusão é definitiva."]
             : ["A alteração vale para os próximos usos."];
+      let avisos = [];
+      let confirmacaoReforcada = false;
+      if (de && (de.confirmacao_reforcada === true || de.exclusivo_minha_pagina === true && conta === 53)) {
+        confirmacaoReforcada = true;
+        riscos = ["Cupom exclusivo (seguidores, carrinho abandonado etc.): a alteração afeta compradores reais."];
+        avisos = ['<img src=x onerror="window.__xssPrep=1">Aviso do preparar com HTML'];
+        if (body.acao === "encerrar" || body.acao === "excluir") {
+          avisos.unshift("Encerrar/excluir interrompe a renovação automática.");
+        }
+      }
       PREPARACOES.push({ conta, body, opId, fingerprint });
       await json({
         ok: true, operacaoId: opId, fingerprint, acao: body.acao, marketplace: cfg.marketplace,
-        cupomId: body.cupomId || null, de, para, riscos, avisos: [], expiraEm: new Date(Date.now() + 600000).toISOString(),
+        cupomId: body.cupomId || null, de, para, riscos, avisos,
+        confirmacao_reforcada: confirmacaoReforcada,
+        expiraEm: new Date(Date.now() + 600000).toISOString(),
       });
       return;
     }
@@ -402,6 +517,10 @@ function wire(cdp) {
       await sleep(180);
       if (conta === 47) {
         await json({ ok: false, code: "ESCRITA_INCERTA", erro: "Sem confirmação do marketplace: o cupom pode ter sido alterado/criado. Confira a lista antes de tentar de novo.", operacaoId: body && body.operacaoId }, 504);
+        return;
+      }
+      if (conta === 53 && CENARIO.recusaExclusivo) {
+        await json({ ok: false, code: "ML_CUPOM_EXCLUSIVO_RECUSADO", erro: "O Mercado Livre não permite alterar este cupom pela API; use o Seller Center." }, 422);
         return;
       }
       if (CENARIO.executar409) {
@@ -424,6 +543,71 @@ function wire(cdp) {
 }
 
 async function run() {
+  const HOJE = hojeBrtIso();
+  const D29 = addDiasIso(HOJE, -29);
+  const D14 = addDiasIso(HOJE, -14);
+  const D6 = addDiasIso(HOJE, -6);
+  const D90 = addDiasIso(HOJE, -90);
+  const D4 = addDiasIso(HOJE, -4);
+  const D1 = addDiasIso(HOJE, -1);
+  const AMANHA = addDiasIso(HOJE, 1);
+
+  CENARIO.desempenho[48] = ({ de, ate }) => {
+    if (de === D6 && ate === HOJE) {
+      return {
+        body: desempenhoMeli(de, ate,
+          { "6300311": { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 } },
+          { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 },
+          true,
+          ["Período com muitos pedidos: valores parciais.", '<img src=x onerror="window.__xssAviso=1">Aviso período com HTML']
+        ),
+      };
+    }
+    if (de === D14 && ate === HOJE) {
+      return {
+        body: desempenhoMeli(de, ate,
+          { "999999": { desconto_periodo: 77, pedidos_periodo: 4, vendas_periodo: 500 } },
+          { desconto_periodo: 77, pedidos_periodo: 4, vendas_periodo: 500 },
+          false, []
+        ),
+      };
+    }
+    return {
+      body: desempenhoMeli(de, ate,
+        {
+          "6300311": { desconto_periodo: 120.5, pedidos_periodo: 3, vendas_periodo: 900 },
+          "C-MLB8001": { desconto_periodo: 50, pedidos_periodo: 2, vendas_periodo: 400 },
+        },
+        { desconto_periodo: 170.5, pedidos_periodo: 5, vendas_periodo: 1300 },
+        false, []
+      ),
+    };
+  };
+  CENARIO.desempenho[49] = () => ({
+    status: 502,
+    body: { ok: false, code: "ML_DESEMPENHO_INDISPONIVEL", erro: "Falha ao consultar o desempenho no Mercado Livre." },
+  });
+  CENARIO.desempenho[50] = async ({ de, ate }) => {
+    if (de === D6 && ate === HOJE) {
+      await sleep(20);
+      return { body: desempenhoMeli(de, ate, { "C-MLB5000": { desconto_periodo: 999.99, pedidos_periodo: 7 } }, { desconto_periodo: 999.99, pedidos_periodo: 7 }, false, []) };
+    }
+    if (de === D14 && ate === HOJE) {
+      await sleep(900);
+      return { body: desempenhoMeli(de, ate, { "C-MLB5000": { desconto_periodo: 555.55, pedidos_periodo: 5 } }, { desconto_periodo: 555.55, pedidos_periodo: 5 }, false, []) };
+    }
+    await sleep(900);
+    return { body: desempenhoMeli(de, ate, { "C-MLB5000": { desconto_periodo: 111.11, pedidos_periodo: 1 } }, { desconto_periodo: 111.11, pedidos_periodo: 1 }, false, []) };
+  };
+
+  CENARIO.desempenho[54] = ({ de, ate }) => ({
+    body: desempenhoMeli(de, ate,
+      { "6300311": { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 } },
+      { desconto_periodo: 10, pedidos_periodo: 1, vendas_periodo: 100 },
+      false, []
+    ),
+  });
+
   const server = await startServer();
   const porta = server.address().port;
   const debugPort = 23000 + Math.floor(Math.random() * 900);
@@ -450,6 +634,15 @@ async function run() {
     const setVal = (sel, value, ev) => cdp.evaluate(`(function(){ var el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error("sem elemento " + ${JSON.stringify(sel)}); el.value = ${JSON.stringify(String(value))}; el.dispatchEvent(new Event(${JSON.stringify(ev || "input")}, { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); })()`);
     const escritasDe = (re, conta) => ESCRITAS.filter((e) => re.test(e.path) && (conta === undefined || e.conta === conta));
     const chamadasLista = (conta) => CHAMADAS.filter((c) => new RegExp("^GET /api/cupons/contas/" + conta + "/cupons\\?").test(c));
+    const chamadasDesempenho = (conta) => CHAMADAS.filter((c) => c.startsWith("GET /api/cupons/contas/" + conta + "/desempenho?"));
+    const waitChamada = async (fn, msg) => {
+      for (let i = 0; i < 160; i++) {
+        if (CHAMADAS.some(fn)) return;
+        await sleep(50);
+      }
+      throw new Error(msg || "chamada esperada não ocorreu");
+    };
+    const desempenhoQuery = (de, ate) => "GET /api/cupons/contas/" + "X" + "/desempenho?de=" + de + "&ate=" + ate;
 
     await cdp.send("Page.navigate", { url: `http://127.0.0.1:${porta}/cupons.html` });
     await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 3", "a lista real da conta 41 não carregou");
@@ -465,7 +658,7 @@ async function run() {
     });
 
     await check("meli: resumoTotal, selo Exclusivo Minha página, null vira — e nome com HTML é texto", async () => {
-      const kpis = await cdp.evaluate("Array.from(document.querySelectorAll('#resumoCupons [data-kpi]')).map(function(k){ return [k.dataset.kpi, k.querySelector('.vf-kpi__value').textContent]; })");
+      const kpis = await cdp.evaluate("Array.from(document.querySelectorAll('#resumoCupons [data-kpi]')).filter(function(k){ return k.dataset.kpi !== 'desconto_periodo'; }).map(function(k){ return [k.dataset.kpi, k.querySelector('.vf-kpi__value').textContent]; })");
       assert.deepStrictEqual(kpis, [["total", "3"], ["ativos", "1"], ["agendados", "1"], ["encerrados", "1"]]);
       const textoB = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1002\"]').textContent");
       assert.match(textoB, /<img src=x onerror=/);
@@ -476,9 +669,11 @@ async function run() {
       assert.strictEqual(await cdp.evaluate("typeof window.__xss"), "undefined", "onerror do nome não pode executar");
       const celulasB = await cdp.evaluate("Array.from(document.querySelectorAll('#corpoCupons tr[data-cupom-id=\"C-MLB1002\"] td')).map(function(td){ return [td.getAttribute('data-label')||'', td.textContent.trim()]; })");
       const mapa = Object.fromEntries(celulasB);
-      for (const rotulo of ["Código", "Desconto", "Mínimo", "Teto", "Orçamento / saldo", "Usos", "Vigência"]) {
+      for (const rotulo of ["Desconto concedido", "Desconto", "Mínimo", "Teto", "Orçamento / saldo", "Usos", "Vigência"]) {
         assert.strictEqual(mapa[rotulo], "—", `${rotulo} com null deveria ser —, veio ${JSON.stringify(mapa[rotulo])}`);
       }
+      assert.ok(!Object.prototype.hasOwnProperty.call(mapa, "Código"), "a coluna Código saiu da tabela");
+      assert.ok(Object.prototype.hasOwnProperty.call(mapa, "No período"), "a coluna No período deveria existir");
       assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1002\"] .cpn-selo-exclusivo').textContent"), "Exclusivo Minha página");
       // ADENDO 4: exclusivo null (audiência desconhecida) não mostra o selo "Exclusivo".
       assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1003\"]') !== null && document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1003\"] .cpn-selo-exclusivo') === null"), true, "exclusivo null não pode ter selo Exclusivo");
@@ -738,6 +933,270 @@ async function run() {
       assert.ok(await cdp.evaluate(semRolagemDetalhe), "o detalhe rola na horizontal no estreito");
       await cdp.evaluate("document.getElementById('btnDetalheFechar').click()");
       await waitFor(cdp, "document.getElementById('cardDetalhe').hidden", "detalhe não fechou no estreito");
+    });
+
+    // ===================== ADENDO 5 §D (A5-FE) =====================
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+
+    await check("ADENDO 5: coluna Desconto concedido no lugar de Código (cabeçalho e cartão mobile), 6648 → R$ 6.648,00 + N usos, null → — e código segue no detalhe", async () => {
+      await cdp.evaluate("window.__setCtx(41, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 3", "conta 41 não carregou para o teste de desconto concedido");
+      const ths = await cdp.evaluate("Array.from(document.querySelectorAll('.cpn-tabela thead th')).map(function(th){ return th.textContent.trim(); })");
+      assert.ok(ths.includes("Desconto concedido"), "cabeçalho deveria ter Desconto concedido: " + JSON.stringify(ths));
+      assert.ok(ths.includes("No período"), "cabeçalho deveria ter No período: " + JSON.stringify(ths));
+      assert.ok(!ths.includes("Código"), "cabeçalho não pode mais ter Código: " + JSON.stringify(ths));
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1001\"] td[data-label=\"Desconto concedido\"]').getAttribute('data-label')"), "Desconto concedido", "cartão mobile deve usar data-label Desconto concedido");
+      const celula = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1001\"] td[data-label=\"Desconto concedido\"]').textContent");
+      assert.match(celula, /R\$\s?6\.648,00/);
+      assert.match(celula, /12 usos/);
+      assert.match(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1001\"] td[data-label=\"Desconto concedido\"] .cpn-valor__principal').getAttribute('title')"), /desde o início do cupom/);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1002\"] td[data-label=\"Desconto concedido\"]').textContent.trim()"), "—");
+      // Aviso da lista com HTML não cria elementos.
+      assert.match(await $t("#avisoLista"), /<img src=x onerror=/);
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#avisoLista img').length"), 0, "aviso de lista com HTML não pode criar <img>");
+      assert.strictEqual(await cdp.evaluate("typeof window.__xssLista"), "undefined", "onerror do aviso de lista não pode executar");
+      // Código continua no detalhe.
+      await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB1001\"] [data-acao=detalhe]').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').classList.contains('is-open') && /Cupom de inverno/.test(document.getElementById('detalheCabecalho').textContent)", "detalhe da conta 41 não abriu");
+      const det = await $t("#detalheCabecalho");
+      assert.match(det, /Código/);
+      assert.match(det, /INVERNO10/);
+      await cdp.evaluate("document.getElementById('btnDetalheFechar').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').hidden", "detalhe não fechou");
+    });
+
+    await check("ADENDO 5: período padrão 30 dias (de=hoje-29, ate=hoje BRT), atalho 7 dias, personalizado inválido sem requisição, sessionStorage por conta e restauração", async () => {
+      const calls41 = chamadasDesempenho(41);
+      assert.ok(calls41.length >= 1, "deveria existir requisição de desempenho da conta 41");
+      assert.strictEqual(calls41[0], "GET /api/cupons/contas/41/desempenho?de=" + D29 + "&ate=" + HOJE, "1ª requisição de desempenho deveria ser o padrão de 30 dias: " + calls41[0]);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoDe').value"), D29);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoAte').value"), HOJE);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"30\"]').getAttribute('aria-pressed')"), "true");
+      assert.strictEqual(await $t("#periodoRotulo"), dataIsoBr(D29) + " a " + dataIsoBr(HOJE));
+      assert.strictEqual(await cdp.evaluate("localStorage.getItem('vf:cupons:periodo:41')"), null, "período não pode ir para localStorage");
+
+      const antes7 = chamadasDesempenho(41).length;
+      const listas41Antes = chamadasLista(41).length;
+      await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"7\"]').click()");
+      await waitChamada((c) => c === "GET /api/cupons/contas/41/desempenho?de=" + D6 + "&ate=" + HOJE, "atalho 7 dias não refez a consulta com o par certo");
+      await sleep(80);
+      assert.strictEqual(chamadasDesempenho(41).length, antes7 + 1, "atalho 7 dias deveria gerar exatamente 1 requisição");
+      assert.strictEqual(chamadasLista(41).length, listas41Antes, "mudar o período não pode refazer a lista de cupons");
+      const salvo7 = JSON.parse(await cdp.evaluate("sessionStorage.getItem('vf:cupons:periodo:41')") || "null");
+      assert.deepStrictEqual(salvo7, { de: D6, ate: HOJE });
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoDe').value"), D6);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"7\"]').getAttribute('aria-pressed')"), "true");
+      assert.strictEqual(await $t("#periodoRotulo"), dataIsoBr(D6) + " a " + dataIsoBr(HOJE));
+
+      const antesInvalidos = chamadasDesempenho(41).length;
+      const casosInvalidos = [
+        [D90, HOJE, /90 dias/],
+        [HOJE, D1, /igual ou anterior/],
+        [D4, AMANHA, /futura/],
+      ];
+      for (const [de, ate, reErro] of casosInvalidos) {
+        await setVal("#periodoDe", de);
+        await setVal("#periodoAte", ate);
+        await cdp.evaluate("document.getElementById('btnAplicarPeriodo').click()");
+        await waitFor(cdp, "!document.getElementById('periodoErro').hidden && " + reErro + ".test(document.getElementById('periodoErro').textContent)", "erro de período inválido não apareceu para " + de + ".." + ate);
+      }
+      await sleep(120);
+      assert.strictEqual(chamadasDesempenho(41).length, antesInvalidos, "período inválido não pode gerar requisição de desempenho");
+      assert.deepStrictEqual(JSON.parse(await cdp.evaluate("sessionStorage.getItem('vf:cupons:periodo:41')") || "null"), { de: D6, ate: HOJE }, "período inválido não pode sobrescrever o salvo");
+      assert.strictEqual(await $t("#periodoRotulo"), dataIsoBr(D6) + " a " + dataIsoBr(HOJE), "período ativo não pode mudar com o inválido");
+
+      const antesCustom = chamadasDesempenho(41).length;
+      await setVal("#periodoDe", D4);
+      await setVal("#periodoAte", D1);
+      await cdp.evaluate("document.getElementById('btnAplicarPeriodo').click()");
+      await waitChamada((c) => c === "GET /api/cupons/contas/41/desempenho?de=" + D4 + "&ate=" + D1, "personalizado válido não gerou requisição com o par certo");
+      await waitFor(cdp, "document.getElementById('periodoErro').hidden", "erro do período não sumiu após aplicar válido");
+      assert.strictEqual(chamadasDesempenho(41).length, antesCustom + 1);
+      assert.deepStrictEqual(JSON.parse(await cdp.evaluate("sessionStorage.getItem('vf:cupons:periodo:41')") || "null"), { de: D4, ate: D1 });
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"personalizado\"]').getAttribute('aria-pressed')"), "true");
+
+      // Troca de conta: 48 tem período próprio (padrão), 41 restaura o personalizado.
+      await cdp.evaluate("window.__setCtx(48, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 3", "conta 48 não carregou");
+      await waitChamada((c) => c === "GET /api/cupons/contas/48/desempenho?de=" + D29 + "&ate=" + HOJE, "conta 48 deveria usar o período padrão");
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoDe').value"), D29);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoAte').value"), HOJE);
+
+      await cdp.evaluate("window.__setCtx(41, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 3", "conta 41 não voltou");
+      await waitChamada((c) => c === "GET /api/cupons/contas/41/desempenho?de=" + D4 + "&ate=" + D1, "período personalizado da conta 41 não foi restaurado");
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoDe').value"), D4);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('periodoAte').value"), D1);
+      assert.strictEqual(await $t("#periodoRotulo"), dataIsoBr(D4) + " a " + dataIsoBr(D1));
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"personalizado\"]').getAttribute('aria-pressed')"), "true");
+      assert.strictEqual(await cdp.evaluate("Object.keys(localStorage).filter(function(k){ return k.indexOf('vf:cupons:periodo') === 0; }).length"), 0, "nada de período em localStorage");
+    });
+
+    await check("ADENDO 5: No período associa por dígitos e por id exato; regra do zero não parcial → R$ 0,00; cartão Desconto concedido no período com total e rótulo", async () => {
+      await cdp.evaluate("window.__setCtx(48, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 3", "conta 48 não carregou");
+      await waitFor(cdp, "/R\\$\\s?120,50/.test(document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB6300311\"] td.cpn-col-periodo').textContent)", "associação por dígitos (6300311) não preencheu a célula");
+      const celA = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB6300311\"] td.cpn-col-periodo').textContent");
+      assert.match(celA, /R\$\s?120,50/);
+      assert.match(celA, /3 pedidos/);
+      const celB = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB8001\"] td.cpn-col-periodo').textContent");
+      assert.match(celB, /R\$\s?50,00/, "associação por id exato deveria preencher");
+      assert.match(celB, /2 pedidos/);
+      const celC = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB8002\"] td.cpn-col-periodo').textContent");
+      assert.match(celC, /R\$\s?0,00/, "regra do zero (tudo associado, não parcial) deveria mostrar R$ 0,00");
+      assert.match(celC, /0 pedidos/);
+      const card = await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"]').textContent");
+      assert.match(card, /Desconto concedido no período/);
+      assert.match(card, /R\$\s?170,50/);
+      assert.match(card, new RegExp(dataIsoBr(D29).replace(/\//g, "\\/") + " a " + dataIsoBr(HOJE).replace(/\//g, "\\/")), "cartão deveria ter o rótulo do período");
+    });
+
+    await check("ADENDO 5: desempenho parcial → aviso, regra do zero desligada (—) e aviso com HTML é texto", async () => {
+      await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"7\"]').click()");
+      await waitFor(cdp, "/R\\$\\s?10,00/.test(document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB6300311\"] td.cpn-col-periodo').textContent)", "período parcial não atualizou a célula associada");
+      const celA = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB6300311\"] td.cpn-col-periodo').textContent");
+      assert.match(celA, /1 pedido/);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB8001\"] td.cpn-col-periodo').textContent.trim()"), "—", "parcial deve desligar a regra do zero");
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLB8002\"] td.cpn-col-periodo').textContent.trim()"), "—");
+      const avisos = await $t("#avisoDesempenho");
+      assert.match(avisos, /parciais/);
+      assert.match(avisos, /<img src=x onerror=/);
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#avisoDesempenho img').length"), 0, "aviso de desempenho com HTML não pode criar <img>");
+      assert.strictEqual(await cdp.evaluate("typeof window.__xssAviso"), "undefined", "onerror do aviso de desempenho não pode executar");
+      const card = await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"]').textContent");
+      assert.match(card, /R\$\s?10,00/);
+      assert.match(card, new RegExp(dataIsoBr(D6).replace(/\//g, "\\/") + " a " + dataIsoBr(HOJE).replace(/\//g, "\\/")));
+    });
+
+    await check("ADENDO 5: nada associado com total > 0 → células —, aviso de associação e lista intacta", async () => {
+      await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"15\"]').click()");
+      await waitFor(cdp, "/R\\$\\s?77,00/.test(document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"]').textContent)", "total do período de 15 dias não chegou ao cartão");
+      await waitFor(cdp, "/Não foi possível associar/.test(document.getElementById('avisoDesempenho').textContent)", "aviso de não associação não apareceu");
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length"), 3, "lista deve continuar intacta");
+      const celulas = await cdp.evaluate("Array.from(document.querySelectorAll('#corpoCupons td.cpn-col-periodo')).map(function(td){ return td.textContent.trim(); })");
+      assert.deepStrictEqual(celulas, ["—", "—", "—"]);
+    });
+
+    await check("ADENDO 5: erro 502 no desempenho → lista intacta, células — e aviso", async () => {
+      await cdp.evaluate("window.__setCtx(49, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 1", "conta 49 não carregou a lista");
+      await waitFor(cdp, "/Falha ao consultar o desempenho/.test(document.getElementById('avisoDesempenho').textContent)", "aviso do erro 502 de desempenho não apareceu");
+      await waitFor(cdp, "document.querySelector('#corpoCupons td.cpn-col-periodo').textContent.trim() === '—'", "célula do período deveria ficar — no erro");
+      const texto = await cdp.evaluate("document.querySelector('#corpoCupons').textContent");
+      assert.match(texto, /Cupom erro desempenho/);
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length"), 1);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"] .vf-kpi__value').textContent"), "—");
+    });
+
+    await check("ADENDO 5: Shopee → Período indisponível na Shopee nas células e cartão —", async () => {
+      await cdp.evaluate("window.__setCtx(51, 'shopee')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 1", "conta 51 Shopee não carregou");
+      await waitFor(cdp, "document.querySelector('#corpoCupons td.cpn-col-periodo').textContent.trim() === 'Período indisponível na Shopee'", "célula Shopee deveria mostrar Período indisponível na Shopee");
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"] .vf-kpi__value').textContent"), "—");
+      assert.match(await $t("#avisoDesempenho"), /Período indisponível na Shopee/);
+      assert.match(await $t("#periodoRotulo"), new RegExp(dataIsoBr(D29).replace(/\//g, "\\/") + " a " + dataIsoBr(HOJE).replace(/\//g, "\\/")));
+    });
+
+    await check("ADENDO 5: corrida de desempenho — resposta atrasada do período/conta anterior não sobrescreve a atual", async () => {
+      await cdp.evaluate("window.__setCtx(50, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 1", "conta 50 não carregou");
+      await waitChamada((c) => c === "GET /api/cupons/contas/50/desempenho?de=" + D29 + "&ate=" + HOJE, "desempenho padrão da conta 50 não saiu");
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#corpoCupons td.cpn-col-periodo').textContent.trim()"), "carregando…", "célula deveria mostrar carregando… durante a consulta");
+      await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"7\"]').click()");
+      await waitChamada((c) => c === "GET /api/cupons/contas/50/desempenho?de=" + D6 + "&ate=" + HOJE, "desempenho de 7 dias da conta 50 não saiu");
+      await waitFor(cdp, "/R\\$\\s?999,99/.test(document.querySelector('#corpoCupons td.cpn-col-periodo').textContent)", "resultado novo (7 dias) não apareceu");
+      await sleep(1100);
+      const cardDepois = await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"]').textContent");
+      const celulaDepois = await cdp.evaluate("document.querySelector('#corpoCupons td.cpn-col-periodo').textContent");
+      assert.match(cardDepois, /R\$\s?999,99/, "resposta velha (período anterior) sobrescreveu o cartão");
+      assert.doesNotMatch(cardDepois, /111,11/);
+      assert.match(celulaDepois, /R\$\s?999,99/, "resposta velha (período anterior) sobrescreveu a célula");
+      assert.doesNotMatch(celulaDepois, /111,11/);
+
+      // Corrida entre contas: 15 dias da conta 50 atrasa e a conta 51 assume.
+      CENARIO.desempenho[50] = async ({ de, ate }) => {
+        await sleep(900);
+        return { body: desempenhoMeli(de, ate, { "C-MLB5000": { desconto_periodo: 555.55, pedidos_periodo: 5 } }, { desconto_periodo: 555.55, pedidos_periodo: 5 }, false, []) };
+      };
+      await cdp.evaluate("document.querySelector('#periodoAtalhos [data-periodo=\"15\"]').click()");
+      await waitChamada((c) => c === "GET /api/cupons/contas/50/desempenho?de=" + D14 + "&ate=" + HOJE, "desempenho atrasado de 15 dias da conta 50 não saiu");
+      await cdp.evaluate("window.__setCtx(51, 'shopee')");
+      await waitFor(cdp, "document.querySelector('#corpoCupons td.cpn-col-periodo') && document.querySelector('#corpoCupons td.cpn-col-periodo').textContent.trim() === 'Período indisponível na Shopee'", "conta 51 não assumiu depois da troca");
+      await sleep(1100);
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"] .vf-kpi__value').textContent"), "—");
+      assert.doesNotMatch(await cdp.evaluate("document.getElementById('resumoCupons').textContent + ' ' + document.getElementById('corpoCupons').textContent"), /555,55/, "resposta atrasada da conta anterior vazou para a conta atual");
+    });
+
+    await check("ADENDO 5: exclusivo com ações do servidor — risco + checkbox obrigatório, Confirmar desabilitado, executar com confirmacaoReforcada:true, avisos de renovação e recusa ML", async () => {
+      await cdp.evaluate("window.__setCtx(53, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 1 && !document.getElementById('btnCriarCupom').disabled", "conta 53 exclusiva não carregou");
+      const textoLinha = await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLBEXC01\"]').textContent");
+      assert.match(textoLinha, /Exclusivo Minha página/);
+      assert.doesNotMatch(textoLinha, /não permite/i, "não pode haver nota preventiva 'não permite'");
+      await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLBEXC01\"] [data-acao=detalhe]').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').classList.contains('is-open') && /Cupom seguidores/.test(document.getElementById('detalheCabecalho').textContent)", "detalhe do exclusivo não abriu");
+      assert.strictEqual(await cdp.evaluate("document.getElementById('detalheAcoes').hidden"), false, "botões deveriam vir das ações do servidor");
+      assert.strictEqual(await cdp.evaluate("document.getElementById('btnDetalheEditar').hidden"), false);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('btnDetalheEncerrar').hidden"), false);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('btnDetalheExcluir').hidden"), true);
+      assert.strictEqual(await cdp.evaluate("document.getElementById('detalheNotaLeitura').hidden"), true, "exclusivo não é mais somente leitura no front");
+      assert.doesNotMatch(await $t("#detalheCabecalho"), /não permite/i);
+
+      const execsAntes = escritasDe(/\/contas\/53\/executar$/, 53).length;
+      await cdp.evaluate("document.getElementById('btnDetalheEncerrar').click()");
+      await waitFor(cdp, "Boolean(document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]'))", "revisão do exclusivo não apareceu");
+      const rev = await $t("#opPainel");
+      assert.match(rev, /Cupom exclusivo \(seguidores, carrinho abandonado etc\.\): a alteração afeta compradores reais\./);
+      assert.match(rev, /Encerrar\/excluir interrompe a renovação automática\./);
+      assert.match(rev, /Entendo que esta alteração afeta compradores reais/);
+      assert.match(rev, /<img src=x onerror=/);
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#opPainel img').length"), 0, "aviso/risco do preparar com HTML não pode criar <img>");
+      assert.strictEqual(await cdp.evaluate("typeof window.__xssPrep"), "undefined", "onerror do preparar não pode executar");
+      assert.doesNotMatch(rev, /não permite/i, "revisão não pode trazer nota preventiva 'não permite'");
+      assert.strictEqual(await cdp.evaluate("document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').disabled"), true, "Confirmar deve começar desabilitado sem marcar o checkbox");
+      await cdp.evaluate("document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').click()");
+      await sleep(120);
+      assert.strictEqual(escritasDe(/\/contas\/53\/executar$/, 53).length, execsAntes, "Confirmar desabilitado não pode enviar executar");
+      await cdp.evaluate("document.querySelector('#opPainel [data-cpn-confirmo]').click()");
+      await waitFor(cdp, "document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').disabled === false", "Confirmar não habilitou após marcar o checkbox");
+      await cdp.evaluate("document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').hidden && /Cupom encerrado\\./.test(document.getElementById('avisoOperacao').textContent)", "encerramento do exclusivo não concluiu");
+      const execs = escritasDe(/\/contas\/53\/executar$/, 53);
+      assert.strictEqual(execs.length, execsAntes + 1);
+      const corpoExec = execs[execs.length - 1].body;
+      assert.strictEqual(corpoExec.confirmacaoReforcada, true, "executar deveria enviar confirmacaoReforcada:true");
+      assert.match(corpoExec.idempotencyKey, /^[A-Za-z0-9_-]{8,100}$/);
+
+      // Erro de recusa do ML (422) mostra a mensagem do servidor, sem retry.
+      CENARIO.recusaExclusivo = true;
+      await waitFor(cdp, "Boolean(document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLBEXC01\"]'))", "linha do exclusivo não voltou após encerrar");
+      await cdp.evaluate("document.querySelector('#corpoCupons tr[data-cupom-id=\"C-MLBEXC01\"] [data-acao=detalhe]').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').classList.contains('is-open') && document.getElementById('detalheId').textContent === 'C-MLBEXC01' && /Cupom seguidores/.test(document.getElementById('detalheCabecalho').textContent) && !document.getElementById('btnDetalheEncerrar').hidden", "detalhe do exclusivo não reabriu");
+      await cdp.evaluate("document.getElementById('btnDetalheEncerrar').click()");
+      await waitFor(cdp, "Boolean(document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]'))", "2ª revisão do exclusivo não apareceu");
+      assert.doesNotMatch(await $t("#opPainel"), /não permite/i, "antes de executar não pode haver nota 'não permite'");
+      await cdp.evaluate("document.querySelector('#opPainel [data-cpn-confirmo]').click()");
+      await waitFor(cdp, "document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').disabled === false", "Confirmar (2ª) não habilitou");
+      const execsAntesErro = escritasDe(/\/contas\/53\/executar$/, 53).length;
+      await cdp.evaluate("document.querySelector('#opPainel [data-cpn-acao=\"confirmar\"]').click()");
+      await waitFor(cdp, "/O Mercado Livre não permite alterar este cupom pela API; use o Seller Center\\./.test(document.getElementById('opPainel').textContent)", "mensagem do servidor de ML_CUPOM_EXCLUSIVO_RECUSADO não apareceu");
+      assert.match(await $t("#opPainel"), /\[ML_CUPOM_EXCLUSIVO_RECUSADO\]/);
+      await sleep(350);
+      assert.strictEqual(escritasDe(/\/contas\/53\/executar$/, 53).length, execsAntesErro + 1, "recusa não pode ter retry automático");
+      CENARIO.recusaExclusivo = false;
+      await cdp.evaluate("document.getElementById('btnDetalheFechar').click()");
+      await waitFor(cdp, "document.getElementById('cardDetalhe').hidden", "detalhe não fechou após recusa");
+    });
+
+    await check("ADENDO 5: associação ambígua (C-MLB6300311 e C-ABC6300311 na mesma chave 6300311) → ambos —, sem R$ 0,00 e aviso de associação", async () => {
+      await cdp.evaluate("window.__setCtx(54, 'meli')");
+      await waitFor(cdp, "document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length === 2", "conta 54 não carregou");
+      await waitFor(cdp, "/R\\$\\s?10,00/.test(document.querySelector('#resumoCupons [data-kpi=\"desconto_periodo\"]').textContent)", "total de 10,00 não chegou ao cartão da conta 54");
+      await waitFor(cdp, "/Não foi possível associar o desconto do período a cada cupom/.test(document.getElementById('avisoDesempenho').textContent)", "aviso de associação ambígua não apareceu");
+      const celulas = await cdp.evaluate("Array.from(document.querySelectorAll('#corpoCupons td.cpn-col-periodo')).map(function(td){ return td.textContent.trim(); })");
+      assert.deepStrictEqual(celulas, ["—", "—"], "cupons que compartilham a chave ambígua não podem receber valor");
+      assert.doesNotMatch(await cdp.evaluate("document.querySelector('#corpoCupons').textContent"), /R\$\s?0,00/, "zero real não pode ser exibido com associação ambígua");
+      assert.strictEqual(await cdp.evaluate("document.querySelectorAll('#corpoCupons tr[data-cupom-id]').length"), 2, "lista deve continuar intacta");
     });
 
     assert.deepStrictEqual(excecoes, [], "exceções no navegador: " + excecoes.join(" | "));

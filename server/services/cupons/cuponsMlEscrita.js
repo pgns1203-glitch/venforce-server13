@@ -2,7 +2,7 @@
 // Interface: agentes/_CONTRATO-ONDA23.md §E. Regras P4: agentes/F0-A/RELATORIO.md.
 // Toda escrita obtém token válido antes e chama mlFetch com noRefresh:true +
 // timeoutMs, sem retry automático. Erros nunca carregam corpo cru nem token.
-const { erroCupons } = require("./cuponsModelo");
+const { erroCupons, ehCupomExclusivo } = require("./cuponsModelo");
 
 const TIPO_CUPOM_ML = "SELLER_COUPON_CAMPAIGN";
 
@@ -178,6 +178,22 @@ function dicaRecusaMl(data) {
     if (dica) return dica;
   }
   return null;
+}
+
+// ADENDO 5 §B: recusa do ML em PUT/DELETE de cupom exclusivo. Só traduzimos
+// quando o motivo indicar não permitido/capability/forbidden; nunca presumimos
+// a recusa antes de chamar a API.
+const REGEX_MOTIVO_EXCLUSIVO = /(not[\s_-]*allowed|not[\s_-]*permitted|not[\s_-]*authorized|capabilit|forbidden|n[ãa]o[\s_-]+permitid)/i;
+
+function motivoRecusaExclusivoMl(data) {
+  const partes = mensagensDoErroMl(data);
+  if (ehObjeto(data)) {
+    for (const campo of ["code", "reason", "error_code"]) {
+      if (typeof data[campo] === "string" && data[campo].trim()) partes.push(data[campo].trim());
+    }
+  }
+  const texto = partes.join(" | ").toLowerCase();
+  return texto ? REGEX_MOTIVO_EXCLUSIVO.test(texto) : false;
 }
 
 function ehTimeoutMl(err) {
@@ -542,7 +558,7 @@ function createCuponsMlEscrita({
     return base;
   }
 
-  function interpretarRespostaMl(resp) {
+  function interpretarRespostaMl(resp, { cupomExclusivo = false } = {}) {
     if (!resp || typeof resp !== "object") throw erroCupons("ESCRITA_INCERTA");
     if (resp.ok) return resp;
     const status = Number(resp.status);
@@ -550,13 +566,16 @@ function createCuponsMlEscrita({
     if (status === 429) throw erroCupons("MARKETPLACE_INDISPONIVEL");
     if (status >= 500) throw erroCupons("ESCRITA_INCERTA");
     if (status >= 400) {
+      if (cupomExclusivo && (status === 400 || status === 403 || status === 422) && motivoRecusaExclusivoMl(resp.data)) {
+        throw erroCupons("ML_CUPOM_EXCLUSIVO_RECUSADO");
+      }
       const dica = dicaRecusaMl(resp.data);
       throw erroCupons("ML_RECUSOU", dica ? { dica } : undefined);
     }
     throw erroCupons("MARKETPLACE_INDISPONIVEL");
   }
 
-  async function chamarMl(acesso, { method, path, body }) {
+  async function chamarMl(acesso, { method, path, body, cupomExclusivo = false }) {
     const fetchMl = obterMlFetch();
     const opcoes = { method, noRefresh: true, timeoutMs: timeoutSeguro };
     if (acesso.mlUserId) opcoes.mlUserId = acesso.mlUserId;
@@ -574,7 +593,7 @@ function createCuponsMlEscrita({
       if (code.startsWith("ML_GRANT") || code === "ML_TOKEN_EXPIRED" || status === 424) throw erroCupons("ML_SEM_GRANT");
       throw erroCupons("ESCRITA_INCERTA");
     }
-    return interpretarRespostaMl(resp);
+    return interpretarRespostaMl(resp, { cupomExclusivo });
   }
 
   async function lerCupom(conta, cupomId) {
@@ -749,6 +768,7 @@ function createCuponsMlEscrita({
       method: "PUT",
       path: `/seller-promotions/promotions/${encodeURIComponent(cupomId)}?app_version=v2`,
       body: corpo,
+      cupomExclusivo: ehCupomExclusivo(atual),
     });
     const avisos = [];
     const cupom = await relerBestEffort(conta, cupomId, avisos);
@@ -756,12 +776,14 @@ function createCuponsMlEscrita({
   }
 
   async function executarEncerrar(conta, cupomId) {
+    const atual = await lerCupom(conta, cupomId);
     const acesso = await obterAcesso(conta);
     // [VERIFICAR AO VIVO] encerrar = PUT finish_date = agora (sem pausa).
     await chamarMl(acesso, {
       method: "PUT",
       path: `/seller-promotions/promotions/${encodeURIComponent(cupomId)}?app_version=v2`,
       body: { promotion_type: TIPO_CUPOM_ML, finish_date: formatarAgoraMl(nowMs()) },
+      cupomExclusivo: ehCupomExclusivo(atual),
     });
     const avisos = [];
     const cupom = await relerBestEffort(conta, cupomId, avisos);
@@ -769,10 +791,12 @@ function createCuponsMlEscrita({
   }
 
   async function executarExcluir(conta, cupomId) {
+    const atual = await lerCupom(conta, cupomId);
     const acesso = await obterAcesso(conta);
     await chamarMl(acesso, {
       method: "DELETE",
       path: `/seller-promotions/promotions/${encodeURIComponent(cupomId)}?promotion_type=${TIPO_CUPOM_ML}&app_version=v2`,
+      cupomExclusivo: ehCupomExclusivo(atual),
     });
     const avisos = [];
     const cupom = await relerBestEffort(conta, cupomId, avisos);

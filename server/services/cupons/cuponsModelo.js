@@ -9,18 +9,22 @@ const MARKETPLACES = Object.freeze(["meli", "shopee"]);
 const STATUS_EXIBICAO = Object.freeze(["agendado", "ativo", "encerrado", "excluido", "desconhecido"]);
 const ACOES = Object.freeze(["editar", "encerrar", "excluir"]);
 
-// ADENDO 2 (21/12): audiência do cupom. Só "todos" (cupom comum, com ou sem
-// código) é gerenciável pela VenForce na v1; qualquer outra audiência — inclusive
-// desconhecida/ausente (null) — é SOMENTE LEITURA ("criar e gerenciar no Seller Center").
+// ADENDO 2 (21/12) + ADENDO 5 (22/12): audiência do cupom. No modelo genérico
+// (Shopee), só "todos" (cupom comum, com ou sem código) é gerenciável; qualquer
+// outra audiência — inclusive desconhecida/ausente (null) — é SOMENTE LEITURA.
+// No ML, a regra de escrita é a de aplicarRegraEscritaMl (§A): qualquer cupom
+// SELLER_COUPON_CAMPAIGN que não seja criado pela plataforma é gerenciável,
+// inclusive os de audiência exclusiva (com confirmação reforçada).
 const AUDIENCIAS = Object.freeze([
   "todos", "carrinho_abandonado", "novos_seguidores", "seguidores", "recompra",
   "live", "video", "afiliados", "desconhecida",
 ]);
 // Valor bruto do marketplace (minúsculo, sem espaços) → audiência do modelo.
 const MAPA_AUDIENCIA = Object.freeze({
-  // Luna Onda 1 #3: só aliases mínimos viram "todos" (habilita escrita). Nenhum
-  // está confirmado na API pública: "all" é o literal mais provável [VERIFICAR AO
-  // VIVO na Fase 4]; qualquer outro valor cai em "desconhecida" (somente leitura).
+  // Luna Onda 1 #3: só aliases mínimos viram "todos" (habilita escrita no modelo
+  // genérico). Nenhum está confirmado na API pública: "all" é o literal mais
+  // provável [VERIFICAR AO VIVO na Fase 4]; qualquer outro valor cai em
+  // "desconhecida" (somente leitura no modelo genérico; no ML vale a regra §A).
   all: "todos", todos: "todos",
   abandoned_cart: "carrinho_abandonado", abandoned_carts: "carrinho_abandonado", cart_abandonment: "carrinho_abandonado",
   new_followers: "novos_seguidores", new_follower: "novos_seguidores",
@@ -33,7 +37,8 @@ const MAPA_AUDIENCIA = Object.freeze({
 const MOTIVO_SOMENTE_LEITURA = Object.freeze({
   audiencia: "Cupom exclusivo: criar e gerenciar no Seller Center do marketplace.",
   plataforma: "Cupom criado pelo marketplace: não pode ser alterado pela integração.",
-  // ADENDO 3 (decisão c): no ML só cupons criados pela VenForce são editáveis.
+  // Legado (ADENDO 3 c, substituído pelo ADENDO 5 §A): não é mais atribuído
+  // pela regra de escrita do ML; mantido apenas para compatibilidade de chave.
   seller_center: "Cupom não criado pela VenForce: gerenciar no Seller Center do Mercado Livre.",
 });
 
@@ -64,6 +69,7 @@ const ERROS = Object.freeze({
   PARAMETRO_INVALIDO: [400, "Parâmetro inválido."],
   CUPOM_NAO_ENCONTRADO: [404, "Cupom não encontrado nesta conta."],
   ML_RECUSOU: [422, "O Mercado Livre recusou a operação."],
+  ML_CUPOM_EXCLUSIVO_RECUSADO: [422, "O Mercado Livre não permite alterar este cupom pela API; use o Seller Center."],
   SHOPEE_RECUSOU: [422, "A Shopee recusou a operação."],
   MARKETPLACE_INDISPONIVEL: [502, "O marketplace não respondeu como esperado. Tente de novo em instantes."],
   // Onda 3 — escritas (ADENDO 3)
@@ -76,6 +82,7 @@ const ERROS = Object.freeze({
   OPERACAO_DIVERGENTE: [409, "O cupom mudou desde a preparação. Revise e prepare de novo."],
   OPERACAO_EM_ANDAMENTO: [409, "Já existe uma operação em andamento para esta conta. Aguarde."],
   OPERACAO_JA_FINALIZADA: [409, "Esta operação já foi finalizada."],
+  CONFIRMACAO_REFORCADA_OBRIGATORIA: [400, "Confirme que entende o impacto em compradores reais."],
   CUPOM_JA_EXISTE: [409, "Já existe um cupom com este nome/código nesta conta. Confira a lista."],
   ESCRITA_INCERTA: [504, "Sem confirmação do marketplace: o cupom pode ter sido alterado/criado. Confira a lista antes de tentar de novo."],
   SCHEMA_INDISPONIVEL: [503, "Registro de operações indisponível no momento. Tente de novo em instantes."],
@@ -166,16 +173,20 @@ function resolverAudiencia({ bruto, nome } = {}) {
   return { audiencia: "desconhecida", audiencia_bruta: null, audiencia_origem: null };
 }
 
-// ADENDO 4 (22/12): audiências CONHECIDAS e diferentes de "todos". Só estas
-// marcam exclusivo e bloqueiam a escrita no ML. "desconhecida"/null = sem
-// informação: exclusivo null e, no ML, quem decide é criado_pela_venforce.
+// ADENDO 4 (22/12) + ADENDO 5 (22/12): audiências CONHECIDAS e diferentes de
+// "todos". No ML estas audiências (ou exclusivo_minha_pagina === true) marcam
+// `exclusivo: true` e exigem confirmação reforçada no preparar/executar; não
+// impedem mais a escrita. "desconhecida"/null = sem informação (exclusivo false
+// na regra do ML, exclusivo_minha_pagina null no modelo genérico).
 const AUDIENCIAS_EXCLUSIVAS = AUDIENCIAS.filter((a) => a !== "todos" && a !== "desconhecida");
 
 function boolOuNull(v) {
   return v === true || v === false ? v : null;
 }
 
-// Escrita v1 só para cupom comum (audiência "todos") que não foi criado pela plataforma.
+// Modelo genérico (fail-closed, usado por montarCupom/Shopee): escrita só para
+// cupom comum (audiência "todos") que não foi criado pela plataforma. No ML a
+// regra de escrita é aplicarRegraEscritaMl (§A).
 function somenteLeituraPor({ audiencia = null, criadoPelaPlataforma = false } = {}) {
   if (criadoPelaPlataforma) return "plataforma";
   if (audiencia !== "todos") return "audiencia";
@@ -193,23 +204,30 @@ function escritaHabilitada(env = process.env) {
   return Boolean(env) && env.CUPONS_ESCRITA_HABILITADA === "true";
 }
 
-// ADENDO 3 (decisão c): no ML, ações só para cupom criado pela VenForce
-// (registrado em cupons_operacoes como criar concluído, mesma conta+id) e cuja
-// audiência lida não seja CONHECIDA e diferente de "todos" (null/"desconhecida"
-// = sem informação, aceita — ADENDO 4; pista pelo nome "seguidores" etc. bloqueia). Plataforma bloqueia sempre.
+// ADENDO 5 §A (substitui ADENDO 3 c e o bloqueio por audiência):
+// - criado_pela_plataforma === true → somente leitura, motivo plataforma, sem ações.
+// - Senão, QUALQUER audiência (inclusive exclusiva/desconhecida/null) e qualquer
+//   origem → gerenciável: ações do status_exibicao (agendado: editar/excluir;
+//   ativo: editar/encerrar; demais: []).
+// - `criado_pela_venforce` fica só informativo; `exclusivo` e `confirmacao_reforcada`
+//   (boolean) indicam cupom exclusivo (audiência exclusiva ou capability).
 // Outros marketplaces: devolve o cupom como veio. Nunca muta a entrada.
+function ehCupomExclusivo(cupom) {
+  if (!cupom || typeof cupom !== "object") return false;
+  return AUDIENCIAS_EXCLUSIVAS.includes(cupom.audiencia) || cupom.exclusivo_minha_pagina === true;
+}
+
 function aplicarRegraEscritaMl(cupom, { criadoPelaVenforce = false } = {}) {
   if (!cupom || cupom.marketplace !== "meli") return cupom;
-  const out = { ...cupom, criado_pela_venforce: criadoPelaVenforce === true };
+  const exclusivo = ehCupomExclusivo(cupom);
+  const out = {
+    ...cupom,
+    criado_pela_venforce: criadoPelaVenforce === true,
+    exclusivo,
+    confirmacao_reforcada: exclusivo,
+  };
   if (cupom.criado_pela_plataforma === true) {
     return { ...out, somente_leitura: true, motivo_somente_leitura: MOTIVO_SOMENTE_LEITURA.plataforma, acoes: [] };
-  }
-  if (criadoPelaVenforce !== true) {
-    return { ...out, somente_leitura: true, motivo_somente_leitura: MOTIVO_SOMENTE_LEITURA.seller_center, acoes: [] };
-  }
-  // ADENDO 4: só audiência conhecida não-"todos" (ou exclusivo explícito) bloqueia.
-  if (AUDIENCIAS_EXCLUSIVAS.includes(cupom.audiencia) || cupom.exclusivo_minha_pagina === true) {
-    return { ...out, somente_leitura: true, motivo_somente_leitura: MOTIVO_SOMENTE_LEITURA.audiencia, acoes: [] };
   }
   return { ...out, somente_leitura: false, motivo_somente_leitura: null, acoes: [...(ACOES_POR_STATUS[cupom.status_exibicao] || [])] };
 }
@@ -234,6 +252,13 @@ function montarCupom(c = {}) {
     : audiencia === "todos" ? false
       : AUDIENCIAS_EXCLUSIVAS.includes(audiencia) ? true : null;
   const motivo = somenteLeituraPor({ audiencia, criadoPelaPlataforma });
+  const orcamento = numeroOuNull(c.orcamento);
+  const saldo = numeroOuNull(c.saldo);
+  // ADENDO 5 §A: desconto concedido = orçamento - saldo (fato visto), só quando
+  // ambos são números finitos e o resultado é >= 0; ausente/inconsistente é null.
+  const descontoConcedido = orcamento !== null && saldo !== null && orcamento - saldo >= 0
+    ? Math.round((orcamento - saldo) * 100) / 100
+    : null;
   return {
     marketplace,
     id,
@@ -246,8 +271,9 @@ function montarCupom(c = {}) {
     // ADENDO 2: nomes canônicos. Aceita os nomes antigos (teto/minimo) na entrada.
     desconto_maximo: numeroOuNull(c.desconto_maximo !== undefined ? c.desconto_maximo : c.teto),
     valor_minimo: numeroOuNull(c.valor_minimo !== undefined ? c.valor_minimo : c.minimo),
-    orcamento: numeroOuNull(c.orcamento),
-    saldo: numeroOuNull(c.saldo),
+    orcamento,
+    saldo,
+    desconto_concedido: descontoConcedido,
     usos: numeroOuNull(c.usos),
     limite_usos: numeroOuNull(c.limite_usos),
     inicio: dataOuNull(c.inicio),
@@ -296,6 +322,7 @@ module.exports = {
   audienciaPorNome,
   resolverAudiencia,
   somenteLeituraPor,
+  ehCupomExclusivo,
   boolOuNull,
   ERROS,
   CuponsError,

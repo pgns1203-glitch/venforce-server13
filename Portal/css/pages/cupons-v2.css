@@ -34,6 +34,30 @@
 .vf-page-cupons .cpn-msg ul { margin: var(--vf-sp-2) 0 0 18px; padding: 0; }
 .vf-page-cupons .cpn-drawer__body .cpn-avisos { padding: 0; }
 
+/* ---------- seletor de período do desempenho ---------- */
+.vf-page-cupons .cpn-periodo { display: flex; flex-direction: column; gap: var(--vf-sp-2); padding: var(--vf-sp-3) var(--vf-sp-4); border-bottom: 1px solid var(--vf-border); min-width: 0; }
+.vf-page-cupons .cpn-periodo__linha { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--vf-sp-2); min-width: 0; }
+.vf-page-cupons .cpn-periodo__rotulo { font-size: var(--vf-fs-sm); font-weight: var(--vf-fw-semibold); color: var(--vf-text); overflow-wrap: anywhere; }
+.vf-page-cupons .cpn-periodo__controles { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--vf-sp-3); min-width: 0; }
+.vf-page-cupons .cpn-periodo__atalhos { display: flex; flex-wrap: wrap; gap: var(--vf-sp-1); min-width: 0; }
+.vf-page-cupons .cpn-periodo__atalho.is-ativo,
+.vf-page-cupons .cpn-periodo__atalho[aria-pressed="true"] { background: var(--vf-primary-soft); color: var(--vf-primary-strong); border-color: var(--vf-primary-border); }
+.vf-page-cupons .cpn-periodo__custom { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--vf-sp-2); min-width: 0; }
+.vf-page-cupons .cpn-periodo__campo { flex: 0 1 140px; min-width: 0; }
+.vf-page-cupons .cpn-periodo__campo .vf-input { width: 100%; min-width: 0; }
+.vf-page-cupons .cpn-periodo__erro { font-size: var(--vf-fs-xs); font-weight: var(--vf-fw-semibold); color: var(--vf-danger-strong); overflow-wrap: anywhere; }
+.vf-page-cupons .cpn-periodo .cpn-hint { margin: 0; }
+.vf-page-cupons .cpn-carregando-periodo { font-size: var(--vf-fs-xs); color: var(--vf-text-muted); }
+.vf-page-cupons .cpn-periodo-valor .cpn-sub { text-align: right; }
+.vf-page-cupons .cpn-indisponivel { font-size: var(--vf-fs-xs); color: var(--vf-text-muted); }
+.vf-page-cupons .cpn-kpi__sub { text-align: left; }
+
+/* ---------- confirmação reforçada (cupom exclusivo) ---------- */
+.vf-page-cupons .cpn-confirmacao-reforcada { padding: var(--vf-sp-3); border: 1px solid var(--vf-border-strong); border-radius: var(--vf-radius-sm); background: var(--vf-danger-bg); min-width: 0; }
+.vf-page-cupons .cpn-check { display: flex; align-items: flex-start; gap: var(--vf-sp-2); font-size: var(--vf-fs-sm); font-weight: var(--vf-fw-semibold); color: var(--vf-text); line-height: var(--vf-lh-snug); cursor: pointer; }
+.vf-page-cupons .cpn-check input { flex: 0 0 auto; width: 16px; height: 16px; margin: 2px 0 0; }
+.vf-page-cupons .cpn-check__texto { min-width: 0; overflow-wrap: anywhere; }
+
 /* ---------- filtros ---------- */
 .vf-page-cupons .cpn-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--vf-sp-3); padding: var(--vf-sp-3) var(--vf-sp-4); border-bottom: 1px solid var(--vf-border); }
 .vf-page-cupons .cpn-filtro { flex: 0 1 150px; min-width: 120px; }

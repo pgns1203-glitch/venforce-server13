@@ -11,6 +11,10 @@
   var NOTA_ESCRITA_OFF = "Edição de cupons ainda não liberada neste ambiente";
   var AVISO_MARGEM = "O cupom se soma às promoções ativas; confira a margem.";
   var AVISO_INCERTO = "Pode ter sido aplicado; confira a lista antes de tentar de novo.";
+  var AVISO_PARCIAL = "Período com muitos pedidos: valores parciais.";
+  var AVISO_NAO_ASSOCIADO = "Não foi possível associar o desconto do período a cada cupom (a confirmar)";
+  var AVISO_PERIODO_SHOPEE = "Período indisponível na Shopee";
+  var COLUNAS = 11;
 
   var token = localStorage.getItem(STORAGE_KEY);
   if (!token) { window.location.replace("index.html"); return; }
@@ -23,7 +27,7 @@
 
   var state = {
     contaGen: 0,
-    seq: { status: 0, lista: 0, detalhe: 0, op: 0 },
+    seq: { status: 0, lista: 0, detalhe: 0, op: 0, desempenho: 0 },
     contaId: null,
     marketplace: null,
     pronto: false,
@@ -36,6 +40,12 @@
     avisosLista: [],
     truncado: false,
     erroLista: false,
+    listaCarregada: false,
+    periodo: { de: null, ate: null },
+    periodoErro: null,
+    desempenho: null,
+    desempenhoPendente: false,
+    desempenhoCtl: null,
     detalheId: null,
     detalhe: null,
     op: null,
@@ -148,6 +158,90 @@
     return inputLocalDe(d);
   }
 
+  // ---------- período (datas de calendário em America/Sao_Paulo) ----------
+  function hojeBrtIso() {
+    try {
+      var partes = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+      }).format(new Date());
+      if (/^\d{4}-\d{2}-\d{2}$/.test(partes)) return partes;
+    } catch (e) { /* fallback abaixo */ }
+    var agora = new Date();
+    return agora.getFullYear() + "-" + pad2(agora.getMonth() + 1) + "-" + pad2(agora.getDate());
+  }
+  function dataIsoReal(iso) {
+    if (typeof iso !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+    var p = iso.split("-");
+    var y = Number(p[0]), m = Number(p[1]), d = Number(p[2]);
+    if (!isFinite(y) || !isFinite(m) || !isFinite(d)) return false;
+    var dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+  function addDiasIso(iso, delta) {
+    var p = iso.split("-");
+    var dt = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + delta));
+    return dt.getUTCFullYear() + "-" + pad2(dt.getUTCMonth() + 1) + "-" + pad2(dt.getUTCDate());
+  }
+  function diffDiasIso(de, ate) {
+    var pd = de.split("-"), pa = ate.split("-");
+    var a = Date.UTC(Number(pd[0]), Number(pd[1]) - 1, Number(pd[2]));
+    var b = Date.UTC(Number(pa[0]), Number(pa[1]) - 1, Number(pa[2]));
+    return Math.round((b - a) / 86400000);
+  }
+  function atalhoParaPeriodo(atalho, hoje) {
+    if (atalho === "7") return { de: addDiasIso(hoje, -6), ate: hoje };
+    if (atalho === "15") return { de: addDiasIso(hoje, -14), ate: hoje };
+    if (atalho === "mes") return { de: hoje.slice(0, 8) + "01", ate: hoje };
+    return { de: addDiasIso(hoje, -29), ate: hoje };
+  }
+  function periodoPadrao() { return atalhoParaPeriodo("30", hojeBrtIso()); }
+  function validarPeriodo(de, ate) {
+    if (!dataIsoReal(de) || !dataIsoReal(ate)) return { ok: false, erro: "Informe datas válidas (de e até)." };
+    if (de > ate) return { ok: false, erro: "A data inicial deve ser igual ou anterior à data final." };
+    var hoje = hojeBrtIso();
+    if (ate > hoje) return { ok: false, erro: "A data final não pode ser futura." };
+    if (diffDiasIso(de, ate) > 89) return { ok: false, erro: "O período máximo é de 90 dias." };
+    return { ok: true };
+  }
+  function chavePeriodo(contaId) { return "vf:cupons:periodo:" + String(contaId); }
+  function carregarPeriodoSalvo(contaId) {
+    try {
+      var bruto = window.sessionStorage.getItem(chavePeriodo(contaId));
+      if (!bruto) return null;
+      var obj = JSON.parse(bruto);
+      if (!obj || !obj.de || !obj.ate) return null;
+      if (!validarPeriodo(obj.de, obj.ate).ok) return null;
+      return { de: String(obj.de), ate: String(obj.ate) };
+    } catch (e) { return null; }
+  }
+  function salvarPeriodo(contaId, periodo) {
+    try {
+      window.sessionStorage.setItem(chavePeriodo(contaId), JSON.stringify({ de: periodo.de, ate: periodo.ate }));
+    } catch (e) { /* armazenamento indisponível */ }
+  }
+  function dataIsoTexto(iso) {
+    if (!dataIsoReal(iso)) return "—";
+    var p = iso.split("-");
+    try {
+      return new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })
+        .format(new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))));
+    } catch (e) { return p[2] + "/" + p[1] + "/" + p[0]; }
+  }
+  function rotuloPeriodo(periodo) {
+    if (!periodo || !dataIsoReal(periodo.de) || !dataIsoReal(periodo.ate)) return "—";
+    return dataIsoTexto(periodo.de) + " a " + dataIsoTexto(periodo.ate);
+  }
+  function atalhoAtivoPeriodo(periodo) {
+    if (!periodo || !dataIsoReal(periodo.de) || !dataIsoReal(periodo.ate)) return null;
+    var hoje = hojeBrtIso();
+    var chaves = ["7", "15", "30", "mes"];
+    for (var i = 0; i < chaves.length; i++) {
+      var p = atalhoParaPeriodo(chaves[i], hoje);
+      if (p.de === periodo.de && p.ate === periodo.ate) return chaves[i];
+    }
+    return "personalizado";
+  }
+
   // ---------- números / datas / rótulos (null NUNCA vira 0) ----------
   function num(v) {
     if (v === null || v === undefined || v === "") return null;
@@ -258,6 +352,111 @@
     if (fim !== "—") wrap.appendChild(el("span", "até " + fim, "cpn-data"));
     return wrap;
   }
+  function celulaDescontoConcedido(c) {
+    var d = num(c && c.desconto_concedido);
+    var u = num(c && c.usos);
+    if (d === null && u === null) return document.createTextNode("—");
+    var wrap = el("div", null, "cpn-valor cpn-desconto-concedido");
+    wrap.setAttribute("title", "desde o início do cupom");
+    var principal = el("span", d === null ? "—" : brl(d), "cpn-valor__principal num");
+    principal.setAttribute("title", "desde o início do cupom");
+    wrap.appendChild(principal);
+    if (u !== null) wrap.appendChild(el("span", inteiro(u) + (u === 1 ? " uso" : " usos"), "cpn-sub"));
+    return wrap;
+  }
+
+  // ---------- desempenho por período (GET .../desempenho) ----------
+  function chavesDoCupom(c) {
+    var out = [];
+    if (!c || c.id === null || c.id === undefined) return out;
+    var exato = String(c.id);
+    if (exato) out.push(exato);
+    var digitos = exato.replace(/\D/g, "");
+    if (digitos && out.indexOf(digitos) < 0) out.push(digitos);
+    return out;
+  }
+  function chavesAssociadasDoCupom(c, por) {
+    var out = [];
+    if (!por || typeof por !== "object") return out;
+    chavesDoCupom(c).forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(por, k)) out.push(k);
+    });
+    return out;
+  }
+  function contagemChavesAssociadas(d) {
+    var contagem = {};
+    if (!d || !d.por_cupom || typeof d.por_cupom !== "object") return contagem;
+    var por = d.por_cupom;
+    var lista = Array.isArray(state.cupons) ? state.cupons : [];
+    lista.forEach(function (c) {
+      chavesAssociadasDoCupom(c, por).forEach(function (k) {
+        contagem[k] = (contagem[k] || 0) + 1;
+      });
+    });
+    return contagem;
+  }
+  function entradaDesempenhoDoCupom(c, d) {
+    if (!d || !d.por_cupom || typeof d.por_cupom !== "object") return null;
+    var por = d.por_cupom;
+    var ks = chavesAssociadasDoCupom(c, por);
+    if (!ks.length) return null;
+    var contagem = contagemChavesAssociadas(d);
+    for (var i = 0; i < ks.length; i++) {
+      // Chave compartilhada por 2+ cupons da lista → associação ambígua: ninguém recebe o valor.
+      if ((contagem[ks[i]] || 0) > 1) return null;
+    }
+    var e = por[ks[0]];
+    return e && typeof e === "object" ? e : null;
+  }
+  function analiseAssociacao(d) {
+    var analise = { algumAssociado: false, totalAssociado: 0, podeZeroReal: false, ambiguo: false };
+    if (!d || d.erro || d.disponivel === false) return analise;
+    var por = d.por_cupom && typeof d.por_cupom === "object" ? d.por_cupom : {};
+    var contagem = contagemChavesAssociadas(d);
+    var usadas = {};
+    var todosValidos = true;
+    Object.keys(contagem).forEach(function (k) {
+      if (contagem[k] > 1) analise.ambiguo = true;
+      analise.algumAssociado = true;
+      if (usadas[k]) return;
+      usadas[k] = true;
+      var e = por[k] && typeof por[k] === "object" ? por[k] : null;
+      var v = e ? num(e.desconto_periodo) : null;
+      if (v === null) todosValidos = false;
+      else analise.totalAssociado += v;
+    });
+    var totalDesc = d.total && typeof d.total === "object" ? num(d.total.desconto_periodo) : null;
+    analise.podeZeroReal = !analise.ambiguo && d.parcial !== true && totalDesc !== null && todosValidos
+      && Math.abs(analise.totalAssociado - totalDesc) < 0.005;
+    return analise;
+  }
+  function celulaPeriodo(c) {
+    var d = state.desempenho;
+    if (!state.contaId || !d) return document.createTextNode("—");
+    if (d.carregando) return el("span", "carregando…", "cpn-carregando-periodo");
+    if (d.erro) return document.createTextNode("—");
+    if (d.disponivel === false) {
+      if (d.marketplace === "shopee" || state.marketplace === "shopee") return el("span", AVISO_PERIODO_SHOPEE, "cpn-indisponivel");
+      return document.createTextNode("—");
+    }
+    var entrada = entradaDesempenhoDoCupom(c, d);
+    if (entrada) {
+      var desc = num(entrada.desconto_periodo);
+      var ped = num(entrada.pedidos_periodo);
+      if (desc === null) return document.createTextNode("—");
+      var wrap = el("div", null, "cpn-valor cpn-periodo-valor");
+      wrap.appendChild(el("span", brl(desc), "cpn-valor__principal num"));
+      if (ped !== null) wrap.appendChild(el("span", inteiro(ped) + (ped === 1 ? " pedido" : " pedidos"), "cpn-sub"));
+      return wrap;
+    }
+    if (analiseAssociacao(d).podeZeroReal) {
+      var zero = el("div", null, "cpn-valor cpn-periodo-valor");
+      zero.appendChild(el("span", brl(0), "cpn-valor__principal num"));
+      zero.appendChild(el("span", "0 pedidos", "cpn-sub"));
+      return zero;
+    }
+    return document.createTextNode("—");
+  }
 
   // ---------- API ----------
   async function api(path, opts) {
@@ -268,8 +467,10 @@
         method: opts.method || "GET",
         headers: Object.assign({ Authorization: "Bearer " + token }, opts.body ? { "Content-Type": "application/json" } : {}),
         body: opts.body ? JSON.stringify(opts.body) : undefined,
+        signal: opts.signal,
       });
     } catch (e) {
+      if (e && e.name === "AbortError") return { ok: false, abortado: true, httpStatus: 0, erro: "Requisição cancelada." };
       return { ok: false, httpStatus: 0, erro: "Falha de rede ao falar com o servidor." };
     }
     var data = null;
@@ -399,12 +600,27 @@
     state.avisosLista = [];
     state.truncado = false;
     state.erroLista = false;
+    state.listaCarregada = false;
+    cancelarDesempenho();
+    state.desempenho = null;
+    state.desempenhoPendente = false;
+    state.periodo = { de: null, ate: null };
+    state.periodoErro = null;
     limpar($("avisoOperacao"));
     limpar($("avisoLista"));
+    limpar($("avisoDesempenho"));
     limpar($("corpoCupons"));
     limpar($("resumoCupons"));
+    limpar($("periodoErro"));
+    $("periodoErro").hidden = true;
     $("vazioCupons").hidden = true;
     if (novo) {
+      state.periodo = carregarPeriodoSalvo(novo) || periodoPadrao();
+      state.desempenhoPendente = true;
+      preencherInputsPeriodo();
+      renderPeriodoUI();
+      renderResumo();
+      renderDesempenhoAvisos();
       renderCarregandoLista();
       carregarLista(true);
     } else {
@@ -413,9 +629,80 @@
       state.escritaHabilitada = false;
       state.escrita = null;
       aplicarEscritaNaTela();
+      preencherInputsPeriodo();
+      renderPeriodoUI();
       renderResumo();
       renderLista();
     }
+  }
+
+  // ---------- período (UI + persistência por conta em sessionStorage) ----------
+  function preencherInputsPeriodo() {
+    var p = state.periodo || {};
+    $("periodoDe").value = dataIsoReal(p.de) ? p.de : "";
+    $("periodoAte").value = dataIsoReal(p.ate) ? p.ate : "";
+  }
+  function renderPeriodoErro() {
+    var box = $("periodoErro");
+    if (state.periodoErro) {
+      box.textContent = state.periodoErro;
+      box.hidden = false;
+    } else {
+      box.textContent = "";
+      box.hidden = true;
+    }
+  }
+  function renderPeriodoUI() {
+    var p = state.periodo || {};
+    $("periodoRotulo").textContent = rotuloPeriodo(p);
+    var ativo = atalhoAtivoPeriodo(p);
+    var botoes = document.querySelectorAll("#periodoAtalhos [data-periodo]");
+    Array.prototype.forEach.call(botoes, function (b) {
+      var chave = b.getAttribute("data-periodo");
+      var marcado = chave === ativo;
+      b.setAttribute("aria-pressed", marcado ? "true" : "false");
+      if (marcado) b.classList.add("is-ativo"); else b.classList.remove("is-ativo");
+    });
+    renderPeriodoErro();
+  }
+  function dispararDesempenhoDoPeriodo() {
+    if (!state.contaId) return;
+    if (state.listaCarregada) {
+      carregarDesempenho();
+    } else {
+      state.desempenhoPendente = true;
+    }
+  }
+  function definirPeriodo(de, ate) {
+    if (!state.contaId) return;
+    state.periodo = { de: de, ate: ate };
+    state.periodoErro = null;
+    salvarPeriodo(state.contaId, state.periodo);
+    preencherInputsPeriodo();
+    renderPeriodoUI();
+    dispararDesempenhoDoPeriodo();
+  }
+  function aplicarAtalhoPeriodo(chave) {
+    if (!state.contaId) return;
+    if (chave === "personalizado") {
+      var inp = $("periodoDe");
+      if (inp && typeof inp.focus === "function") inp.focus();
+      return;
+    }
+    var p = atalhoParaPeriodo(chave, hojeBrtIso());
+    definirPeriodo(p.de, p.ate);
+  }
+  function aplicarPeriodoPersonalizado() {
+    if (!state.contaId) return;
+    var de = String($("periodoDe").value || "");
+    var ate = String($("periodoAte").value || "");
+    var v = validarPeriodo(de, ate);
+    if (!v.ok) {
+      state.periodoErro = v.erro;
+      renderPeriodoErro();
+      return;
+    }
+    definirPeriodo(de, ate);
   }
 
   // ---------- lista ----------
@@ -436,11 +723,13 @@
     renderCarregandoLista();
     var r = await api(CUPONS_BASE + "/contas/" + encodeURIComponent(contaId) + "/cupons?" + parametrosLista(state.filtros));
     if (!vigente(g)) return;
+    state.listaCarregada = true;
     if (!r.ok) {
       state.erroLista = true;
       state.cupons = [];
       renderLista();
       $("avisoLista").appendChild(msg(erroTexto(r), "err"));
+      dispararDesempenhoSePendente();
       return;
     }
     state.cupons = Array.isArray(r.cupons) ? r.cupons : [];
@@ -450,13 +739,125 @@
     renderResumo();
     renderAvisosLista();
     renderLista();
+    dispararDesempenhoSePendente();
+  }
+  function dispararDesempenhoSePendente() {
+    if (!state.contaId || !state.desempenhoPendente) return;
+    state.desempenhoPendente = false;
+    carregarDesempenho();
+  }
+  function cancelarDesempenho() {
+    if (state.desempenhoCtl) {
+      try { state.desempenhoCtl.abort(); } catch (e) { /* já encerrado */ }
+      state.desempenhoCtl = null;
+    }
+  }
+  async function carregarDesempenho() {
+    if (!state.contaId) return;
+    var p = state.periodo;
+    if (!p || !dataIsoReal(p.de) || !dataIsoReal(p.ate)) return;
+    state.desempenhoPendente = false;
+    cancelarDesempenho();
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    state.desempenhoCtl = ctl;
+    var g = novaCarga("desempenho");
+    var contaId = state.contaId;
+    var de = p.de, ate = p.ate;
+    state.desempenho = {
+      carregando: true, erro: null, disponivel: null, marketplace: state.marketplace,
+      periodo: { de: de, ate: ate }, por_cupom: {}, total: null, parcial: false, avisos: [],
+    };
+    renderDesempenho();
+    var r = await api(
+      CUPONS_BASE + "/contas/" + encodeURIComponent(contaId) + "/desempenho?de=" + encodeURIComponent(de) + "&ate=" + encodeURIComponent(ate),
+      { signal: ctl ? ctl.signal : undefined }
+    );
+    if (!vigente(g) || state.contaId !== contaId) return;
+    if (!state.periodo || state.periodo.de !== de || state.periodo.ate !== ate) return;
+    if (state.desempenhoCtl === ctl) state.desempenhoCtl = null;
+    if (r.abortado) return;
+    if (!r.ok) {
+      state.desempenho = {
+        carregando: false, erro: r, disponivel: null, marketplace: state.marketplace,
+        periodo: { de: de, ate: ate }, por_cupom: {}, total: null, parcial: false, avisos: [],
+      };
+      renderDesempenho();
+      return;
+    }
+    var por = r.por_cupom && typeof r.por_cupom === "object" && !Array.isArray(r.por_cupom) ? r.por_cupom : {};
+    var disponivel = r.disponivel !== false;
+    var total = disponivel && r.total && typeof r.total === "object" && !Array.isArray(r.total) ? r.total : null;
+    state.desempenho = {
+      carregando: false,
+      erro: null,
+      disponivel: disponivel,
+      marketplace: r.marketplace === "shopee" ? "shopee" : (r.marketplace === "meli" ? "meli" : state.marketplace),
+      periodo: { de: de, ate: ate },
+      por_cupom: disponivel ? por : {},
+      total: total,
+      parcial: r.parcial === true,
+      avisos: Array.isArray(r.avisos) ? r.avisos.filter(function (x) { return x !== null && x !== undefined && x !== ""; }).map(function (x) { return String(x); }) : [],
+    };
+    renderDesempenho();
+  }
+  function renderDesempenho() {
+    renderResumo();
+    renderDesempenhoAvisos();
+    atualizarCelulasPeriodo();
+  }
+  function renderDesempenhoAvisos() {
+    var box = $("avisoDesempenho");
+    limpar(box);
+    if (!state.contaId) return;
+    var d = state.desempenho;
+    if (!d || d.carregando) return;
+    if (d.erro) {
+      box.appendChild(msg(erroTexto(d.erro), "err"));
+      return;
+    }
+    var temParcial = false;
+    (d.avisos || []).forEach(function (a) {
+      if (/parcial/i.test(a)) temParcial = true;
+      box.appendChild(msg(a, "warn"));
+    });
+    if (d.parcial === true && !temParcial) box.appendChild(msg(AVISO_PARCIAL, "warn"));
+    if (d.disponivel === false) {
+      if (!(d.avisos || []).length) {
+        box.appendChild(msg(d.marketplace === "shopee" || state.marketplace === "shopee"
+          ? AVISO_PERIODO_SHOPEE + ": só o acumulado do cupom."
+          : "Período indisponível.", "warn"));
+      }
+      return;
+    }
+    var analise = analiseAssociacao(d);
+    var totalDesc = d.total && typeof d.total === "object" ? num(d.total.desconto_periodo) : null;
+    if (analise.ambiguo || (totalDesc !== null && totalDesc > 0 && !analise.algumAssociado)) {
+      box.appendChild(msg(AVISO_NAO_ASSOCIADO, "warn"));
+    }
+  }
+  function atualizarCelulasPeriodo() {
+    var linhas = document.querySelectorAll("#corpoCupons tr[data-cupom-id]");
+    Array.prototype.forEach.call(linhas, function (tr) {
+      var id = tr.getAttribute("data-cupom-id");
+      var cupom = null;
+      var lista = Array.isArray(state.cupons) ? state.cupons : [];
+      for (var i = 0; i < lista.length; i++) {
+        if (lista[i] && lista[i].id !== null && lista[i].id !== undefined && String(lista[i].id) === id) { cupom = lista[i]; break; }
+      }
+      var celula = tr.querySelector("td.cpn-col-periodo");
+      if (!celula || !cupom) return;
+      limpar(celula);
+      var conteudo = celulaPeriodo(cupom);
+      if (conteudo && conteudo.nodeType) celula.appendChild(conteudo);
+      else celula.textContent = conteudo == null ? "—" : String(conteudo);
+    });
   }
 
   function renderCarregandoLista() {
     $("vazioCupons").hidden = true;
     var corpo = $("corpoCupons");
     limpar(corpo);
-    linhaCarregando(corpo, 10, "Carregando cupons…");
+    linhaCarregando(corpo, COLUNAS, "Carregando cupons…");
   }
 
   function renderResumo() {
@@ -476,6 +877,21 @@
       card.appendChild(el("span", par[2] === null || par[2] === undefined ? "—" : String(par[2]), "vf-kpi__value"));
       box.appendChild(card);
     });
+    var cardPeriodo = el("div", null, "vf-kpi cpn-kpi cpn-kpi--periodo");
+    cardPeriodo.setAttribute("data-kpi", "desconto_periodo");
+    cardPeriodo.appendChild(el("span", "Desconto concedido no período", "vf-kpi__label"));
+    var d = state.desempenho;
+    var valor = "—";
+    if (state.contaId && d && !d.carregando && !d.erro && d.disponivel !== false && d.total && typeof d.total === "object") {
+      var n = num(d.total.desconto_periodo);
+      if (n !== null) valor = brl(n);
+    }
+    cardPeriodo.appendChild(el("span", valor, "vf-kpi__value"));
+    var rotulo = rotuloPeriodo(state.periodo);
+    var sub = el("span", rotulo, "cpn-sub cpn-kpi__sub");
+    if (rotulo !== "—") sub.setAttribute("title", "Período: " + rotulo);
+    cardPeriodo.appendChild(sub);
+    box.appendChild(cardPeriodo);
   }
 
   function renderAvisosLista() {
@@ -508,13 +924,14 @@
     if (c.motivo_somente_leitura) nomeWrap.appendChild(el("span", String(c.motivo_somente_leitura), "cpn-nota-somente-leitura"));
     tr.appendChild(td(nomeWrap, null, "Cupom"));
 
-    var cod = c.codigo === null || c.codigo === undefined || c.codigo === "" ? "—" : el("span", String(c.codigo), "cpn-codigo");
-    tr.appendChild(td(cod, null, "Código"));
+    var cod = celulaDescontoConcedido(c);
+    tr.appendChild(td(cod, "num cpn-col-desconto-concedido", "Desconto concedido"));
     tr.appendChild(td(celulaDesconto(c), null, "Desconto"));
     tr.appendChild(td(brl(c.valor_minimo), "num", "Mínimo"));
     tr.appendChild(td(brl(c.desconto_maximo), "num", "Teto"));
     tr.appendChild(td(celulaOrcamento(c), "num", "Orçamento / saldo"));
     tr.appendChild(td(celulaUsos(c), "num", "Usos"));
+    tr.appendChild(td(celulaPeriodo(c), "num cpn-col-periodo", "No período"));
     tr.appendChild(td(celulaVigencia(c), null, "Vigência"));
     var stTd = td(null, null, "Status");
     stTd.appendChild(statusEl(c));
@@ -536,18 +953,20 @@
     var vazio = $("vazioCupons");
     if (!state.contaId) {
       vazio.hidden = true;
-      linhaVazia(corpo, 10, "Selecione uma conta para ver os cupons.");
+      linhaVazia(corpo, COLUNAS, "Selecione uma conta para ver os cupons.");
       return;
     }
     if (state.erroLista) {
       vazio.hidden = true;
-      linhaVazia(corpo, 10, "Não foi possível carregar os cupons.");
+      linhaVazia(corpo, COLUNAS, "Não foi possível carregar os cupons.");
+      renderDesempenhoAvisos();
       return;
     }
     var lista = Array.isArray(state.cupons) ? state.cupons : [];
     if (!lista.length) {
-      linhaVazia(corpo, 10, "Nenhum cupom encontrado.");
+      linhaVazia(corpo, COLUNAS, "Nenhum cupom encontrado.");
       vazio.hidden = false;
+      renderDesempenhoAvisos();
       return;
     }
     vazio.hidden = true;
@@ -555,6 +974,7 @@
       if (!c || typeof c !== "object") return;
       corpo.appendChild(montarLinha(c));
     });
+    renderDesempenhoAvisos();
   }
 
   // ---------- drawers ----------
@@ -808,6 +1228,7 @@
       errosCampo: null,
       executando: false,
       enviandoPreparo: false,
+      confirmoReforcado: false,
     };
     abrirDrawer("cardCriar");
     renderOp();
@@ -824,7 +1245,7 @@
         escopo: "detalhe", acao: "editar", cupomId: c.id, cupom: c, etapa: "inicial",
         inputs: {}, valores: null, preparo: null, idempotencyKey: null,
         erro: { ok: false, erro: "Este cupom não tem campos editáveis." }, errosCampo: null,
-        executando: false, enviandoPreparo: false,
+        executando: false, enviandoPreparo: false, confirmoReforcado: false,
       };
       renderOp();
       return;
@@ -847,6 +1268,7 @@
       errosCampo: null,
       executando: false,
       enviandoPreparo: false,
+      confirmoReforcado: false,
     };
     renderOp();
   }
@@ -872,6 +1294,7 @@
       errosCampo: null,
       executando: false,
       enviandoPreparo: false,
+      confirmoReforcado: false,
     };
     state.seq.op++;
     state.op = op;
@@ -919,10 +1342,12 @@
       para: r.para && typeof r.para === "object" && !Array.isArray(r.para) ? r.para : {},
       riscos: Array.isArray(r.riscos) ? r.riscos.map(function (x) { return String(x); }) : [],
       avisos: Array.isArray(r.avisos) ? r.avisos.map(function (x) { return String(x); }) : [],
+      confirmacaoReforcada: r.confirmacao_reforcada === true,
       expiraEm: r.expiraEm ? String(r.expiraEm) : null,
     };
     op.erro = null;
     op.errosCampo = null;
+    op.confirmoReforcado = false;
     op.etapa = "revisao";
     op.idempotencyKey = gerarIdempotencyKey();
     return true;
@@ -1067,6 +1492,7 @@
     state.seq.op++;
     op.preparo = null;
     op.idempotencyKey = null;
+    op.confirmoReforcado = false;
     op.erro = null;
     op.etapa = op.acao === "criar" || op.acao === "editar" ? "form" : "inicial";
     renderOp();
@@ -1077,6 +1503,7 @@
     if (op.executando) return;
     var prep = op.preparo;
     if (!prep || !prep.operacaoId || !prep.fingerprint) return;
+    if (prep.confirmacaoReforcada === true && op.confirmoReforcado !== true) return;
     if (!op.idempotencyKey) op.idempotencyKey = gerarIdempotencyKey();
     if (!state.contaId) return;
     op.executando = true;
@@ -1089,9 +1516,11 @@
       var botoes = painel.querySelectorAll("[data-cpn-acao]");
       Array.prototype.forEach.call(botoes, function (b) { b.disabled = true; });
     }
+    var corpoExec = { operacaoId: prep.operacaoId, fingerprint: prep.fingerprint, idempotencyKey: op.idempotencyKey };
+    if (prep.confirmacaoReforcada === true) corpoExec.confirmacaoReforcada = true;
     var r = await api(CUPONS_BASE + "/contas/" + encodeURIComponent(contaId) + "/executar", {
       method: "POST",
-      body: { operacaoId: prep.operacaoId, fingerprint: prep.fingerprint, idempotencyKey: op.idempotencyKey },
+      body: corpoExec,
     });
     op.executando = false;
     if (gConta !== state.contaGen || state.seq.op !== seqOp || state.op !== op) return;
@@ -1377,13 +1806,36 @@
       var exp = fmtData(prep.expiraEm);
       if (exp !== "—") painel.appendChild(el("p", "Esta confirmação vale até " + exp + ".", "cpn-hint"));
     }
+    var checkReforcado = null;
+    if (prep.confirmacaoReforcada === true) {
+      var blocoRef = el("div", null, "cpn-confirmacao-reforcada");
+      var labRef = el("label", null, "cpn-check");
+      labRef.setAttribute("for", "cpnConfirmoReforcado");
+      var chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.id = "cpnConfirmoReforcado";
+      chk.checked = op.confirmoReforcado === true;
+      chk.setAttribute("data-cpn-confirmo", "true");
+      labRef.appendChild(chk);
+      labRef.appendChild(el("span", "Entendo que esta alteração afeta compradores reais", "cpn-check__texto"));
+      blocoRef.appendChild(labRef);
+      painel.appendChild(blocoRef);
+      checkReforcado = chk;
+    }
     var acoes = el("div", null, "cpn-acoes");
     var voltar = btn(op.acao === "criar" || op.acao === "editar" ? "Voltar" : "Cancelar", "ghost");
     voltar.setAttribute("data-cpn-acao", "voltar");
     voltar.addEventListener("click", function () { voltarDaRevisao(op); });
     var confirmar = btn("Confirmar", "primary");
     confirmar.setAttribute("data-cpn-acao", "confirmar");
+    if (prep.confirmacaoReforcada === true && op.confirmoReforcado !== true) confirmar.disabled = true;
     confirmar.addEventListener("click", function () { executarOp(op); });
+    if (checkReforcado) {
+      checkReforcado.addEventListener("change", function () {
+        op.confirmoReforcado = checkReforcado.checked === true;
+        confirmar.disabled = prep.confirmacaoReforcada === true && op.confirmoReforcado !== true;
+      });
+    }
     acoes.appendChild(voltar);
     acoes.appendChild(confirmar);
     painel.appendChild(acoes);
@@ -1454,6 +1906,19 @@
     });
     $("btnLimparFiltros").addEventListener("click", limparFiltros);
     $("btnVazioLimpar").addEventListener("click", limparFiltros);
+
+    Array.prototype.forEach.call(document.querySelectorAll("#periodoAtalhos [data-periodo]"), function (b) {
+      b.addEventListener("click", function () { aplicarAtalhoPeriodo(b.getAttribute("data-periodo")); });
+    });
+    $("btnAplicarPeriodo").addEventListener("click", aplicarPeriodoPersonalizado);
+    ["periodoDe", "periodoAte"].forEach(function (id) {
+      $(id).addEventListener("change", function () {
+        if (state.periodoErro) { state.periodoErro = null; renderPeriodoErro(); }
+      });
+      $(id).addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); aplicarPeriodoPersonalizado(); }
+      });
+    });
 
     $("btnCriarCupom").addEventListener("click", abrirCriar);
 

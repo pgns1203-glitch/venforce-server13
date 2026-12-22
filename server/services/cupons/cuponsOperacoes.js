@@ -18,6 +18,7 @@ const crypto = require("crypto");
 const {
   CuponsError,
   ERROS,
+  AUDIENCIAS_EXCLUSIVAS,
   escritaHabilitada,
   aplicarRegraEscritaMl,
 } = require("./cuponsModelo");
@@ -34,19 +35,26 @@ const EXECUCAO_LEASE_MIN = 15;
 const CHAVES_ESTADO_VISTO = Object.freeze([
   "id", "status_exibicao", "nome", "codigo", "tipo", "valor", "desconto_maximo",
   "valor_minimo", "orcamento", "limite_usos", "inicio", "fim", "audiencia",
-  "criado_pela_plataforma",
+  "criado_pela_plataforma", "exclusivo_minha_pagina",
 ]);
 
 // Whitelist do cupom canônico que pode ser gravado em resultado_json.
 const CHAVES_CUPOM_RESULTADO = Object.freeze([
   "marketplace", "id", "nome", "codigo", "publico", "escopo", "tipo", "valor",
-  "desconto_maximo", "valor_minimo", "orcamento", "saldo", "usos", "limite_usos",
+  "desconto_maximo", "valor_minimo", "orcamento", "saldo", "desconto_concedido",
+  "usos", "limite_usos",
   "inicio", "fim", "status_origem", "status_exibicao", "criado_pela_plataforma",
   "audiencia", "audiencia_origem", "audiencia_bruta", "exclusivo_minha_pagina",
   "aplicacao", "renovacao_automatica", "todos_anuncios", "somente_leitura",
   "motivo_somente_leitura", "acoes", "itens_total", "detalhe_completo",
-  "criado_pela_venforce",
+  "criado_pela_venforce", "exclusivo", "confirmacao_reforcada",
 ]);
+
+const AVISO_RISCO_EXCLUSIVO =
+  "Cupom exclusivo (seguidores, carrinho abandonado etc.): a alteração afeta compradores reais.";
+const AVISO_RENOVACAO_INTERROMPE = "Encerrar/excluir interrompe a renovação automática.";
+const AVISO_RENOVACAO_GENERICO =
+  "Se este cupom tiver renovação automática, encerrar/excluir a interrompe.";
 
 const SQL_INSERT = `INSERT INTO cupons_operacoes
   (user_id, user_email, cliente_id, cliente_conta_id, marketplace, acao, alvo_id,
@@ -234,31 +242,55 @@ function erroIncerto(operacaoId) {
   return err;
 }
 
-function riscosEAvisos(acao) {
+function riscosEAvisos(acao, { confirmacaoReforcada = false, exclusivo = false, renovacaoAutomatica = null } = {}) {
+  let base;
   switch (acao) {
     case "criar":
-      return {
+      base = {
         riscos: ["A criação é uma escrita real no marketplace e vale para novos pedidos elegíveis."],
         avisos: ["O cupom se soma às promoções ativas; confira a margem."],
       };
+      break;
     case "editar":
-      return {
+      base = {
         riscos: ["A alteração passa a valer a partir da confirmação do marketplace."],
         avisos: [],
       };
+      break;
     case "encerrar":
-      return {
+      base = {
         riscos: ["Encerrar é imediato e definitivo; o cupom não pode ser reativado."],
         avisos: [],
       };
+      break;
     case "excluir":
-      return {
+      base = {
         riscos: ["Excluir remove o cupom agendado; a ação não pode ser desfeita."],
         avisos: [],
       };
+      break;
     default:
-      return { riscos: [], avisos: [] };
+      base = { riscos: [], avisos: [] };
   }
+  const riscos = [...base.riscos];
+  const avisos = [...base.avisos];
+  if (confirmacaoReforcada) riscos.push(AVISO_RISCO_EXCLUSIVO);
+  if (acao === "encerrar" || acao === "excluir") {
+    if (renovacaoAutomatica === true) avisos.push(AVISO_RENOVACAO_INTERROMPE);
+    else if (renovacaoAutomatica === null && exclusivo) avisos.push(AVISO_RENOVACAO_GENERICO);
+  }
+  return { riscos, avisos };
+}
+
+// ADENDO 5 §B: a confirmação reforçada é derivada do estado_visto gravado no
+// preparo (sem DDL): só no ML; exclusivo quando audiência exclusiva ou
+// exclusivo_minha_pagina === true (ou confirmacao_reforcada explícito).
+function confirmacaoReforcadaDe(op, estadoVisto) {
+  if (!op || op.marketplace !== "meli") return false;
+  const e = objeto(estadoVisto);
+  if (!e) return false;
+  if (e.confirmacao_reforcada === true) return true;
+  return AUDIENCIAS_EXCLUSIVAS.includes(e.audiencia) || e.exclusivo_minha_pagina === true;
 }
 
 function createCuponsOperacoes({
@@ -441,6 +473,8 @@ function createCuponsOperacoes({
 
     let de = null;
     let cupomAtual = null;
+    let exclusivo = false;
+    let confirmacaoReforcada = false;
     if (acao !== "criar") {
       const lido = await adapter.lerCupom(conta, alvoId);
       cupomAtual = sanitizarCupom(lido);
@@ -450,6 +484,8 @@ function createCuponsOperacoes({
         cupomAtual = aplicarRegraEscritaMl(cupomAtual, {
           criadoPelaVenforce: ids.has(String(cupomAtual.id)),
         });
+        exclusivo = cupomAtual.exclusivo === true;
+        confirmacaoReforcada = cupomAtual.confirmacao_reforcada === true;
       }
       if (!Array.isArray(cupomAtual.acoes) || !cupomAtual.acoes.includes(acao) || cupomAtual.somente_leitura === true) {
         throw new CuponsError("ACAO_NAO_PERMITIDA");
@@ -502,7 +538,11 @@ function createCuponsOperacoes({
       acaoCupom: acao,
     });
 
-    const { riscos, avisos } = riscosEAvisos(acao);
+    const { riscos, avisos } = riscosEAvisos(acao, {
+      confirmacaoReforcada,
+      exclusivo,
+      renovacaoAutomatica: cupomAtual ? cupomAtual.renovacao_automatica : null,
+    });
     return {
       ok: true,
       operacaoId,
@@ -514,6 +554,7 @@ function createCuponsOperacoes({
       para: entrada,
       riscos,
       avisos,
+      confirmacao_reforcada: confirmacaoReforcada,
       expiraEm,
     };
   }
@@ -566,7 +607,7 @@ function createCuponsOperacoes({
     return null;
   }
 
-  async function executar({ user, contaResolvida, operacaoId, fingerprint, idempotencyKey } = {}) {
+  async function executar({ user, contaResolvida, operacaoId, fingerprint, idempotencyKey, confirmacaoReforcada } = {}) {
     if (!escritaHabilitada()) throw new CuponsError("ESCRITA_DESABILITADA");
     const userId = usuarioId(user);
     const conta = contaValida(contaResolvida);
@@ -611,6 +652,12 @@ function createCuponsOperacoes({
 
     if (typeof fingerprint !== "string" || op.fingerprint !== fingerprint) {
       throw new CuponsError("OPERACAO_DIVERGENTE");
+    }
+
+    // ADENDO 5 §B: operação preparada em cupom exclusivo ML exige confirmação
+    // reforçada ANTES do claim e de qualquer chamada externa.
+    if (confirmacaoReforcadaDe(op, parseJsonb(op.estado_visto_json)) && confirmacaoReforcada !== true) {
+      throw new CuponsError("CONFIRMACAO_REFORCADA_OBRIGATORIA");
     }
 
     const acao = op.acao;

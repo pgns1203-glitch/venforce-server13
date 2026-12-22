@@ -2269,6 +2269,73 @@ function renderMapaAtualizacao(mapa, data) {
   mapa.dataset.linha = String(data.linha_cabecalho ?? "");
 }
 
+function prepararRevisaoBase(data, slug, carga, marketplace, sheets = false) {
+  const dados = Array.isArray(data.dados_importacao) ? data.dados_importacao : [];
+  const resumo = data.resumo || {};
+  const lote = dedupEClassificarPlanilha(dados);
+  const atuais = new Map(DRAWER_ITENS.map(it => [chaveIdentidadePlanilha(it, drawerEhTiktok()), it]));
+  const comVariacoes = new Set(DRAWER_ITENS.filter(it => it.id_model).map(it => String(it.id)));
+  if (sheets && (lote.linhas.length !== dados.length || lote.linhas.some(l => !atuais.has(l.chave)))) {
+    throw new Error("A base mudou ou há identificadores repetidos. Reabra a base e confira.");
+  }
+  PLANILHA_STATE = {
+    sheets,
+    slug, carga, marketplace, lote, atuais, comVariacoes,
+    excluidas: new Set(sheets ? lote.linhas.map(l => l.chave) : []),
+    ignoradas: Number(resumo.linhas_ignoradas || 0),
+    lidas: Number(resumo.linhas_lidas ?? dados.length),
+  };
+  renderPreviewPlanilha();
+  setCostFeedback("", "");
+}
+
+async function conectarFonteSheets(painel, slug) {
+  const url = API_BASE + "/bases/assistente/sheets/" + encodeURIComponent(slug);
+  const headers = { Authorization: "Bearer " + TOKEN };
+  const botao = painel.querySelector("#cost-sheets");
+  try {
+    const res = await fetch(url, { headers, cache: "no-store" });
+    if (!res.ok || !(await res.json()).disponivel || !botao.isConnected) return;
+  } catch { return; }
+  botao.hidden = false;
+  botao.style.display = "";
+  botao.onclick = async () => {
+    if (!custosProntos || slug !== DRAWER_SLUG) return setCostFeedback("Aguarde a carga da base.", "neutral");
+    const carga = cargaCustos;
+    const arquivo = painel.querySelector("#cost-planilha-arquivo");
+    arquivo.value = "";
+    painel.querySelector("#cost-planilha-label-text").textContent = "Escolher arquivo…";
+    painel.querySelector("#cost-planilha-label").classList.remove("has-file");
+    const controles = painel.querySelectorAll("input,select,#cost-planilha-preview,#cost-sheets");
+    controles.forEach(el => el.disabled = true);
+    const mapa = painel.querySelector("#cost-mapa");
+    mapa.replaceChildren();
+    delete mapa.dataset.aba;
+    delete mapa.dataset.linha;
+    PLANILHA_STATE = null;
+    painel.querySelector("#cost-planilha-preview-box").replaceChildren();
+    setCostFeedback("Consultando Google Sheets…", "neutral");
+    try {
+      const res = await fetch(url, { method: "POST", headers });
+      const data = await res.json();
+      if (!botao.isConnected || slug !== DRAWER_SLUG) return;
+      if (!res.ok || !data.ok) throw new Error(data.erro || "Falha ao consultar a fonte.");
+      if (carga !== cargaCustos || data.marketplace !== DRAWER_MARKETPLACE)
+        throw new Error("A base mudou. Consulte novamente.");
+      prepararRevisaoBase(data, slug, carga, data.marketplace, true);
+      mapa.innerHTML = `<strong>Google Sheets · somente custos de itens existentes</strong>
+        <p>Impostos e taxas serão mantidos. Consulte novamente para buscar edições recentes.</p>
+        ${data.pendencias.length ? `<details><summary>${data.pendencias.length} linhas fora do lote</summary>
+          <div style="max-height:160px;overflow:auto">${data.pendencias.map(p =>
+            `<div>Linha ${Number(p.linha)} · ${escapeHTML(p.motivo)}</div>`).join("")}</div></details>` : ""}`;
+    } catch (err) {
+      if (botao.isConnected) setCostFeedback(err.message, "danger");
+    } finally {
+      controles.forEach(el => el.disabled = false);
+    }
+  };
+}
+
 function abrirPainelPlanilha() {
   PLANILHA_STATE = null;
   const panel = document.getElementById("bases-cost-panel");
@@ -2291,6 +2358,7 @@ function abrirPainelPlanilha() {
           <span class="vf-dropzone__hint">.xlsx · .xls · .csv · clique para selecionar</span>
         </label>
       </div>
+      <button type="button" class="vf-btn vf-btn--secondary vf-btn--sm" id="cost-sheets" hidden style="display:none">Comparar com Google Sheets</button>
       <div id="cost-mapa"></div>
       <label><input type="checkbox" id="cost-existentes"> Atualizar somente itens existentes</label>
       <label><input type="checkbox" id="cost-sem-imposto"> Ignorar imposto da planilha</label>
@@ -2303,6 +2371,7 @@ function abrirPainelPlanilha() {
     </div>`;
   panel.style.display = "block";
 
+  conectarFonteSheets(panel.querySelector(".vf-bases-planilha-panel"), DRAWER_SLUG);
   document.getElementById("cost-planilha-close")?.addEventListener("click", fecharPainelCusto);
   document.getElementById("cost-planilha-cancel")?.addEventListener("click", fecharPainelCusto);
   document.getElementById("cost-planilha-preview")?.addEventListener("click", previewPlanilhaDrawer);
@@ -2408,7 +2477,7 @@ async function previewPlanilhaDrawer() {
   const carga = cargaCustos;
   const mapa = document.getElementById("cost-mapa");
   const painel = mapa.closest(".vf-bases-planilha-panel");
-  const controles = painel.querySelectorAll("input, select");
+  const controles = painel.querySelectorAll("input, select, #cost-sheets");
   const config = { marketplace: DRAWER_MARKETPLACE };
   const aba = mapa.querySelector("[data-aba]")?.value || mapa.dataset.aba;
   if (aba) config.aba = aba;
@@ -2449,18 +2518,7 @@ async function previewPlanilhaDrawer() {
     if (!painel.isConnected || slug !== DRAWER_SLUG) return;
     if (carga !== cargaCustos) throw new Error("Custos alterados. Reanalise.");
     renderMapaAtualizacao(mapa, data);
-    const dados = Array.isArray(data.dados_importacao) ? data.dados_importacao : [];
-    const resumo = data.resumo || {};
-    const lote = dedupEClassificarPlanilha(dados);
-    const atuais = new Map(DRAWER_ITENS.map(it => [chaveIdentidadePlanilha(it, drawerEhTiktok()), it]));
-    const comVariacoes = new Set(DRAWER_ITENS.filter(it => it.id_model).map(it => String(it.id)));
-    PLANILHA_STATE = {
-      slug, carga, marketplace, lote, atuais, comVariacoes, excluidas: new Set(),
-      ignoradas: Number(resumo.linhas_ignoradas || 0),
-      lidas: Number(resumo.linhas_lidas ?? dados.length),
-    };
-    renderPreviewPlanilha();
-    setCostFeedback("", "");
+    prepararRevisaoBase(data, slug, carga, marketplace);
   } catch (err) {
     if (!painel.isConnected || slug !== DRAWER_SLUG) return;
     PLANILHA_STATE = null;
@@ -2506,7 +2564,7 @@ function renderPreviewPlanilha() {
   for (const l of revisao) grupos.set(l.tipo, (grupos.get(l.tipo) || 0) + 1);
   box.innerHTML = `
     <div class="vf-bases-preview-title">Confira as mudanças</div>
-    <p class="vf-field__hint">Cada análise começa com todas as mudanças selecionadas. Itens sem alteração ficam de fora.</p>
+    <p class="vf-field__hint">${estado.sheets ? "Selecione as mudanças do Google Sheets que deseja aplicar." : "Cada análise começa com todas as mudanças selecionadas."} Itens sem alteração ficam de fora.</p>
     <p class="vf-field__hint">${lidas} linhas lidas · ${ignoradas} ignoradas · ${revisao.length} itens únicos
       ${lote.duplicadosSobrescritos ? " · " + lote.duplicadosSobrescritos + " duplicatas (vale a última linha válida)" : ""}</p>
     ${grupos.has("Falta Model ID") ? '<p class="vf-banner vf-banner--compact is-warning">Há produtos com variações sem Model ID na planilha. Corrija o mapeamento para incluí-los.</p>' : ""}
@@ -2611,6 +2669,8 @@ async function confirmarPlanilhaDrawer() {
 
   if (PLANILHA_STATE.slug !== slug || PLANILHA_STATE.carga !== cargaCustos)
     return setCostFeedback("A base mudou. Reanalise antes de confirmar.", "danger");
+  if (PLANILHA_STATE.sheets && PLANILHA_STATE.linhas.some(l => !l.anterior || l.imposto != null))
+    return setCostFeedback("Revise a fonte antes de salvar.", "danger");
   const linhas = PLANILHA_STATE.linhas;
   const marketplace = PLANILHA_STATE.marketplace;
   const confirmBtn = document.getElementById("cost-planilha-confirm");
@@ -2618,7 +2678,7 @@ async function confirmarPlanilhaDrawer() {
 
   PLANILHA_STATE = null;
   const painel = confirmBtn.closest(".vf-bases-planilha-panel");
-  const controles = painel.querySelectorAll("input, select");
+  const controles = painel.querySelectorAll("input, select, #cost-sheets");
   painel.querySelectorAll("[data-acao]").forEach(el => el.disabled = true);
   controles.forEach(el => el.disabled = true);
   if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = "Atualizando…"; }

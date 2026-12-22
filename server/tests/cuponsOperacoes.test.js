@@ -726,7 +726,27 @@ async function executar(amb, prep, opcoes = {}) {
       user: USER, contaResolvida: CONTA_ML, acao: "editar", cupomId: "C-MLB11", valores: { nome: "X" },
     }));
     assert.strictEqual(errAudi.code, "ACAO_NAO_PERMITIDA");
-    console.log("  ✓ ML: só linha criar+concluido da conta+alvo libera; audiência ≠ todos e plataforma bloqueiam");
+
+    // ADENDO 4 (bug ao vivo C-MLB7264648): criado pela VenForce + audiência
+    // "desconhecida" (agendado, com código) → preparar excluir permitido.
+    const desc = cupomMl({ id: "C-MLB7264648", status_exibicao: "agendado", codigo: "VF10", audiencia: "desconhecida" });
+    assert.strictEqual(desc.exclusivo_minha_pagina, null);
+    const ambDesc = montarAmbiente({ meli: { cupons: [desc] } });
+    const errTerc = await capturar(() => ambDesc.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: "C-MLB7264648", valores: {},
+    }));
+    assert.strictEqual(errTerc.code, "ACAO_NAO_PERMITIDA", "desconhecida de terceiro segue somente leitura");
+    ambDesc.db.inserir({
+      user_id: 7, cliente_id: 7, cliente_conta_id: 48, marketplace: "meli", acao: "criar",
+      status: "concluido", alvo_id: "C-MLB7264648", fingerprint: "x",
+    });
+    const prepDesc = await ambDesc.operacoes.preparar({
+      user: USER, contaResolvida: CONTA_ML, acao: "excluir", cupomId: "C-MLB7264648", valores: {},
+    });
+    assert.strictEqual(prepDesc.de.criado_pela_venforce, true);
+    assert.strictEqual(prepDesc.de.somente_leitura, false);
+    assert.deepStrictEqual(prepDesc.de.acoes, ["editar", "excluir"]);
+    console.log("  ✓ ML: só linha criar+concluido da conta+alvo libera; audiência ≠ todos e plataforma bloqueiam; ADENDO 4 desconhecida+VenForce libera excluir");
   }
 
   // ── 7. Shopee: ações vêm do serviço de leitura ────────────────────────────

@@ -159,6 +159,45 @@ ok("ADENDO 3: regra de escrita ML (só criado pela VenForce)", () => {
   assert.deepStrictEqual(semCampo.acoes, []); // não muta
 });
 
+ok("ADENDO 4: audiência desconhecida não é exclusiva nem bloqueia por si só (bug ao vivo C-MLB7264648)", () => {
+  const base = (x) => m.montarCupom({ marketplace: "meli", id: "C-MLB7264648", codigo: "ABC", status_exibicao: "agendado", ...x });
+  // Exatamente o caso ao vivo: com código, sem campo de audiência, nome sem padrão.
+  const vivo = base(m.resolverAudiencia({ nome: "Cupom teste VenForce" }));
+  assert.strictEqual(vivo.audiencia, "desconhecida");
+  assert.strictEqual(vivo.exclusivo_minha_pagina, null, "desconhecida → exclusivo null");
+  // venforce + desconhecida → ações liberadas (inclui excluir no agendado)
+  const vf = m.aplicarRegraEscritaMl(vivo, { criadoPelaVenforce: true });
+  assert.deepStrictEqual(vf.acoes, ["editar", "excluir"]);
+  assert.strictEqual(vf.somente_leitura, false); assert.strictEqual(vf.motivo_somente_leitura, null);
+  assert.strictEqual(vf.criado_pela_venforce, true);
+  // não-venforce + desconhecida → leitura (Seller Center)
+  const terc = m.aplicarRegraEscritaMl(vivo, { criadoPelaVenforce: false });
+  assert.deepStrictEqual(terc.acoes, []); assert.strictEqual(terc.somente_leitura, true);
+  assert.strictEqual(terc.motivo_somente_leitura, m.MOTIVO_SOMENTE_LEITURA.seller_center);
+  // audiência null idem
+  assert.deepStrictEqual(m.aplicarRegraEscritaMl(base({}), { criadoPelaVenforce: true }).acoes, ["editar", "excluir"]);
+  assert.deepStrictEqual(m.aplicarRegraEscritaMl(base({}), {}).acoes, []);
+  // conhecida não-"todos" → leitura mesmo criada pela VenForce, e exclusivo true
+  assert.deepStrictEqual([...m.AUDIENCIAS_EXCLUSIVAS].sort(), ["afiliados", "carrinho_abandonado", "live", "novos_seguidores", "recompra", "seguidores", "video"]);
+  for (const aud of m.AUDIENCIAS_EXCLUSIVAS) {
+    const c = base({ audiencia: aud });
+    assert.strictEqual(c.exclusivo_minha_pagina, true, aud);
+    const r = m.aplicarRegraEscritaMl(c, { criadoPelaVenforce: true });
+    assert.deepStrictEqual(r.acoes, [], aud); assert.strictEqual(r.somente_leitura, true, aud);
+    assert.strictEqual(r.motivo_somente_leitura, m.MOTIVO_SOMENTE_LEITURA.audiencia, aud);
+  }
+  // exclusivo explícito do marketplace bloqueia mesmo com audiência desconhecida
+  const capab = base({ audiencia: "desconhecida", exclusivo_minha_pagina: true });
+  assert.deepStrictEqual(m.aplicarRegraEscritaMl(capab, { criadoPelaVenforce: true }).acoes, []);
+  // "todos" → exclusivo false; montarCupom segue fail-closed para desconhecida (regra ML decide)
+  assert.strictEqual(base({ audiencia: "todos" }).exclusivo_minha_pagina, false);
+  assert.strictEqual(vivo.somente_leitura, true);
+  // Shopee: desconhecida segue somente leitura (exclusivo null), regra ML não se aplica
+  const sh = m.montarCupom({ marketplace: "shopee", id: "9", status_exibicao: "ativo", audiencia: "desconhecida" });
+  assert.strictEqual(sh.exclusivo_minha_pagina, null); assert.deepStrictEqual(sh.acoes, []); assert.strictEqual(sh.somente_leitura, true);
+  assert.strictEqual(m.aplicarRegraEscritaMl(sh, { criadoPelaVenforce: true }), sh);
+});
+
 ok("resumir", () => {
   const r = m.resumir([{ status_exibicao: "ativo" }, { status_exibicao: "agendado" }, { status_exibicao: "ativo" }, { status_exibicao: "desconhecido" }]);
   assert.deepStrictEqual(r, { total: 4, agendados: 1, ativos: 2, encerrados: 0, excluidos: 0 });

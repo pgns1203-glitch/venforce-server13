@@ -586,7 +586,8 @@ const ok = (rotulo) => console.log(`  ✓ ${rotulo}`);
       assert.strictEqual(c.audiencia, audiencia, `cupom ${id}: audiencia`);
       assert.strictEqual(c.audiencia_origem, "campo", `cupom ${id}: audiencia_origem`);
       assert.strictEqual(c.audiencia_bruta, bruta, `cupom ${id}: audiencia_bruta`);
-      assert.strictEqual(c.exclusivo_minha_pagina, true, `cupom ${id}: exclusivo_minha_pagina`);
+      // ADENDO 4: desconhecida → exclusivo null (sem informação), mas segue somente leitura na Shopee.
+      assert.strictEqual(c.exclusivo_minha_pagina, audiencia === "desconhecida" ? null : true, `cupom ${id}: exclusivo_minha_pagina`);
       assert.strictEqual(c.somente_leitura, true, `cupom ${id}: somente_leitura`);
       assert.strictEqual(c.motivo_somente_leitura, modelo.MOTIVO_SOMENTE_LEITURA.audiencia, `cupom ${id}: motivo`);
       assert.deepStrictEqual(c.acoes, [], `cupom ${id}: sem ações`);
